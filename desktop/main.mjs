@@ -683,9 +683,17 @@ async function boot() {
 
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
   const trayAsset = { darwin: 'flycode-trayTemplate.png', win32: 'flycode-tray.ico', linux: 'flycode-tray-linux.png' };
-  const trayIcon = nativeImage.createFromPath(join(assetPath, trayAsset[process.platform] ?? trayAsset.linux));
+  let trayIcon = nativeImage.createFromPath(join(assetPath, trayAsset[process.platform] ?? trayAsset.linux));
   if (process.platform === 'darwin') {
-    trayIcon.setTemplateImage(true);
+    const template = nativeImage.createEmpty();
+    for (const scaleFactor of trayIcon.getScaleFactors()) {
+      const size = 21 * scaleFactor;
+      const image = nativeImage.createFromBuffer(trayIcon.toPNG({ scaleFactor }))
+        .resize({ width: size, height: size, quality: 'best' });
+      template.addRepresentation({ scaleFactor, buffer: image.toPNG() });
+    }
+    template.setTemplateImage(true);
+    trayIcon = template;
     if (!app.isPackaged) app.dock?.setIcon(join(assetPath, 'flycode-desktop.png'));
   }
   tray = new Tray(trayIcon);
