@@ -1,10 +1,13 @@
 import { constants } from 'node:fs';
-import { access, mkdir, realpath, stat } from 'node:fs/promises';
+import { access, lstat, mkdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { openRegularFile } from './RegularFile.mjs';
-const START = '<!-- flyenv-ai-memory:start -->';
-const END = '<!-- flyenv-ai-memory:end -->';
+import { AtomicFile } from './AtomicFile.mjs';
+const START = '<!-- flycode-ai-memory:start -->';
+const END = '<!-- flycode-ai-memory:end -->';
+const LEGACY_START = '<!-- flyenv-ai-memory:start -->';
+const LEGACY_END = '<!-- flyenv-ai-memory:end -->';
 const CLIENTS = [
     'claudeCode',
     'codex',
@@ -13,6 +16,20 @@ const CLIENTS = [
     'openCode',
     'kimi'
 ];
+
+function blockIn(existing, start, end) {
+    const from = existing.indexOf(start);
+    const close = existing.indexOf(end);
+    if (from < 0 && close < 0) return null;
+    if (from < 0 || close < from || existing.lastIndexOf(start) !== from || existing.lastIndexOf(end) !== close) {
+        throw new Error('rules_invalid');
+    }
+    return { from, to: close + end.length, content: existing.slice(from + start.length, close).trim() };
+}
+
+const normalize = rules => rules.trim().replaceAll('\r\n', '\n');
+const fingerprint = stat => `${stat.dev}/${stat.ino}/${stat.size}/${stat.mtimeNs}/${stat.ctimeNs}`;
+
 export class MemoryRulesInstaller {
     home;
     env;
@@ -21,8 +38,7 @@ export class MemoryRulesInstaller {
         this.home = home;
         this.env = env;
     }
-    async install(client, rules, projectPath) {
-        if (!CLIENTS.includes(client) || typeof rules !== 'string' || !rules.trim() || Buffer.byteLength(rules) > 16 * 1024 || rules.includes(START) || rules.includes(END)) throw new Error('rules_invalid');
+    async destination(client, projectPath) {
         let directory;
         let filename = client === 'claudeCode' ? 'CLAUDE.md' : client === 'antigravity' ? 'GEMINI.md' : client === 'copilotCli' ? 'copilot-instructions.md' : 'AGENTS.md';
         if (projectPath !== undefined) {
@@ -49,13 +65,36 @@ export class MemoryRulesInstaller {
                 if (error?.code !== 'ENOENT') throw error;
             }
         }
-        const path = join(directory, filename);
+        return join(directory, filename);
+    }
+
+    async matches(client, rules) {
+        try {
+            const path = await this.destination(client);
+            const file = await openRegularFile(path, constants.O_RDONLY, 0, () => { throw new Error('rules_unavailable'); });
+            try {
+                if ((await file.stat()).size > 1024 * 1024) return false;
+                const existing = await file.readFile('utf8');
+                const block = blockIn(existing, START, END);
+                return !!block && normalize(block.content) === normalize(rules);
+            } finally {
+                await file.close();
+            }
+        } catch {
+            return false;
+        }
+    }
+
+    async install(client, rules, projectPath) {
+        if (!CLIENTS.includes(client) || typeof rules !== 'string' || !rules.trim() || Buffer.byteLength(rules) > 16 * 1024 ||
+            [START, END, LEGACY_START, LEGACY_END].some(marker => rules.includes(marker))) throw new Error('rules_invalid');
+        const path = await this.destination(client, projectPath);
         const prior = this.flights.get(path);
         if (prior) {
             await prior;
             return this.install(client, rules, projectPath);
         }
-        const flight = this.append(path, rules, client === 'codex' ? 32 * 1024 : 1024 * 1024);
+        const flight = this.writeRules(path, rules, client === 'codex' ? 32 * 1024 : 1024 * 1024);
         this.flights.set(path, flight);
         try {
             return await flight;
@@ -63,39 +102,37 @@ export class MemoryRulesInstaller {
             this.flights.delete(path);
         }
     }
-    async append(path, rules, maxBytes) {
+    async writeRules(path, rules, maxBytes) {
         await mkdir(dirname(path), {
             recursive: true
         });
-        const file = await openRegularFile(path, constants.O_RDWR | constants.O_CREAT | constants.O_APPEND, 0o600, ()=>{
+        const file = await openRegularFile(path, constants.O_RDWR | constants.O_CREAT, 0o600, ()=>{
             throw new Error('rules_unavailable');
         });
+        let metadata;
+        let content;
         try {
-            const metadata = await file.stat();
-            if (!metadata.isFile() || metadata.size > maxBytes) throw new Error('rules_unavailable');
+            metadata = await file.stat({ bigint: true });
+            if (!metadata.isFile() || metadata.size > BigInt(maxBytes)) throw new Error('rules_unavailable');
             const buffer = await file.readFile();
             if (buffer.length > maxBytes) throw new Error('rules_unavailable');
             const existing = new TextDecoder('utf-8', {
-                fatal: true
+                fatal: true, ignoreBOM: true,
             }).decode(buffer);
-            const starts = existing.split(START).length - 1;
-            const ends = existing.split(END).length - 1;
-            if (starts || ends) {
-                if (starts !== 1 || ends !== 1 || existing.indexOf(END) < existing.indexOf(START)) throw new Error('rules_invalid');
-                return {
-                    path,
-                    unchanged: true
-                };
-            }
-            const block = `${existing.endsWith('\n') || !existing ? '' : '\n'}\n${START}\n${rules.trim()}\n${END}\n`;
-            if (buffer.length + Buffer.byteLength(block) > maxBytes) throw new Error('rules_too_large');
-            await file.appendFile(block, 'utf8');
-            await file.sync();
-            return {
-                path
-            };
+            const owned = blockIn(existing, START, END);
+            if (owned && normalize(owned.content) === normalize(rules)) return { path, unchanged: true };
+            const legacy = owned ? null : blockIn(existing, LEGACY_START, LEGACY_END);
+            const replace = owned ?? (/^# FlyCode (?:Memory Rules|记忆规则)(?:\r?\n|$)/.test(legacy?.content) ? legacy : null);
+            const newline = existing.includes('\r\n') ? '\r\n' : '\n';
+            const block = `${START}\n${normalize(rules)}\n${END}`.replaceAll('\n', newline);
+            content = replace ? existing.slice(0, replace.from) + block + existing.slice(replace.to)
+                : existing + (existing ? (existing.endsWith('\n') ? newline : newline + newline) : '') + block + newline;
+            if (Buffer.byteLength(content) > maxBytes) throw new Error('rules_too_large');
         } finally{
             await file.close();
         }
+        if (fingerprint(await lstat(path, { bigint: true })) !== fingerprint(metadata)) throw new Error('rules_unavailable');
+        await new AtomicFile().replace(path, content, Number(metadata.mode) & 0o777);
+        return { path };
     }
 }

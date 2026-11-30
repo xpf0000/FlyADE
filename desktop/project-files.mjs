@@ -3,8 +3,10 @@ import { constants, lstatSync, mkdirSync, renameSync, rmSync, rmdirSync, writeFi
 import { access, cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { captureFilesId, isCaptureDirectory } from './capture-paths.mjs';
+import { imageMimeType } from './image-formats.mjs';
 
 const maxTextBytes = 2 * 1024 * 1024;
+const maxImageBytes = 64 * 1024 * 1024;
 const maxBatchEntries = 128;
 const bom = Buffer.from([0xef, 0xbb, 0xbf]);
 const utf8 = new TextDecoder('utf-8', { fatal: true });
@@ -68,15 +70,16 @@ function assertUsable(item) {
   return item;
 }
 
-async function readText(item) {
+async function readContent(item, limit) {
   if (item.kind !== 'file') throw new Error('请选择一个文件。');
   const fd = await open(item.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await fd.stat({ bigint: true });
     if (!info.isFile()) throw new Error('请选择一个文件。');
-    if (info.size > BigInt(maxTextBytes)) return { kind: 'binary', reason: 'large' };
+    if (info.dev !== item.info.dev || info.ino !== item.info.ino) throw new Error('文件正在被修改，请重新打开。');
+    if (info.size > BigInt(limit)) return null;
     const chunks = [];
-    let remaining = maxTextBytes + 1;
+    let remaining = limit + 1;
     while (remaining > 0) {
       const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, remaining));
       const { bytesRead } = await fd.read(chunk, 0, chunk.length);
@@ -84,20 +87,27 @@ async function readText(item) {
       chunks.push(chunk.subarray(0, bytesRead));
       remaining -= bytesRead;
     }
-    if (!remaining) return { kind: 'binary', reason: 'large' };
+    if (!remaining) return null;
     const data = Buffer.concat(chunks);
     const stat = fingerprint(info);
     if (stat !== fingerprint(await fd.stat({ bigint: true }))) throw new Error('文件正在被修改，请重新打开。');
-    if (data.includes(0)) return { kind: 'binary', reason: 'encoding' };
-    try {
-      const text = utf8.decode(data);
-      const revision = revisionFor(info, data);
-      return { kind: 'text', text, revision, stat, mode: Number(info.mode) & 0o777, hasBom: data.subarray(0, 3).equals(bom) };
-    } catch {
-      return { kind: 'binary', reason: 'encoding' };
-    }
+    return { data, info, stat };
   } finally {
     await fd.close();
+  }
+}
+
+async function readText(item) {
+  const content = await readContent(item, maxTextBytes);
+  if (!content) return { kind: 'binary', reason: 'large' };
+  const { data, info, stat } = content;
+  if (data.includes(0)) return { kind: 'binary', reason: 'encoding' };
+  try {
+    const text = utf8.decode(data);
+    const revision = revisionFor(info, data);
+    return { kind: 'text', text, revision, stat, mode: Number(info.mode) & 0o777, hasBom: data.subarray(0, 3).equals(bom) };
+  } catch {
+    return { kind: 'binary', reason: 'encoding' };
   }
 }
 
@@ -241,6 +251,14 @@ export function createProjectFiles({ getProjectRoot, getCaptureRoot, trashItem, 
       const result = await readText(await locate(projectId, path));
       if (result.kind !== 'text') return result;
       return { kind: result.kind, text: result.text, revision: result.revision };
+    }),
+    previewImage: action(async ({ projectId, path }) => {
+      const item = await locate(projectId, path);
+      const mime = imageMimeType(path);
+      if (!mime) throw new Error('此图片格式不支持预览。');
+      const content = await readContent(item, maxImageBytes);
+      if (!content) throw new Error('图片超过 64 MiB，请用默认应用打开。');
+      return { mime, bytes: content.data };
     }),
     save: mutate(async ({ projectId, path, text, revision }) => {
       if (typeof text !== 'string' || text.includes('\0') || Buffer.byteLength(text) > maxTextBytes) {

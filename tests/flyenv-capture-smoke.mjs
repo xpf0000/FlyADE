@@ -67,7 +67,7 @@ try {
     process.stdin.on('data', data => appendFileSync(process.argv[2], data));
     process.stdout.write('CAPTURE_PTY_READY\\n');
   `)]);
-  await writeFile(join(dataDir, 'preferences.json'), JSON.stringify({ hideOnShortcut: true }));
+  await writeFile(join(dataDir, 'preferences.json'), JSON.stringify({ language: 'zh' }));
   app = await electron.launch({
     executablePath,
     args: executablePath ? [] : ['.'],
@@ -211,9 +211,10 @@ try {
     }
   }, { projectDir, saveCopy, discardedCapture });
 
-  const captureFiles = page.getByRole('button', { name: '截图文件', exact: true });
+  const captureFiles = page.locator('.app-footer').getByRole('button', { name: '截图文件', exact: true });
+  assert.equal(await page.locator('.sidebar').getByRole('button', { name: '截图文件', exact: true }).count(), 0);
   const captureTree = page.getByRole('tree', { name: '截图文件树' });
-  const shots = captureTree.getByRole('treeitem', { name: /Screenshot\.png/ });
+  const shots = captureTree.getByRole('treeitem', { name: /FlyCode-Screenshot-\d{13}\.png/ });
   await captureFiles.click();
   await captureTree.getByText('没有可显示的文件', { exact: true }).waitFor();
   await captureFiles.click();
@@ -301,11 +302,13 @@ try {
   ]);
   await page.getByText('截图路径已插入终端。', { exact: true }).waitFor();
 
-  const folders = await readdir(captureDir);
-  assert.equal(folders.length, 1);
-  const png = join(captureDir, folders[0], 'Screenshot.png');
+  const shotsOnDisk = await readdir(captureDir);
+  assert.equal(shotsOnDisk.length, 1);
+  const [fileName] = shotsOnDisk;
+  assert.match(fileName, /^FlyCode-Screenshot-\d{13}\.png$/);
+  const png = join(captureDir, fileName);
   await shots.first().locator('time').waitFor();
-  assert.equal(await shots.first().getAttribute('title'), `${folders[0]}/Screenshot.png`);
+  assert.equal(await shots.first().getAttribute('title'), fileName);
   assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), [png]);
   const expectedInput = `${quote(png)} `;
   const input = await waitForTerminalInput(expectedInput.length);
@@ -331,6 +334,14 @@ try {
   assert.deepEqual(result.left, [204, 102, 25, 255]);
   assert.deepEqual(result.right, [76, 153, 25, 255]);
   assert.ok(result.alteredPixels > 30, 'The drawn rectangle must be composited in the saved PNG.');
+  await shots.first().click();
+  const preview = page.getByRole('img', { name: fileName, exact: true });
+  await preview.waitFor();
+  assert.deepEqual(await preview.evaluate(async image => {
+    await image.decode();
+    return [image.naturalWidth, image.naturalHeight];
+  }), [result.width, result.height]);
+  await page.getByRole('button', { name: '返回终端', exact: true }).click();
 
   const save = await openSelector(button);
   await drag(save, 80, 80, 200, 200);
@@ -348,7 +359,7 @@ try {
   await cancel.getByRole('toolbar', { name: '截图工具' }).waitFor();
   await Promise.all([cancel.waitForEvent('close', { timeout: 10_000 }), cancel.keyboard.down('Escape')]);
   await page.waitForFunction(() => document.querySelector('.terminal-capture')?.disabled === false);
-  assert.deepEqual(await readdir(captureDir), folders);
+  assert.deepEqual(await readdir(captureDir), shotsOnDisk);
   assert.equal(await readFile(inputLog, 'utf8'), sentPaths);
   assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), [png, saveCopy]);
 
@@ -399,7 +410,7 @@ try {
   }
   if (windows) {
     await page.evaluate(() => window.flycode.updateSettings({ shortcut: 'Control+Alt+Shift+F9' }));
-    const foldersBeforeShortcut = await readdir(captureDir);
+    const shotsBeforeShortcut = await readdir(captureDir);
     const otherOpened = app.waitForEvent('window');
     const { workbenchId, otherId } = await app.evaluate(async ({ BrowserWindow }) => {
       globalThis.flycodeOddCaptureSize = true;
@@ -439,10 +450,10 @@ try {
     await drag(shortcutSelector, 80, 80, 200, 200);
     await Promise.all([shortcutSelector.waitForEvent('close'), shortcutSelector.getByRole('button', { name: '发送到终端', exact: true }).click()]);
     await page.getByText('截图路径已插入终端。', { exact: true }).waitFor();
-    const shortcutFolder = (await readdir(captureDir)).find(folder => !foldersBeforeShortcut.includes(folder));
-    assert.ok(shortcutFolder);
-    const shortcutPath = join(captureDir, shortcutFolder, 'Screenshot.png');
-    await shots.first().and(captureTree.locator(`[title="${shortcutFolder}/Screenshot.png"]`)).waitFor();
+    const shortcutFile = (await readdir(captureDir)).find(name => !shotsBeforeShortcut.includes(name));
+    assert.match(shortcutFile, /^FlyCode-Screenshot-\d{13}\.png$/);
+    const shortcutPath = join(captureDir, shortcutFile);
+    await shots.first().and(captureTree.locator(`[title="${shortcutFile}"]`)).waitFor();
     assert.equal(await app.evaluate(() => globalThis.flycodeRevealedScreenshots.at(-1)), shortcutPath);
     const shortcutInput = `${sentPaths}${quote(shortcutPath)} `;
     assert.equal(await waitForTerminalInput(shortcutInput.length), shortcutInput);

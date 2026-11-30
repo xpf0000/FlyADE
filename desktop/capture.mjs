@@ -1,7 +1,8 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { open, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { captureFolder } from './capture-controller.mjs';
 import { captureText } from './capture-language.mjs';
+import { captureFileName } from './capture-paths.mjs';
 
 function pixels(rect, width, height) {
   if (!rect || ![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) || rect.width <= 0 || rect.height <= 0) return null;
@@ -34,18 +35,27 @@ function cancelled(error, signal) {
 
 async function saveImage(userDataPath, png, signal) {
   const root = await captureFolder(userDataPath);
-  const folder = await mkdtemp(join(root, 'selection-'));
-  let saved = false;
-  try {
-    if (signal?.aborted) return null;
-    const path = join(folder, 'Screenshot.png');
-    await writeFile(path, png, { mode: 0o600, flag: 'wx' });
-    if (signal?.aborted) return null;
-    saved = true;
-    return path;
-  } finally {
-    if (!saved) await rm(folder, { recursive: true, force: true });
+  for (let timestamp = Date.now(); !signal?.aborted; timestamp++) {
+    const path = join(root, captureFileName(timestamp));
+    let file;
+    try { file = await open(path, 'wx', 0o600); }
+    catch (error) { if (error.code === 'EEXIST') continue; throw error; }
+
+    let saved = false;
+    try {
+      if (signal?.aborted) return null;
+      await file.writeFile(png);
+      await file.close();
+      if (signal?.aborted) return null;
+      saved = true;
+      return path;
+    } finally {
+      if (!saved) {
+        try { await file.close(); } finally { await rm(path, { force: true }); }
+      }
+    }
   }
+  return null;
 }
 
 export function createScreenCapture({

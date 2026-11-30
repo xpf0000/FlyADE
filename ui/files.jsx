@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Eye, EyeOff, ExternalL
   Scissors, Terminal, Trash2, X } from 'lucide-react';
 import { Modal } from './dialogs.jsx';
 import { captureFilesId } from '../desktop/capture-paths.mjs';
+import { imageMimeType } from '../desktop/image-formats.mjs';
 import './files.css';
 
 const FileEditor = lazy(() => import('./file-editor.jsx'));
@@ -32,6 +33,36 @@ function EntryIcon({ entry, expanded }) {
   if (/\.png$/i.test(entry.name)) return <Image size={15} />;
   return /\.(?:[cm]?[jt]sx?|rs|vue|py|go|rb|php|json|html|s?css|sh|ya?ml)$/i.test(entry.name)
     ? <FileCode2 size={15} /> : <File size={15} />;
+}
+
+function ImagePreview({ api, projectId, path, mime, source, openExternal }) {
+  const [preview, setPreview] = useState(null);
+
+  useEffect(() => {
+    let mounted = true;
+    let url;
+    async function load() {
+      try {
+        const content = source === undefined ? await api.previewImage({ projectId, path }) : { bytes: source, mime };
+        if (!mounted) return;
+        url = URL.createObjectURL(new Blob([content.bytes], { type: content.mime }));
+        setPreview({ url });
+      } catch (error) {
+        if (mounted) setPreview({ error: error.message });
+      }
+    }
+    void load();
+    return () => { mounted = false; if (url) URL.revokeObjectURL(url); };
+  }, [api, projectId, path, mime, source]);
+
+  if (!preview) return <div className="files-editor-empty" role="status">{t('正在读取图片…')}</div>;
+  if (preview.error) return <div className="files-editor-empty">
+    <p role="alert">{preview.error}</p>
+    {openExternal && <button type="button" className="button secondary" onClick={openExternal}><ExternalLink size={15} />{t('用默认应用打开')}</button>}
+  </div>;
+  return <div className="files-image-preview">
+    <img src={preview.url} alt={nameOf(path)} draggable={false} onError={() => setPreview({ error: t('无法预览此图片。') })} />
+  </div>;
 }
 
 function FileActionDialog({ dialog, rootLabel, dirtyCount, close, submit }) {
@@ -127,6 +158,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
   const [showHidden, setShowHidden] = useState(false);
   const [selected, setSelected] = useState('');
   const [activePath, setActivePath] = useState(null);
+  const [sourcePath, setSourcePath] = useState(null);
   const [editorShown, setEditorShown] = useState(false);
   const [status, setStatus] = useState(null);
   const [menu, setMenu] = useState(null);
@@ -136,6 +168,9 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
   const closeMenu = useCallback(() => setMenu(null), []);
   const openEditor = open && editorShown;
   const activeDoc = docs.get(activePath);
+  const imageMime = activePath && imageMimeType(activePath);
+  const svgSource = imageMime === 'image/svg+xml' && activeDoc?.kind === 'text';
+  const showImage = imageMime && (activeDoc?.kind === 'binary' || (svgSource && sourcePath !== activePath));
   const entryId = path => `${treeId}-${encodeURIComponent(path)}`;
   const input = path => ({ projectId, path });
   const report = (message, error = false) => setStatus({ message, error });
@@ -552,7 +587,14 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
             <span>{terminalActive ? t("返回终端") : t("返回项目")}</span>
           </button>
           {activePath && <span className="files-path truncate" title={activePath}>{activePath}</span>}
-          {activeDoc?.kind === 'text' && <div className="files-editor-actions">
+          {svgSource && <button type="button" className="files-workspace-button" onClick={() => setSourcePath(showImage ? activePath : null)}>
+            {showImage ? t('编辑 SVG 源码') : t('预览图片')}
+          </button>}
+          {showImage && <div className="files-editor-actions">
+            <Tool label={t('从磁盘重新读取')} disabled={!available || isDirty(activeDoc)} onClick={() => void readFile(activePath)}><RefreshCw size={15} /></Tool>
+            {api.open && <Tool label={t('用默认应用打开')} disabled={!available} onClick={() => run(() => api.open(input(activePath)))}><ExternalLink size={15} /></Tool>}
+          </div>}
+          {!showImage && activeDoc?.kind === 'text' && <div className="files-editor-actions">
             <Tool label={t("从磁盘重新读取")} disabled={!available || savingPath === activePath} onClick={() => {
               if (isDirty(activeDoc)) setDialog({ kind: 'reload', path: activePath });
               else void readFile(activePath);
@@ -573,13 +615,16 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
         </div>}
         <div className="files-editor-content">
           {activeDoc?.saveError && <div className="files-save-error" role="alert">{activeDoc.saveError}</div>}
-          {activeDoc?.kind === 'text' && <Suspense fallback={<div className="files-editor-empty">{t("正在打开编辑器…")}</div>}>
+          {showImage && <ImagePreview key={`${activePath}:${activeDoc.editorKey}`} api={api} projectId={projectId} path={activePath}
+            mime={imageMime} source={svgSource ? activeDoc.text : undefined}
+            openExternal={available && api.open ? () => run(() => api.open(input(activePath))) : null} />}
+          {!showImage && activeDoc?.kind === 'text' && <Suspense fallback={<div className="files-editor-empty">{t("正在打开编辑器…")}</div>}>
             <FileEditor key={`${activePath}:${activeDoc.editorKey}`} projectId={projectId} path={activePath} text={activeDoc.text} theme={theme}
               onChange={text => setDoc(activePath, current => current?.kind === 'text' ? { ...current, text } : current)}
               onSave={() => void saveFile(activePath)} />
           </Suspense>}
           {activeDoc?.kind === 'loading' && <div className="files-editor-empty" role="status">{t("正在读取文件…")}</div>}
-          {activeDoc?.kind === 'binary' && <div className="files-editor-empty">
+          {!showImage && activeDoc?.kind === 'binary' && <div className="files-editor-empty">
             <File size={29} /><strong>{activeDoc.reason === 'large' ? t("此文件超过 2 MiB") : t("此文件无法作为 UTF-8 文本编辑")}</strong>
             <div className="files-binary-actions">
               {api.open && <button type="button" className="button secondary" disabled={!available} onClick={() => run(() => api.open(input(activePath)))}><ExternalLink size={15} />{t("用默认应用打开")}</button>}

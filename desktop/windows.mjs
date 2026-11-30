@@ -10,6 +10,7 @@ const systemDirectory = () => join(
 );
 
 export const systemPowerShell = () => join(systemDirectory(), 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+export const systemTaskkill = () => join(systemDirectory(), 'taskkill.exe');
 
 // Adapted from FlyEnv src/shared/EnvSyncLocal.ts at a158622d (BSD 3-Clause).
 const environmentScript = `
@@ -70,14 +71,22 @@ export function isWindowsScript(file) {
 }
 
 export function windowsScriptCommand(file, args, env) {
-  // Batch launchers receive only fixed option names and validated session IDs.
+  // Batch launchers receive fixed options, validated IDs, and the generated settings path.
   // Initial prompts enter the terminal through its existing draft path.
-  if (args.some(arg => !/^[a-z0-9_=\-]+$/i.test(arg))) {
-    throw new Error('Windows 批处理启动器无法接收此参数。');
-  }
+  const launchArgs = args.map((arg, index) => {
+    if (['--settings', '--plugin-dir'].includes(args[index - 1]) && arg === env.FLYCODE_AGENT_CONFIG && !/["\r\n]/.test(arg)) {
+      return '"%FLYCODE_AGENT_CONFIG%"';
+    }
+    if (args[0] === 'attach') {
+      if (index === 1 && /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(arg)) return arg;
+      if (args[index - 1] === '--dir' && arg === env.FLYCODE_OPENCODE_CWD && !/["\r\n]/.test(arg)) return '"%FLYCODE_OPENCODE_CWD%"';
+    }
+    if (!/^[a-z0-9_.=\-]+$/i.test(arg)) throw new Error('Windows 批处理启动器无法接收此参数。');
+    return arg;
+  });
   return {
     file: join(systemDirectory(), 'cmd.exe'),
-    args: `/d /s /v:off /c ""%FLYCODE_AGENT_SCRIPT%"${args.length ? ' ' + args.join(' ') : ''}"`,
+    args: `/d /s /v:off /c ""%FLYCODE_AGENT_SCRIPT%"${launchArgs.length ? ' ' + launchArgs.join(' ') : ''}"`,
     env: { ...env, FLYCODE_AGENT_SCRIPT: file },
   };
 }

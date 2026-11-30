@@ -6,6 +6,26 @@ import { tmpdir } from 'node:os';
 import { Workspace } from '../desktop/workspace.mjs';
 import { agentCommand, findCodexSession } from '../desktop/agents.mjs';
 
+test('removing a project hides its sessions and re-adding restores its workspace data', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'flycode-remove-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const db = new Workspace(':memory:');
+  t.after(() => db.close());
+  const project = db.saveProject({ path: dir, name: 'Custom name', description: 'Original notes' });
+  const session = db.createSession(project.id, 'codex', 'Indexed session');
+  const note = db.saveNote({ scope: 'project', projectId: project.id, title: 'Saved note', body: 'body' });
+  db.removeProject(project.id);
+  assert.deepEqual(db.projects(), []);
+  assert.deepEqual(db.sessions(), []);
+  assert.throws(() => db.project(project.id), /找不到/);
+  assert.throws(() => db.session(session.id), /找不到/);
+  assert.equal(db.saveProject({ path: dir }).id, project.id);
+  assert.equal(db.project(project.id).name, 'Custom name');
+  assert.equal(db.project(project.id).description, 'Original notes');
+  assert.equal(db.sessions()[0].id, session.id);
+  assert.equal(db.notes(project.id)[0].id, note.id);
+});
+
 test('projects, notes and native session metadata survive reopening', () => {
   const dir = mkdtempSync(join(tmpdir(), 'flycode-test-'));
   let db;

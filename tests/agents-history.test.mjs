@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 import * as adapters from '../desktop/agents.mjs';
@@ -34,6 +35,11 @@ test('launches native sessions interactively and grants permissions only when se
     ['/tmp/Fly Code', '--session', openId]);
   assert.deepEqual(agentCommand('opencode', { prompt: '--help' }).args, ['--prompt=--help']);
   assert.deepEqual(agentCommand('opencode', { yolo: true }).env, { OPENCODE_PERMISSION: '{"*":"allow"}' });
+  assert.equal(adapters.agents.find(agent => agent.id === 'antigravity')?.command, 'agy');
+  assert.deepEqual(agentCommand('antigravity', { prompt: '--version' }).args, ['--prompt-interactive=--version']);
+  assert.deepEqual(agentCommand('antigravity', { nativeId: id, yolo: true, prompt: 'ignore' }).args,
+    ['--dangerously-skip-permissions', '--conversation', id]);
+  assert.throws(() => agentCommand('antigravity', { nativeId: '--continue' }), /会话 ID/);
   assert.equal(validAgentNativeId('kimi', `ses_${id}`), true);
   assert.equal(validAgentNativeId('opencode', openId), true);
   assert.equal(validAgentNativeId('claude', openId), false);
@@ -53,9 +59,38 @@ async function fixture(t) {
     KIMI_CODE_HOME: join(base, 'kimi'),
     COPILOT_HOME: join(base, 'copilot'),
     OPENCODE_DB: join(base, 'opencode.db'),
+    GEMINI_HOME: join(base, 'gemini'),
   };
   return { base, cwd, other, env };
 }
+
+test('Antigravity history matches the workspace metadata and resumes the original identifier', async t => {
+  const { listNativeHistory } = await import('../desktop/history.mjs');
+  const { cwd, other, env } = await fixture(t);
+  const path = join(env.GEMINI_HOME, 'antigravity-cli', 'conversations');
+  await mkdir(path, { recursive: true });
+  function field(value) {
+    const bytes = Buffer.from(value);
+    const length = bytes.length < 128 ? [bytes.length] : [bytes.length % 128 + 128, Math.floor(bytes.length / 128)];
+    return Buffer.concat([Buffer.from([10, ...length]), bytes]);
+  }
+  function write(session, folder, cascadeId = session) {
+    const db = new DatabaseSync(join(path, `${session}.db`));
+    try {
+      db.exec('CREATE TABLE trajectory_meta (cascade_id TEXT); CREATE TABLE trajectory_metadata_blob (id TEXT, data BLOB)');
+      db.prepare('INSERT INTO trajectory_meta VALUES (?)').run(cascadeId);
+      db.prepare('INSERT INTO trajectory_metadata_blob VALUES (?, ?)').run('main', Buffer.concat([
+        field(field(pathToFileURL(folder).href)), field(pathToFileURL(cwd).href),
+      ]));
+    } finally { db.close(); }
+  }
+  write(id, cwd);
+  write(otherId, other);
+  write(legacyId, cwd, otherId);
+  const items = await listNativeHistory({ cwd, env, agents: ['antigravity'] });
+  assert.deepEqual(items.map(({ nativeId }) => nativeId), [id]);
+  assert.deepEqual(adapters.agentCommand(items[0].agent, { nativeId: items[0].nativeId }).args, ['--conversation', id]);
+});
 
 async function jsonl(file, records) {
   await mkdir(dirname(file), { recursive: true });

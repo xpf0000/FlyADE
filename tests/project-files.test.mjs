@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, truncate, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createProjectFiles } from '../desktop/project-files.mjs';
@@ -86,6 +86,30 @@ test('distinguishes binary, skips large files and rejects tampered revisions', a
   assert.equal((await api.read(input('readme.md'))).reason, 'large');
   await assert.rejects(api.save({ ...input('image.png'), text: 'edited', revision: 'invalid' }), /编辑/);
   assert.deepEqual(await readFile(join(root, 'image.png')), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0]));
+});
+
+test('image previews read only supported images from the selected file scope', async t => {
+  const { root, other, captures, api, input } = await fixture(t);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=', 'base64');
+  const shot = 'FlyCode-Screenshot-1800000000000.png';
+  await Promise.all([
+    writeFile(join(root, 'Example.PNG'), png),
+    writeFile(join(root, 'large.png'), ''),
+    writeFile(join(root, 'notes.txt'), 'notes'),
+    writeFile(join(other, 'private.png'), png),
+    writeFile(join(captures, shot), png),
+  ]);
+  await truncate(join(root, 'large.png'), 64 * 1024 * 1024 + 1);
+  await symlink(other, join(root, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
+  for (const reference of [input('Example.PNG'), { projectId: '@captures', path: shot }]) {
+    const image = await api.previewImage(reference);
+    assert.equal(image.mime, 'image/png');
+    assert.deepEqual(Buffer.from(image.bytes), png);
+  }
+  await assert.rejects(api.previewImage(input('notes.txt')), /图片/);
+  await assert.rejects(api.previewImage(input('large.png')), /64 MiB/);
+  await assert.rejects(api.previewImage(input('../other/private.png')), /相对路径/);
+  await assert.rejects(api.previewImage(input('linked/private.png')), /符号链接/);
 });
 
 test('rejects traversal and linked path components even for authorized projects', async t => {

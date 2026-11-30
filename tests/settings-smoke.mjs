@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { _electron as electron } from 'playwright';
+import { systemLanguage } from '../desktop/preferences.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'flycode-settings-smoke-'));
 const profile = join(root, 'profile');
@@ -37,6 +38,22 @@ try {
     await writeFile(codexFixture, `@echo off\r\nif "%~1"=="--version" (echo codex-cli fixture& exit /b 0)\r\n"${process.execPath}" "%~dp0composer.cjs"\r\n`);
   }
   let page = await open();
+  const detected = systemLanguage(await app.evaluate(({ app }) => app.getPreferredSystemLanguages()));
+  assert.equal(await page.evaluate(async () => (await window.flycode.settings()).language), detected);
+  assert.equal(JSON.parse(await readFile(join(profile, 'preferences.json'), 'utf8')).language, detected);
+  if (process.platform === 'darwin') {
+    const tray = await app.evaluate(({ app, nativeImage }) => {
+      const { join } = process.getBuiltinModule('node:path');
+      const image = nativeImage.createFromPath(join(app.getAppPath(), 'assets/flycode-trayTemplate.png'));
+      return { size: image.getSize(), scales: image.getScaleFactors() };
+    });
+    assert.deepEqual(tray.size, { width: 18, height: 18 });
+    assert.deepEqual(tray.scales.sort(), [1, 2]);
+  }
+  if (detected !== 'zh') {
+    await page.evaluate(() => window.flycode.updateSettings({ language: 'zh' }));
+    await page.reload();
+  }
   await app.evaluate(({ Menu, Tray, BrowserWindow }) => {
     if (process.platform !== 'darwin' && (Menu.getApplicationMenu() || BrowserWindow.getAllWindows()[0].isMenuBarVisible())) {
       throw new Error('The main window still has a native menu');
@@ -51,6 +68,7 @@ try {
   await page.getByLabel('界面语言').selectOption('en');
   let dialog = page.getByRole('dialog', { name: 'Settings' });
   await dialog.waitFor();
+  assert.match(await page.evaluate(() => window.flycode.memory.rules()), /^# FlyCode Memory Rules/);
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0].webContents.send('capture:result', { error: 'Global notification in Settings' });
   });
@@ -78,9 +96,9 @@ try {
   assert.equal(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+Shift+8')), true);
   assert.equal(await dialog.getByLabel('Hide FlyCode before capturing').count(), 0);
   const captures = join(profile, 'captures');
-  const selection = join(captures, 'selection-abc123');
-  await mkdir(selection, { recursive: true });
-  await writeFile(join(selection, 'Screenshot.png'), 'test capture');
+  const screenshot = join(captures, 'FlyCode-Screenshot-1800000000000.png');
+  await mkdir(captures, { recursive: true });
+  await writeFile(screenshot, 'test capture');
   await writeFile(join(captures, 'keep.txt'), 'untouched');
   await app.evaluate(({ shell }) => {
     shell.openPath = async path => { globalThis.openedCaptureFolder = path; return ''; };
@@ -90,7 +108,7 @@ try {
   assert.equal(await app.evaluate(() => globalThis.openedCaptureFolder), captures);
   await dialog.getByRole('button', { name: 'Clear screenshots now', exact: true }).click();
   await dialog.getByRole('status').getByText('Removed one screenshot.').waitFor();
-  await assert.rejects(readFile(join(selection, 'Screenshot.png')), { code: 'ENOENT' });
+  await assert.rejects(readFile(screenshot), { code: 'ENOENT' });
   assert.equal(await readFile(join(captures, 'keep.txt'), 'utf8'), 'untouched');
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Open folder', exact: true }).click();

@@ -51,7 +51,7 @@ export class Workspace {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     const { user_version: version } = this.db.prepare('PRAGMA user_version').get();
-    if (version > 3) throw new Error('工作台数据由较新版本创建，请使用较新版本的 FlyCode。');
+    if (version > 4) throw new Error('工作台数据由较新版本创建，请使用较新版本的 FlyCode。');
     if (version === 0) this.db.exec(`
       BEGIN;
       CREATE TABLE projects (
@@ -77,18 +77,19 @@ export class Workspace {
     `);
     if (version < 2) this.db.exec('BEGIN; ALTER TABLE sessions ADD COLUMN ended_at INTEGER; PRAGMA user_version = 2; COMMIT;');
     if (version < 3) this.db.exec('BEGIN; ALTER TABLE sessions ADD COLUMN user_stopped INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 3; COMMIT;');
+    if (version < 4) this.db.exec('BEGIN; ALTER TABLE projects ADD COLUMN removed_at INTEGER; PRAGMA user_version = 4; COMMIT;');
   }
 
   close() { this.db.close(); }
 
   project(id) {
-    const row = this.db.prepare(`SELECT ${projectFields} FROM projects WHERE id = ?`).get(id);
+    const row = this.db.prepare(`SELECT ${projectFields} FROM projects WHERE id = ? AND removed_at IS NULL`).get(id);
     if (!row) throw new Error('找不到此项目。');
     return { ...row };
   }
 
   projects() {
-    return this.db.prepare(`SELECT ${projectFields} FROM projects ORDER BY updated_at DESC`).all();
+    return this.db.prepare(`SELECT ${projectFields} FROM projects WHERE removed_at IS NULL ORDER BY updated_at DESC`).all();
   }
 
   saveProject(input) {
@@ -97,6 +98,13 @@ export class Workspace {
     if (this.projects().some(project => project.path === path && project.id !== previous?.id)) {
       throw new Error('这个文件夹已经添加到工作台。');
     }
+    const removed = this.db.prepare(`SELECT ${projectFields} FROM projects WHERE path = ? AND removed_at IS NOT NULL`).get(path);
+    // Reopening the same folder restores its existing index and project metadata.
+    if (removed && !previous) {
+      this.db.prepare('UPDATE projects SET removed_at = NULL, updated_at = ? WHERE id = ?').run(Date.now(), removed.id);
+      return this.project(removed.id);
+    }
+    if (removed) throw new Error('此文件夹关联了已移除的项目，请重新添加该文件夹。');
     const row = {
       id: previous?.id ?? randomUUID(),
       path,
@@ -107,18 +115,25 @@ export class Workspace {
       now: Date.now(),
     };
     this.db.prepare(`
-      INSERT INTO projects VALUES ($id, $path, $name, $description, $version, $kind, $now)
+      INSERT INTO projects (id, path, name, description, version, kind, updated_at) VALUES ($id, $path, $name, $description, $version, $kind, $now)
       ON CONFLICT(id) DO UPDATE SET path=$path, name=$name, description=$description, version=$version, kind=$kind, updated_at=$now
     `).run(row);
     return this.project(row.id);
   }
 
+  removeProject(id) {
+    this.project(id);
+    this.db.prepare('UPDATE projects SET removed_at = ? WHERE id = ?').run(Date.now(), id);
+  }
+
   sessions() {
-    return this.db.prepare(`SELECT ${sessionFields} FROM sessions ORDER BY opened_at DESC, created_at DESC`).all().map(sessionData);
+    return this.db.prepare(`SELECT ${sessionFields} FROM sessions WHERE project_id IN (SELECT id FROM projects WHERE removed_at IS NULL)
+      ORDER BY opened_at DESC, created_at DESC`).all().map(sessionData);
   }
 
   session(id) {
-    const row = this.db.prepare(`SELECT ${sessionFields} FROM sessions WHERE id = ?`).get(id);
+    const row = this.db.prepare(`SELECT ${sessionFields} FROM sessions WHERE id = ?
+      AND project_id IN (SELECT id FROM projects WHERE removed_at IS NULL)`).get(id);
     if (!row) throw new Error('找不到此会话。');
     return sessionData(row);
   }

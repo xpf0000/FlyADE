@@ -6,6 +6,8 @@ import { Workspace, isAvailable, projectPath, validNativeId } from './workspace.
 import { agentCommand, agentLaunch, agents, codexHome, detectAgents, executable, findCodexSession, loginEnvironment, shellCommand, validAgentNativeId } from './agents.mjs';
 import { isWindowsScript } from './windows.mjs';
 import { Terminals } from './terminals.mjs';
+import { agentNotifications, antigravityBellEnabled } from './agent-notifications.mjs';
+import { prepareOpenCodeSession } from './opencode-notifications.mjs';
 import { listNativeHistory } from './history.mjs';
 import { createProjectFiles } from './project-files.mjs';
 import { createScreenCapture } from './capture.mjs';
@@ -44,6 +46,9 @@ async function boot() {
   const terminals = new Terminals();
   const discoveries = new Map();
   const runtimeOptions = new Map();
+  const preparingProjects = new Set();
+  const sessionAlerts = new Map();
+  let alertSequence = 0;
   const historyCache = new Map();
   let captureTarget;
   const captureScreen = createScreenCapture({
@@ -52,14 +57,14 @@ async function boot() {
   });
   const files = createProjectFiles({
     getProjectRoot: attachedProjectPath,
-    getCaptureRoot: () => captureFolder(dataPath),
+    getCaptureRoot: async () => projectPath(await captureFolder(dataPath)),
     trashItem: path => shell.trashItem(path),
     revealItem: path => shell.showItemInFolder(path),
   });
   const projectList = () => db.projects().map(project => ({ ...project, available: isAvailable(project.path) }));
   const snapshot = () => ({
     projects: projectList(),
-    sessions: db.sessions(),
+    sessions: db.sessions().map(session => ({ ...session, alert: sessionAlerts.get(session.id) })),
     terminals: terminals.list().map(item => {
       const options = runtimeOptions.get(item.id);
       return { ...item, yolo: options?.yolo ?? false, draftPending: Boolean(options?.draft) };
@@ -70,6 +75,18 @@ async function boot() {
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(channel, value);
   };
   const changed = () => { if (!quitting) send('workspace:changed', snapshot()); };
+  function recordAlert(id, reason, managed = false) {
+    if (quitting || closingTerminals) return;
+    const previous = sessionAlerts.get(id);
+    if (reason === 'clear') {
+      if (sessionAlerts.delete(id)) changed();
+    } else if (previous?.reason === reason) {
+      if (managed) previous.managed = true;
+    } else if (reason !== 'update' || !previous) {
+      sessionAlerts.set(id, { reason, sequence: ++alertSequence, managed });
+      changed();
+    }
+  }
   const canCaptureTo = id => typeof id === 'string' && terminals.running().some(item => item.id === id && !item.stopping);
   const capture = createCaptureController({
     captureScreen, getWindow: () => window, getUserDataPath: () => dataPath, globalShortcut, shell,
@@ -85,7 +102,7 @@ async function boot() {
       } catch (error) { send('capture:result', { error: message(error.message) }); }
     },
   });
-  const preferences = createPreferences(join(dataPath, 'preferences.json'), value => capture.setShortcut(value));
+  const preferences = createPreferences(join(dataPath, 'preferences.json'), value => capture.setShortcut(value), app.getPreferredSystemLanguages());
   let message = translator(await loadLocale(preferences.get().language));
   try { capture.setShortcut(preferences.get().shortcut); }
   catch (error) { console.warn('Unable to register saved capture shortcut:', error.message); }
@@ -153,14 +170,20 @@ async function boot() {
   }
 
   terminals.on('data', chunk => send('terminal:data', chunk));
+  terminals.on('attention', recordAlert);
   terminals.on('end', terminal => {
-    if (quitting) return;
     const options = runtimeOptions.get(terminal.id);
+    options?.notifications?.dispose();
+    if (options) options.notifications = null;
+    if (quitting) return;
     if (options) options.draft = null;
     const retained = new Set(terminals.list().map(item => item.id));
     for (const id of runtimeOptions.keys()) if (!retained.has(id)) runtimeOptions.delete(id);
     if (terminal.agent !== 'shell') {
       db.updateSession(terminal.id, { exitCode: terminal.exitCode, endedAt: Date.now(), userStopped: terminal.userStopped });
+      if (terminal.userStopped || terminal.exitCode || !['completed', 'failed'].includes(sessionAlerts.get(terminal.id)?.reason)) {
+        sessionAlerts.delete(terminal.id);
+      }
       const job = discoveries.get(terminal.id);
       if (job) {
         job.endedAt = Date.now();
@@ -200,20 +223,59 @@ async function boot() {
     const file = executable(adapter.command, env);
     if (!file) throw new Error(message('未检测到 {0}，请安装后重新检测。', adapter.label));
     const viaScript = isWindowsScript(file);
+    if (preparingProjects.has(input.projectId)) throw new Error('此项目已有 Agent 正在启动。');
+    const version = available.find(item => item.id === agent)?.version;
+    const openCodeMajor = Number(/\b(\d+)\.\d+\.\d+/.exec(version ?? '')?.[1] ?? 1);
+    const prepareOpenCode = agent === 'opencode' && openCodeMajor < 2;
+    if (prepareOpenCode && terminals.running().some(item => item.projectId === input.projectId && item.agent !== 'shell')) {
+      throw new Error('此项目已有 Agent 仍在运行，请先结束或回到原会话。');
+    }
+    const nativePrompt = nativeId || viaScript ? '' : initialPrompt;
     const spec = agentCommand(agent, {
       nativeId, newId, yolo, cwd: viaScript ? undefined : cwd,
-      prompt: nativeId || viaScript ? '' : initialPrompt,
+      prompt: nativePrompt, notifications: true,
     });
-    const launch = agentLaunch(file, spec.args, { ...env, ...spec.env });
     const session = known ?? db.createSession(input.projectId, agent, historical?.title || input.title || adapter.label, nativeId ?? newId);
+    let notifications;
+    if (prepareOpenCode) preparingProjects.add(input.projectId);
     try {
-      terminals.start({ id: session.id, projectId: input.projectId, agent, ...launch, cwd });
+      const legacyBell = agent === 'antigravity' && await antigravityBellEnabled(env);
+      const launchEnv = { ...env, ...spec.env };
+      const onAlert = (reason, managed) => recordAlert(session.id, reason, managed);
+      notifications = prepareOpenCode
+        ? await prepareOpenCodeSession({
+          file, cwd, env: launchEnv, nativeId, prompt: nativePrompt, receive: onAlert,
+          onPromptFailure() {
+            const options = runtimeOptions.get(session.id);
+            if (options?.notifications !== notifications) return;
+            options.draft = nativePrompt;
+            onAlert('failed', true);
+          },
+        })
+        : agentNotifications(agent, app.getPath('temp'), onAlert);
+      if (closingTerminals || quitting) throw new Error('FlyCode 正在退出。');
+      if (attachedProjectPath(input.projectId) !== cwd) throw new Error('项目的文件夹已经更改，请重试。');
+      if (known && terminals.running().some(terminal => terminal.id === session.id)) {
+        notifications?.dispose();
+        return session.id;
+      }
+      const args = prepareOpenCode && notifications ? notifications.args : [...(notifications?.args ?? []), ...spec.args];
+      const launch = agentLaunch(file, args, { ...launchEnv, ...notifications?.env });
+      terminals.start({ id: session.id, projectId: input.projectId, agent, ...launch, cwd, legacyBell });
     } catch (error) {
-      if (!known) db.removeSession(session.id);
+      notifications?.dispose();
+      if (!known && !quitting) db.removeSession(session.id);
       throw error;
+    } finally {
+      if (prepareOpenCode) preparingProjects.delete(input.projectId);
     }
-    const live = db.updateSession(session.id, { cwd, exitCode: null, openedAt: Date.now(), endedAt: null, userStopped: false });
-    runtimeOptions.set(session.id, { yolo, draft: (viaScript && !nativeId ? initialPrompt : spec.input) || null });
+    const live = db.updateSession(session.id, {
+      cwd, exitCode: null, openedAt: Date.now(), endedAt: null, userStopped: false,
+      ...(notifications?.nativeId ? { nativeId: notifications.nativeId } : {}),
+    });
+    sessionAlerts.delete(session.id);
+    runtimeOptions.set(session.id, { yolo, notifications, draft: (viaScript && !nativeId ? initialPrompt : spec.input) || null });
+    notifications?.start?.();
     historyCache.delete(input.projectId);
     scheduleCodex(live);
     changed();
@@ -286,6 +348,20 @@ async function boot() {
       changed();
       return project;
     },
+    'projects:remove': id => {
+      if (dirtyProjects.has(id)) throw new Error('移除前请保存或放弃该项目中未保存的修改。');
+      if (terminals.running().some(terminal => terminal.projectId === id)) throw new Error('移除前请结束该项目中运行的终端。');
+      const sessions = db.sessions().filter(session => session.projectId === id);
+      db.removeProject(id);
+      for (const session of sessions) {
+        clearDiscovery(session.id);
+        sessionAlerts.delete(session.id);
+      }
+      for (const item of terminals.list()) if (item.projectId === id) runtimeOptions.delete(item.id);
+      terminals.discardProject(id);
+      historyCache.delete(id);
+      changed();
+    },
     'projects:reveal': id => shell.showItemInFolder(attachedProjectPath(id)),
     'agents:refresh': async () => {
       env = await loginEnvironment();
@@ -329,10 +405,15 @@ async function boot() {
       db.updateSession(id, changes);
       changed();
     },
+    'session:read-alert': ({ id, sequence }) => {
+      const current = sessionAlerts.get(id);
+      if (current && current.sequence === sequence && ['completed', 'failed', 'update'].includes(current.reason)) recordAlert(id, 'clear');
+    },
     'session:remove': id => {
       if (terminals.running().some(terminal => terminal.id === id)) throw new Error('请先结束此会话。');
       clearDiscovery(id);
       db.removeSession(id);
+      sessionAlerts.delete(id);
       changed();
     },
     'terminal:attach': id => terminals.attach(id),
@@ -363,6 +444,7 @@ async function boot() {
     },
     'files:list': input => files.list(input),
     'files:read': input => files.read(input),
+    'files:preview-image': input => files.previewImage(input),
     'files:save': input => files.save(input),
     'files:create': input => files.create(input),
     'files:rename': input => files.rename(input),
@@ -426,19 +508,19 @@ async function boot() {
     'memory:service-status': () => memory.serviceStatus(),
     'memory:start-service': () => memory.startService(),
     'memory:stop-service': () => memory.stopService(),
-    'memory:configured-clients': () => memory.configuredClients(),
+    'memory:configured-clients': () => memory.configuredClients(preferences.get().language),
     'memory:quick-setup': async () => {
       const detected = available.length ? available : await detectAgents(env);
       return memory.quickSetup(detected.filter(agent => agent.available).map(agent => agent.id), preferences.get().language);
     },
     'memory:configure-client': client => memory.configureClient(client),
     'memory:config-snippet': client => memory.configSnippet(client),
-    'memory:rules': locale => memory.rules(locale),
-    'memory:install-rules': ({ client, locale, projectPath }) => {
+    'memory:rules': () => memory.rules(preferences.get().language),
+    'memory:install-rules': ({ client, projectPath }) => {
       if (projectPath !== undefined && !db.projects().some(project => project.path === projectPath && isAvailable(projectPath))) {
         throw new Error('项目文件夹不可用，请重新选择目录。');
       }
-      return memory.installRules(client, locale, projectPath);
+      return memory.installRules(client, preferences.get().language, projectPath);
     },
     'memory:backup': async () => {
       const selected = await dialog.showOpenDialog(window, { title: message('选择备份目标文件夹'), properties: ['openDirectory', 'createDirectory'] });
@@ -475,7 +557,15 @@ async function boot() {
     dirtyFiles = payload.total;
     dirtyProjects = new Set(payload.projects.filter(item => typeof item?.id === 'string' && item.count > 0).map(item => item.id));
   });
-  ipcMain.on('terminal:write', (event, { id, data }) => { if (trusted(event)) terminals.write(id, data); });
+  ipcMain.on('terminal:write', (event, { id, data }) => {
+    if (!trusted(event)) return;
+    const alert = sessionAlerts.get(id);
+    const waiting = alert?.managed && ['approval', 'input', 'auth'].includes(alert.reason);
+    if (alert && !waiting && typeof data === 'string' && (/[\r\n]$/.test(data) && !data.includes('\x1b') || data === '\x03')) {
+      recordAlert(id, 'clear');
+    }
+    terminals.write(id, data);
+  });
   ipcMain.on('terminal:size', (event, { id, cols, rows }) => { if (trusted(event)) terminals.resize(id, cols, rows); });
 
   function confirmDiscardingFiles() {
@@ -494,7 +584,7 @@ async function boot() {
   function createWindow() {
     window = new BrowserWindow({
       title: 'FlyCode',
-      icon: join(assetPath, 'flycode-app.png'),
+      icon: join(assetPath, process.platform === 'win32' ? 'flycode-app.png' : 'flycode-desktop.png'),
       width: 1440,
       height: 940,
       minWidth: 760,
@@ -578,6 +668,7 @@ async function boot() {
       db.updateSession(item.id, { endedAt: Date.now(), userStopped: true });
     }
     quitting = true;
+    for (const options of runtimeOptions.values()) options.notifications?.dispose();
     tray?.destroy();
     tray = null;
     for (const id of discoveries.keys()) clearDiscovery(id);
@@ -591,8 +682,12 @@ async function boot() {
   });
 
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
-  const trayIcon = process.platform === 'win32' ? join(assetPath, 'flycode-tray.ico')
-    : nativeImage.createFromPath(join(assetPath, 'flycode-tray.png')).resize({ width: 32, height: 32 });
+  const trayAsset = { darwin: 'flycode-trayTemplate.png', win32: 'flycode-tray.ico', linux: 'flycode-tray-linux.png' };
+  const trayIcon = nativeImage.createFromPath(join(assetPath, trayAsset[process.platform] ?? trayAsset.linux));
+  if (process.platform === 'darwin') {
+    trayIcon.setTemplateImage(true);
+    if (!app.isPackaged) app.dock?.setIcon(join(assetPath, 'flycode-desktop.png'));
+  }
   tray = new Tray(trayIcon);
   tray.setToolTip('FlyCode');
   tray.on('click', showWindow);

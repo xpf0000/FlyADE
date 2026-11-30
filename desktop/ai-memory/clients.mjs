@@ -13,6 +13,7 @@ export const CLIENTS = {
   kimi: 'kimi',
   opencode: 'openCode',
   copilot: 'copilotCli',
+  antigravity: 'antigravity',
 };
 
 const serverName = 'flycode-memory';
@@ -45,6 +46,7 @@ async function configPath(client, home, env) {
     case 'codex': path = join(env.CODEX_HOME || join(home, '.codex'), 'config.toml'); break;
     case 'claude': path = join(env.CLAUDE_CONFIG_DIR || home, '.claude.json'); break;
     case 'kimi': path = join(env.KIMI_CODE_HOME || join(home, '.kimi-code'), 'mcp.json'); break;
+    case 'antigravity': path = join(env.GEMINI_HOME || join(home, '.gemini'), 'config', 'mcp_config.json'); break;
     case 'copilot':
       path = join(env.COPILOT_HOME || env.COPILOT_CONFIG_DIR || join(home, '.copilot'), 'mcp-config.json');
       break;
@@ -71,6 +73,7 @@ function valueForClient(client, url, token) {
   const headers = { Authorization: `Bearer ${token}` };
   if (client === 'codex') return { url, http_headers: headers };
   if (client === 'kimi') return { url, headers };
+  if (client === 'antigravity') return { serverUrl: url, headers };
   if (client === 'opencode') return { type: 'remote', url, headers };
   if (client === 'copilot') return { tools: ['*'], type: 'http', url, source: 'user', headers };
   return { type: 'http', url, headers };

@@ -18,13 +18,13 @@ export class AtomicFile {
         this.io = io;
         this.syncDirectories = syncDirectories;
     }
-    async replace(path, bytes) {
+    async replace(path, bytes, mode = 0o600) {
         const directory = dirname(path);
         const temporary = join(directory, `.memory-${basename(path)}-${randomUUID()}.tmp`);
         let handle;
         let committed = false;
         try {
-            handle = await this.io.open(temporary, 'wx', 0o600);
+            handle = await this.io.open(temporary, 'wx', mode);
             await handle.writeFile(bytes);
             await handle.sync();
             await handle.close();

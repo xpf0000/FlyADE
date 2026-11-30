@@ -270,11 +270,11 @@ h1 { font-size: clamp(36px, 3.4vw, 51px); line-height: 1.15; font-weight: 720; l
 .app-footer span { display: inline-flex; align-items: center; gap: 6px; }
 .app-footer .footer-right { gap: 13px; }
 .app-footer .footer-left { gap: 12px; }
-.mcp-status { display: inline-flex; align-items: center; gap: 5px; padding: 3px 6px; border: 0; border-radius: 4px; color: inherit; background: transparent; white-space: nowrap; }
-.mcp-status:hover:enabled { background: var(--rail); color: var(--text); }
+.mcp-status, .footer-files { display: inline-flex; align-items: center; gap: 5px; padding: 3px 6px; border: 0; border-radius: 4px; color: inherit; background: transparent; white-space: nowrap; }
+.mcp-status:hover:enabled, .footer-files:hover { background: var(--rail); color: var(--text); }
+.footer-files[aria-pressed='true'] { background: var(--accent-pale); color: var(--accent); }
 .mcp-status .online { color: var(--green); }
 .toast { white-space: pre-line; }
-.app-footer .status-dot { width: 6px; height: 6px; }
 .terminal-deck { height: 100%; min-height: 0; display: grid; grid-template-rows: 45px minmax(0, 1fr) 29px; background: var(--terminal); color: var(--terminal-text); }
 .terminal-deck[hidden] { display: none; }
 .terminal-tabs { display: flex; align-items: center; gap: 6px; padding: 0 9px; background: light-dark(#f0efe8, #22251f); border-bottom: 1px solid light-dark(#dedbd1, #363a30); }
@@ -394,7 +394,6 @@ h1 { font-size: clamp(36px, 3.4vw, 51px); line-height: 1.15; font-weight: 720; l
 }
 .terminal-bell[aria-pressed="true"] { color: #f6b093; border-color: light-dark(#ba795d, #d69e82); background: #53372c; }
 
-.files-toggle[aria-pressed="true"] { background: var(--accent-pale); color: var(--accent); }
 .quick-icon.kimi, .session-icon.kimi { background: light-dark(#e7ece8, #243831); color: light-dark(#365e55, #9dc8b4); }
 .quick-icon.opencode, .session-icon.opencode { background: light-dark(#eae5d7, #3a3226); color: light-dark(#645734, #d9c392); }
 .quick-icon.copilot, .session-icon.copilot { background: light-dark(#e6e9ef, #2d3545); color: light-dark(#405775, #a2bae2); }

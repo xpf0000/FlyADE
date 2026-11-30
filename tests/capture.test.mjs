@@ -1,10 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { EventEmitter } from 'node:events';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createScreenCapture } from '../desktop/capture.mjs';
+import { createCaptureSelector } from '../desktop/capture-selector.mjs';
 import { terminalDraftText, terminalPathText } from '../ui/terminal-input.mjs';
 
 const png = Buffer.from(
@@ -57,13 +59,28 @@ test('captures the display under the cursor and saves the selector’s PNG priva
   const dataPath = await profile(t);
   const { service } = desktop();
   const file = await service(dataPath);
-  assert.equal(dirname(dirname(file)), join(dataPath, 'captures'));
+  assert.equal(dirname(file), join(dataPath, 'captures'));
+  assert.match(basename(file), /^FlyCode-Screenshot-\d{13}\.png$/);
   if (process.platform !== 'win32') {
     assert.equal((await stat(dirname(file))).mode & 0o777, 0o700);
     assert.equal((await stat(file)).mode & 0o777, 0o600);
   }
   assert.deepEqual(await readFile(file), png);
   assert.notEqual(await service(dataPath), file);
+});
+
+test('timestamp collisions keep existing screenshots intact', async t => {
+  const dataPath = await profile(t);
+  const root = join(dataPath, 'captures');
+  await mkdir(root);
+  const stamp = 1_800_000_000_000;
+  t.mock.method(Date, 'now', () => stamp);
+  const occupied = join(root, `FlyCode-Screenshot-${stamp}.png`);
+  await writeFile(occupied, 'previous image');
+  const next = await desktop().service(dataPath);
+  assert.equal(next, join(root, `FlyCode-Screenshot-${stamp + 1}.png`));
+  assert.equal(await readFile(occupied, 'utf8'), 'previous image');
+  assert.deepEqual(await readFile(next), png);
 });
 
 test('cancellation, abort and overlapping selectors leave no capture behind', async t => {
@@ -85,6 +102,42 @@ test('cancellation, abort and overlapping selectors leave no capture behind', as
   assert.deepEqual(await readdir(dataPath), []);
   assert.equal(await desktop({ selectRegion: async () => null }).service(dataPath), null);
   assert.deepEqual(await readdir(dataPath), []);
+});
+
+test('late ready and closing during show never use a destroyed selector', async () => {
+  const bounds = { x: 0, y: 0, width: 900, height: 700 };
+  let selector;
+  class Selector extends EventEmitter {
+    constructor() {
+      super();
+      selector = this;
+      const ipc = new EventEmitter();
+      ipc.handle = (...args) => ipc.on(...args);
+      this.webContents = new EventEmitter();
+      Object.assign(this.webContents, { ipc, mainFrame: {}, isDestroyed: () => this.isDestroyed(), setWindowOpenHandler() {} });
+    }
+    setMenu() {}
+    async loadFile() {}
+    isDestroyed() { return Boolean(this.destroyed); }
+    destroy() { this.destroyed = true; this.emit('closed'); }
+    setAlwaysOnTop() { this.assertAlive(); }
+    show() { this.assertAlive(); this.destroy(); }
+    setFullScreen() { this.assertAlive(); }
+    moveTop() { this.assertAlive(); }
+    assertAlive() { if (this.isDestroyed()) throw new Error('Object has been destroyed'); }
+  }
+  const choose = createCaptureSelector({ BrowserWindow: Selector, screen: {
+    getCursorScreenPoint: () => ({ x: 12, y: 12 }), getDisplayNearestPoint: () => ({ workArea: bounds }),
+  } });
+  for (const cancelledBeforeReady of [true, false]) {
+    const controller = new AbortController();
+    const pending = choose({ display: bounds, width: 900, height: 700, signal: controller.signal });
+    const contents = selector.webContents;
+    const event = { sender: contents, senderFrame: contents.mainFrame };
+    if (cancelledBeforeReady) controller.abort();
+    assert.doesNotThrow(() => contents.ipc.emit('capture:ready', event));
+    assert.equal(await pending, null);
+  }
 });
 
 test('an unidentified Linux portal source uses a preview instead of incorrect display bounds', async t => {

@@ -10,6 +10,7 @@ const dataDir = join(base, 'profile');
 const projectDir = join(base, '咖啡 Test');
 await mkdir(projectDir);
 await mkdir(dataDir);
+await writeFile(join(dataDir, 'preferences.json'), JSON.stringify({ language: 'zh' }));
 const artifacts = process.env.FLYCODE_ARTIFACTS;
 const executablePath = process.env.FLYCODE_TEST_EXECUTABLE;
 const windows = process.platform === 'win32';
@@ -331,6 +332,19 @@ try {
     await backToProject();
     console.log('Agent terminal closes on stop and natural exit, switches across projects, and retains output in session history.');
   }
+  await page.getByRole('navigation', { name: '本地项目' }).getByRole('button', { name: '咖啡工坊', exact: true }).click();
+  await page.getByRole('button', { name: '项目设置', exact: true }).click();
+  await page.getByRole('button', { name: '移除项目', exact: true }).click();
+  const removeProject = page.getByRole('dialog', { name: '移除项目', exact: true });
+  await removeProject.getByRole('button', { name: '确认移除', exact: true }).click();
+  await removeProject.waitFor({ state: 'detached' });
+  const railProject = page.getByRole('navigation', { name: '本地项目' }).getByRole('button', { name: '咖啡工坊', exact: true });
+  await railProject.waitFor({ state: 'detached' });
+  assert.ok(!(await page.evaluate(() => window.flycode.workspace())).sessions.some(row => row.projectId === snapshot.projects[0].id));
+  assert.equal((await page.evaluate(path => window.flycode.openProject(path), projectDir)).id, snapshot.projects[0].id);
+  await railProject.click();
+  await page.getByText('旧会话', { exact: true }).waitFor();
+
   const movedProject = join(base, 'moved-project');
   await rename(projectDir, movedProject);
   await symlink(movedProject, projectDir, windows ? 'junction' : 'dir');

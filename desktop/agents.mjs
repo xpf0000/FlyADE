@@ -13,6 +13,7 @@ export const agents = [
   { id: 'kimi', label: 'Kimi Code', command: 'kimi', yolo: true, initialPrompt: 'draft', site: 'https://moonshotai.github.io/kimi-code/' },
   { id: 'opencode', label: 'OpenCode', command: 'opencode', yolo: true, site: 'https://opencode.ai/docs/' },
   { id: 'copilot', label: 'GitHub Copilot CLI', command: 'copilot', yolo: true, initialPrompt: 'draft', site: 'https://docs.github.com/copilot/how-tos/copilot-cli' },
+  { id: 'antigravity', label: 'Antigravity CLI', command: 'agy', yolo: true, site: 'https://antigravity.google/docs/cli-getting-started' },
 ];
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -22,7 +23,7 @@ export function validAgentNativeId(agent, id) {
   if (typeof id !== 'string') return false;
   if (agent === 'opencode') return openCodeId.test(id);
   if (agent === 'kimi') return /^(ses|session)_/.test(id) && uuid.test(id.slice(id.indexOf('_') + 1));
-  return ['codex', 'claude', 'copilot'].includes(agent) && uuid.test(id);
+  return ['codex', 'claude', 'copilot', 'antigravity'].includes(agent) && uuid.test(id);
 }
 
 const nestedSessionVariables = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID',
@@ -135,11 +136,16 @@ export async function detectAgents(env) {
   }));
 }
 
-export function agentCommand(agent, { nativeId, newId, prompt, yolo, cwd } = {}) {
+export function agentCommand(agent, { nativeId, newId, prompt, yolo, cwd, notifications = false } = {}) {
   if (nativeId && !validAgentNativeId(agent, nativeId)) throw new Error('请输入完整的原生会话 ID。');
   const initial = prompt ? ['--', prompt] : [];
   if (agent === 'codex') {
     const options = ['--no-alt-screen'];
+    if (notifications) options.push(
+      '-c', 'tui.notifications=true',
+      '-c', 'tui.notification_method=osc777',
+      '-c', 'tui.notification_condition=always',
+    );
     if (yolo === true) options.push('--dangerously-bypass-approvals-and-sandbox');
     const args = nativeId ? ['resume', ...options, nativeId] : [...options, ...initial];
     return { command: 'codex', args, env: nativeId ? {} : { CODEX_INTERNAL_ORIGINATOR_OVERRIDE: 'FlyCode' } };
@@ -158,7 +164,7 @@ export function agentCommand(agent, { nativeId, newId, prompt, yolo, cwd } = {})
     const args = yolo === true ? ['--yolo'] : [];
     if (nativeId) args.push('--session', nativeId);
     // --prompt runs once and exits, with automatic tool approval.
-    return { command: 'kimi', args, env: {}, ...(prompt && !nativeId ? { input: prompt } : {}) };
+    return { command: 'kimi', args, env: notifications ? { PI_PROGRAM_STATUS: '1' } : {}, ...(prompt && !nativeId ? { input: prompt } : {}) };
   }
   if (agent === 'opencode') {
     const args = isAbsolute(cwd ?? '') ? [cwd] : [];
@@ -175,6 +181,12 @@ export function agentCommand(agent, { nativeId, newId, prompt, yolo, cwd } = {})
     }
     // Some versions open the TUI without executing --interactive's prompt.
     return { command: 'copilot', args, env: {}, ...(prompt && !nativeId ? { input: prompt } : {}) };
+  }
+  if (agent === 'antigravity') {
+    const args = yolo === true ? ['--dangerously-skip-permissions'] : [];
+    if (nativeId) args.push('--conversation', nativeId);
+    else if (prompt) args.push(`--prompt-interactive=${prompt}`);
+    return { command: 'agy', args, env: notifications ? { AGY_CLI_OSC7501: 'on', AGY_CLI_OSC7501_MESSAGES: 'brief' } : {} };
   }
   throw new Error('请选择支持的 Agent。');
 }

@@ -21,6 +21,7 @@ async function eventually(check, message) {
 }
 try {
   await Promise.all([mkdir(project), mkdir(profile)]);
+  await writeFile(join(profile, 'preferences.json'), JSON.stringify({ language: 'zh' }));
   await writeFile(shell, `#!/bin/sh
 if [ "$1" = "-ilc" ]; then
   printf '\\0__FLYCODE_ENV__\\0'

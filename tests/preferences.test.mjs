@@ -6,6 +6,19 @@ import { test } from 'node:test';
 import { createPreferences } from '../desktop/preferences.mjs';
 import { loadLocale, translator } from '../desktop/locales/index.mjs';
 
+test('first launch picks a supported system language and preserves explicit choices', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'flycode-language-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const english = join(root, 'english.json');
+  assert.equal(createPreferences(english, () => {}, ['en-GB']).get().language, 'en');
+  assert.equal(createPreferences(english, () => {}, ['zh-Hant-TW']).get().language, 'en');
+  const chinese = join(root, 'chinese.json');
+  assert.equal(createPreferences(chinese, () => {}, ['fr-FR', 'zh-Hans-CN']).get().language, 'zh');
+  const saved = createPreferences(chinese, () => {}, ['en-US']);
+  saved.update({ language: 'en' });
+  assert.equal(createPreferences(chinese, () => {}, ['zh-CN']).get().language, 'en');
+});
+
 test('settings persist across restarts and shortcut conflicts leave the previous setting intact', async () => {
   const root = await mkdtemp(join(tmpdir(), 'flycode-settings-'));
   const path = join(root, 'preferences.json');

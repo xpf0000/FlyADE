@@ -1,7 +1,7 @@
 import { lstat, mkdir, readdir, rmdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { captureText } from './capture-language.mjs';
-import { isCaptureDirectory } from './capture-paths.mjs';
+import { isCaptureDirectory, isCaptureFile } from './capture-paths.mjs';
 
 const modifiers = new Map([
   ['commandorcontrol', 'CommandOrControl'], ['cmdorctrl', 'CommandOrControl'],
@@ -51,6 +51,14 @@ async function pathInfo(path) {
 async function clearGeneratedCaptures(root) {
   let removed = 0;
   for (const entry of await readdir(root, { withFileTypes: true })) {
+    if (entry.isFile() && isCaptureFile(entry.name)) {
+      const file = join(root, entry.name);
+      if ((await pathInfo(file))?.isFile()) {
+        await unlink(file);
+        removed++;
+      }
+      continue;
+    }
     if (!entry.isDirectory() || !isCaptureDirectory(entry.name)) continue;
     const folder = join(root, entry.name);
     if (!(await pathInfo(folder))?.isDirectory()) continue;

@@ -15,6 +15,7 @@ const bin = join(fixture, 'bin');
 const shell = join(bin, 'env-shell');
 const codex = join(bin, 'codex');
 const kimi = join(bin, 'kimi');
+const agy = join(bin, 'agy');
 const id = '23456789-1234-4234-8234-123456789abc';
 const hiddenId = '23456789-1234-4234-8234-123456789abd';
 const executablePath = process.env.FLYCODE_TEST_EXECUTABLE;
@@ -43,6 +44,7 @@ async function putHistory(cwd, nativeId, title) {
 }
 try {
   await Promise.all([profile, project, other, nativeHome, bin].map(path => mkdir(path)));
+  await writeFile(join(profile, 'preferences.json'), JSON.stringify({ language: 'zh' }));
   await putHistory(project, id, '修复控制台布局');
   await putHistory(other, hiddenId, '其他项目私密会话');
   await writeFile(shell, "#!/bin/sh\nprintf '\\0__FLYCODE_ENV__\\0'\n/usr/bin/env -0\n");
@@ -52,16 +54,38 @@ printf 'ACTUAL_ARGS:%s\\n' "$*"
 printf '\\033[31mFLYCODE_RED\\033[0m\\n'
 while IFS= read -r line; do
   if [ "$line" = "exit" ]; then exit 0; fi
+  if [ "$line" = "request" ]; then
+    printf '\\033]777;notify;Codex;'
+    sleep 0.1
+    printf 'Approval requested: test command\\007'
+  elif [ "$line" = "answer" ]; then
+    printf '\\033]777;notify;Codex;Finished the task\\033\\\\'
+  fi
   printf 'SUBMITTED:%s\\n' "$line"
 done
 `);
   await writeFile(kimi, `#!/bin/sh
 if [ "$1" = "--version" ]; then echo 'Kimi Code 2.8.0 fixture'; exit 0; fi
 printf 'KIMI_ARGS:%s\\n' "$*"
-while IFS= read -r line; do printf 'SUBMITTED:%s\\n' "$line"; done
+printf '\\033]7501;state=working:app=kimi-code\\007\\033]7501;state=blocked:app=kimi-code:kind=question\\007'
+while IFS= read -r line; do
+  if [ "$line" = reply ]; then
+    printf '\\033]7501;state=working:app=kimi-code\\007\\033]7501;state=done:app=kimi-code\\007'
+  fi
+  printf 'SUBMITTED:%s\\n' "$line"
+done
 `);
-  await Promise.all([chmod(shell, 0o755), chmod(codex, 0o755), chmod(kimi, 0o755)]);
+  await writeFile(agy, `#!/bin/sh
+if [ "$1" = "--version" ]; then echo '1.5.20'; exit 0; fi
+printf 'AGY:%s\\n' "$*"
+printf '\\033]7501;state=blocked:app=antigravity:kind=permission\\007'
+while IFS= read -r line; do [ "$line" = exit ] && exit 0; done
+`);
+  await Promise.all([shell, codex, kimi, agy].map(file => chmod(file, 0o755)));
   await writeFile(join(project, 'task.md'), '# First task\n');
+  await writeFile(join(project, 'Photo.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=', 'base64'));
+  await writeFile(join(project, 'Diagram.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><rect width="32" height="16" fill="green"/></svg>');
+  await writeFile(join(project, 'Broken.png'), Buffer.from([0, 137, 80, 78, 71]));
   await writeFile(join(other, 'Finder & sample.txt'), 'External import\n');
   await writeFile(join(other, 'Capture.png'), 'Fixture path only\n');
   app = await electron.launch({
@@ -69,7 +93,7 @@ while IFS= read -r line; do printf 'SUBMITTED:%s\\n' "$line"; done
     env: {
       PATH: [bin, dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
       HOME: fixture, LANG: 'en_US.UTF-8', SHELL: shell, TMPDIR: fixture,
-      FLYCODE_DATA_DIR: profile, CODEX_HOME: nativeHome,
+      FLYCODE_DATA_DIR: profile, CODEX_HOME: nativeHome, GEMINI_HOME: join(fixture, 'gemini'),
     },
   });
   const page = await app.firstWindow();
@@ -127,7 +151,25 @@ while IFS= read -r line; do printf 'SUBMITTED:%s\\n' "$line"; done
   await eventually(async () => (await output())?.includes('Capture.png'));
   assert.doesNotMatch(await output(), /SUBMITTED:/);
 
-  await page.getByRole('button', { name: '项目文件', exact: true }).click();
+  await page.evaluate(id => window.flycode.write(id, '\u0015request\r'), terminalId);
+  const attentionButton = page.locator('.appbar').getByRole('button', { name: '关注' });
+  await attentionButton.locator('b').getByText('1').waitFor({ timeout: 3000 });
+  await attentionButton.click();
+  const attention = page.locator('.attention-list');
+  await attention.getByRole('button', { name: /等待审批/ }).click();
+  await terminalScreen.waitFor();
+  await page.evaluate(id => window.flycode.write(id, 'answer\r'), terminalId);
+  await attentionButton.click();
+  await attention.getByRole('button', { name: /本轮已完成/ }).click();
+  await eventually(async () => await attentionButton.locator('b').count() === 0);
+
+  const footer = page.locator('.app-footer');
+  assert.equal(await footer.getByText('本地工作区', { exact: true }).count(), 0);
+  assert.equal(await page.locator('.appbar').getByRole('button', { name: '项目文件', exact: true }).count(), 0);
+  const projectFiles = footer.getByRole('button', { name: '项目文件', exact: true });
+  assert.equal(await projectFiles.evaluate(button => button.nextElementSibling?.textContent.trim()), '截图文件');
+  await projectFiles.click();
+  assert.equal(await projectFiles.getAttribute('aria-pressed'), 'true');
   await page.getByText('task.md', { exact: true }).first().waitFor();
   const imported = await page.evaluate(projectId => window.flycode.files.clipboard({ projectId, destination: '' }), projectId);
   assert.ok(imported.paths.includes('Finder & sample.txt'));
@@ -153,6 +195,17 @@ while IFS= read -r line; do printf 'SUBMITTED:%s\\n' "$line"; done
   await save.click();
   await eventually(async () => (await readFile(join(project, 'task.md'), 'utf8')).includes('updated'));
   if (artifacts) await page.screenshot({ path: join(artifacts, 'file-editor.png') });
+  const projectTree = page.getByRole('tree', { name: '项目文件树' });
+  await projectTree.getByRole('treeitem', { name: 'Photo.png', exact: true }).click();
+  await eventually(() => page.getByRole('img', { name: 'Photo.png', exact: true }).evaluate(img => img.naturalWidth === 1));
+  await projectTree.getByRole('treeitem', { name: 'Diagram.svg', exact: true }).click();
+  await eventually(() => page.getByRole('img', { name: 'Diagram.svg', exact: true }).evaluate(img => img.naturalWidth === 32));
+  await page.getByRole('button', { name: '编辑 SVG 源码' }).click();
+  await editor.waitFor();
+  await page.getByRole('button', { name: '预览图片' }).click();
+  await page.getByRole('img', { name: 'Diagram.svg', exact: true }).waitFor();
+  await projectTree.getByRole('treeitem', { name: 'Broken.png', exact: true }).click();
+  await page.getByRole('alert').getByText('无法预览此图片。').waitFor();
   assert.deepEqual(errors, []);
   await page.evaluate(id => window.flycode.stop(id), terminalId);
   await eventually(() => page.evaluate(async key => !(await window.flycode.attach(key))?.running, terminalId));
@@ -165,9 +218,7 @@ while IFS= read -r line; do printf 'SUBMITTED:%s\\n' "$line"; done
     return 'unexpected resume';
   }, { projectId, terminalId, other });
   assert.match(moved, /绑定到之前的文件夹/);
-  const editorBack = page.getByRole('button', { name: '返回终端', exact: true });
-  if (await editorBack.isVisible()) await editorBack.click();
-  await page.getByRole('button', { name: '返回工作台', exact: true }).click();
+  await page.getByRole('heading', { name: '项目 with spaces', exact: true }).waitFor();
   await page.getByRole('button', { name: /Kimi Code/ }).click();
   const startDialog = page.getByRole('dialog', { name: '启动 Agent' });
   await startDialog.getByLabel('第一条消息').fill('FLYCODE_KIMI_DRAFT');
@@ -179,9 +230,29 @@ while IFS= read -r line; do printf 'SUBMITTED:%s\\n' "$line"; done
     return text?.includes('FLYCODE_KIMI_DRAFT') ? text : null;
   }, kimiId));
   assert.doesNotMatch(kimiOutput, /--yolo|SUBMITTED:/);
+  await attentionButton.click();
+  await attention.getByRole('button', { name: /等待回复/ }).click();
+  await page.evaluate(id => window.flycode.write(id, '\u0015reply\r'), kimiId);
+  await attentionButton.click();
+  await attention.getByRole('button', { name: /本轮已完成/ }).click();
   await page.evaluate(id => window.flycode.stop(id), kimiId);
   await eventually(() => page.evaluate(async key => !(await window.flycode.attach(key))?.running, kimiId));
-  console.log('Expansion smoke passed: scoped search and resume, YOLO and normal PTY, ANSI colors, capture, file drag, Finder clipboard, Monaco and task drafts.');
+  await page.getByRole('button', { name: /Antigravity CLI/ }).click();
+  await startDialog.getByLabel('第一条消息').fill('Check interactive launch');
+  await startDialog.getByLabel('随首条消息发送项目上下文').uncheck();
+  await startDialog.getByRole('button', { name: '启动并发送', exact: true }).click();
+  const agyId = await eventually(() => page.evaluate(async () => (await window.flycode.workspace()).terminals.find(x => x.running && x.agent === 'antigravity')?.id));
+  const agyOutput = await eventually(() => page.evaluate(async key => {
+    const text = (await window.flycode.attach(key))?.chunks.map(chunk => chunk.data).join('');
+    return text?.includes('AGY:') ? text : null;
+  }, agyId));
+  assert.match(agyOutput, /AGY:--prompt-interactive=Check interactive launch/);
+  assert.doesNotMatch(agyOutput, /--dangerously-skip-permissions/);
+  await attentionButton.click();
+  await attention.getByRole('button', { name: /等待审批/ }).click();
+  await page.evaluate(id => window.flycode.stop(id), agyId);
+  await eventually(() => page.evaluate(async key => !(await window.flycode.attach(key))?.running, agyId));
+  console.log('Expansion smoke passed: native search and resume, Codex/Kimi/Antigravity attention, PTY launch, capture, files, image previews and drafts.');
 } finally {
   await app?.close().catch(() => {});
   await rm(fixture, { force: true, recursive: true, maxRetries: 3 });

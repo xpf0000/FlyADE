@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node-pty';
+import { terminalNotifications } from './terminal-notifications.mjs';
 
 const BUFFER_LIMIT = 384 * 1024;
 const MAX_RUNNING = 12;
@@ -10,7 +11,7 @@ export class Terminals extends EventEmitter {
   #items = new Map();
   #shellCount = 0;
 
-  start({ id, projectId, agent, file, args, cwd, env }) {
+  start({ id, projectId, agent, file, args, cwd, env, legacyBell }) {
     const existing = this.#items.get(id);
     if (existing?.process) return this.meta(existing);
     if (this.running().length >= MAX_RUNNING) throw new Error('已打开 12 个终端，请先结束一个。');
@@ -26,6 +27,11 @@ export class Terminals extends EventEmitter {
     const entry = { id, projectId, agent, title, process: terminal, chunks: [], size: 0, seq: 0, startedAt: Date.now(), exitCode: null, stopping: false, userStopped: false };
     this.#items.delete(id);
     this.#items.set(id, entry);
+    const scanNotifications = agent === 'shell' ? null : terminalNotifications(agent, (reason, managed) => {
+      if (!entry.stopping) this.emit('attention', id, reason, managed);
+    }, {
+      reply: value => this.write(id, value), legacyBell,
+    });
     terminal.onData(data => {
       const chunk = { seq: ++entry.seq, data };
       entry.chunks.push(chunk);
@@ -34,6 +40,7 @@ export class Terminals extends EventEmitter {
         entry.size -= entry.chunks.shift().data.length;
       }
       this.emit('data', { id, ...chunk });
+      scanNotifications?.(data);
     });
     terminal.onExit(({ exitCode, signal }) => {
       clearTimeout(entry.killTimer);
@@ -65,6 +72,10 @@ export class Terminals extends EventEmitter {
   list() { return [...this.#items.values()].map(entry => this.meta(entry)); }
 
   running() { return this.list().filter(entry => entry.running); }
+
+  discardProject(projectId) {
+    for (const [id, item] of this.#items) if (item.projectId === projectId && !item.process) this.#items.delete(id);
+  }
 
   snapshot(id) {
     const entry = this.#items.get(id);

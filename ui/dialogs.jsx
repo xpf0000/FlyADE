@@ -19,7 +19,7 @@ export function Modal({ title, subtitle, children, close, className = '' }) {
   </dialog>;
 }
 
-function Form({ children, submit, close, label, disabled, danger, remove }) {
+function Form({ children, submit, close, label, disabled, danger, remove, removeLabel = t('删除记忆') }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   async function onSubmit(event) {
@@ -36,18 +36,19 @@ function Form({ children, submit, close, label, disabled, danger, remove }) {
     {children}
     {error && <p className="form-error" role="alert">{error}</p>}
     <div className="modal-actions">
-      {remove && <button type="button" className="text-button danger-text" onClick={remove}>{t("删除记忆")}</button>}
+      {remove && <button type="button" className="text-button danger-text" disabled={busy} onClick={remove}>{removeLabel}</button>}
       <button type="button" className="button quiet" onClick={close}>{t("取消")}</button>
       <button type="submit" className={danger ? 'button danger' : 'button primary'} disabled={busy || disabled}>{busy ? t("处理中…") : label}</button>
     </div>
   </form>;
 }
 
-export function ProjectDialog({ project, close, chosen, save }) {
+export function ProjectDialog({ project, close, chosen, save, remove }) {
   const [path, setPath] = useState(project?.path ?? '');
   const [error, setError] = useState('');
   return <Modal title={project ? t("项目设置") : t("添加项目")} subtitle={project ? null : t("选择一个本地文件夹，FlyCode 会记住它的位置。")} close={close}>
-    <Form close={close} label={project ? t("保存项目") : t("添加到工作台")} disabled={!path.trim()} submit={data => save({
+    <Form close={close} label={project ? t("保存项目") : t("添加到工作台")} disabled={!path.trim()}
+      remove={project && remove} removeLabel={t('移除项目')} submit={data => save({
       id: project?.id, path, name: data.get('name'), description: data.get('description'),
       version: data.get('version'), kind: data.get('kind'),
     })}>

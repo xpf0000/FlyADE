@@ -1,29 +1,32 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { _electron as electron } from 'playwright';
 
-const base = await mkdtemp(join(tmpdir(), 'flycode-memory-center-'));
+const base = await realpath(await mkdtemp(join(tmpdir(), 'flycode-memory-center-')));
 const profile = join(base, 'profile');
 const codexHome = join(base, 'codex');
 const project = join(base, 'Coffee Lab');
 const backup = join(base, 'backup');
+const bin = join(base, 'bin');
 const executablePath = process.env.FLYCODE_TEST_EXECUTABLE;
 let app;
 let page;
 
 try {
-  await Promise.all([profile, codexHome, project, backup].map(path => mkdir(path)));
+  await Promise.all([profile, codexHome, project, backup, bin].map(path => mkdir(path)));
+  await writeFile(join(profile, 'preferences.json'), JSON.stringify({ language: 'zh' }));
   await writeFile(join(codexHome, 'config.toml'), 'model = "existing-test-model"\n');
   const windows = process.platform === 'win32';
-  const fixture = join(base, windows ? 'codex.cmd' : 'codex');
+  const fixture = join(bin, windows ? 'codex.cmd' : 'codex');
   await writeFile(fixture, windows ? '@echo off\r\necho codex fixture\r\n' : '#!/bin/sh\necho codex fixture\n');
   if (!windows) await chmod(fixture, 0o755);
   app = await electron.launch({ executablePath, args: executablePath ? [] : ['.'], env: {
     ...process.env, FLYCODE_DATA_DIR: profile, CODEX_HOME: codexHome, ZDOTDIR: base, LC_ALL: 'C', LANG: 'C',
-    PATH: [base, process.env.PATH].join(delimiter), CLAUDE_CONFIG_DIR: join(base, 'claude'), KIMI_CODE_HOME: join(base, 'kimi'),
+    PATH: [bin, process.env.PATH].join(delimiter), CLAUDE_CONFIG_DIR: join(base, 'claude'), KIMI_CODE_HOME: join(base, 'kimi'),
     COPILOT_HOME: join(base, 'copilot'), OPENCODE_CONFIG_DIR: join(base, 'opencode'), OPENCODE_CONFIG: join(base, 'opencode', 'opencode.json'),
+    GEMINI_HOME: join(base, 'gemini'),
   } });
   page = await app.firstWindow();
   page.setDefaultTimeout(10_000);
@@ -160,7 +163,7 @@ try {
   await center.getByText('Codex 配置已就绪。 记忆规则已安装。', { exact: true }).waitFor();
   const configuration = await readFile(join(codexHome, 'config.toml'), 'utf8');
   assert.match(configuration, /existing-test-model/);
-  assert.match(await readFile(join(codexHome, 'AGENTS.md'), 'utf8'), /flycode_memory_search/);
+  assert.match(await readFile(join(codexHome, 'AGENTS.md'), 'utf8'), /# FlyCode 记忆规则[\s\S]*flycode_memory_search/);
   const endpoint = configuration.match(/url = "(http:\/\/127\.0\.0\.1:\d+\/mcp)"/)[1];
   const token = configuration.match(/Authorization = "(Bearer [A-Za-z0-9_-]+)"/)[1];
   const response = await fetch(endpoint, { method: 'POST', headers: {
@@ -223,7 +226,9 @@ try {
   assert.ok(await page.locator('.top-actions > button').evaluateAll(elements => elements.some(element => element.getAttribute('aria-label') === 'AI Memory')));
   await page.getByRole('button', { name: 'AI Memory', exact: true }).click();
   const englishCenter = page.getByRole('dialog', { name: 'AI Memory', exact: true });
-  await englishCenter.getByRole('button', { name: 'Agent setup', exact: true }).waitFor();
+  await englishCenter.getByRole('button', { name: 'Agent setup', exact: true }).click();
+  await englishCenter.getByRole('button', { name: 'Show instructions', exact: true }).click();
+  await englishCenter.locator('pre').filter({ hasText: '# FlyCode Memory Rules' }).waitFor();
   assert.deepEqual(errors, []);
   console.log('Memory center passed in Electron with WebGL, scoped CRUD, Agent setup, MCP logs, backup restore, and English localization.');
 } catch (error) {

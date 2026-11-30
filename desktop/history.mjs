@@ -3,6 +3,7 @@ import { lstat, open, opendir, readlink, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
 import { constants as zstd, createZstdDecompress } from 'node:zlib';
 import { codexHome, validAgentNativeId } from './agents.mjs';
 
@@ -443,12 +444,47 @@ async function copilotHistory(env, scope) {
   });
 }
 
+function firstProtoMessage(bytes) {
+  if (bytes?.[0] !== 0x0a) return null;
+  let size = 0;
+  for (let offset = 1; offset < Math.min(bytes.length, 6); offset++) {
+    const octet = bytes[offset];
+    size += (octet & 0x7f) * 128 ** (offset - 1);
+    if (octet < 0x80) return size <= bytes.length - offset - 1 ? bytes.subarray(offset + 1, offset + 1 + size) : null;
+  }
+  return null;
+}
+
+async function antigravityHistory(env, scope) {
+  const folder = join(env.GEMINI_HOME || join(userHome(env), '.gemini'), 'antigravity-cli', 'conversations');
+  const candidates = await directoryEntries(folder, candidateLimit * 2);
+  const matches = [];
+  for (const candidate of candidates.filter(item => item.isFile() && item.name.endsWith('.db')).slice(0, candidateLimit)) {
+    const nativeId = candidate.name.slice(0, -3);
+    if (!validAgentNativeId('antigravity', nativeId)) continue;
+    const file = join(folder, candidate.name);
+    const stats = await fileStat(file);
+    if (!stats) continue;
+    const workspace = await readDatabase(file, db => {
+      const meta = db.prepare('SELECT cascade_id FROM trajectory_meta LIMIT 1').get();
+      if (meta?.cascade_id !== nativeId) return null;
+      const blob = db.prepare("SELECT data FROM trajectory_metadata_blob WHERE id = 'main' AND length(data) <= ?").get(openingLimit);
+      // The first nested protobuf field is the workspace URI. Other URIs can name attachments.
+      const uri = firstProtoMessage(firstProtoMessage(blob?.data));
+      return uri ? fileURLToPath(Buffer.from(uri).toString('utf8')) : null;
+    });
+    if (await scope.matches(workspace)) matches.push(entry('antigravity', nativeId, nativeId, stats.mtimeMs));
+  }
+  return matches;
+}
+
 const readers = new Map([
   ['codex', codexHistory],
   ['claude', claudeHistory],
   ['kimi', kimiHistory],
   ['opencode', openCodeHistory],
   ['copilot', copilotHistory],
+  ['antigravity', antigravityHistory],
 ]);
 
 export async function listNativeHistory({ cwd, env = process.env, agents = [...readers.keys()] }) {

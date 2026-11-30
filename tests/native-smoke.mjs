@@ -117,6 +117,7 @@ async function terminal(id) {
 
 try {
   await Promise.all([mkdir(codexHome, { recursive: true }), mkdir(dataDir), mkdir(project), mkdir(join(home, '.claude'), { recursive: true })]);
+  await writeFile(join(dataDir, 'preferences.json'), JSON.stringify({ language: 'zh' }));
   await writeFile(shell, "#!/bin/sh\nprintf '\\0__FLYCODE_ENV__\\0'\n/usr/bin/env -0\n");
   await chmod(shell, 0o755);
   await writeFile(join(home, '.claude', '.claude.json'), JSON.stringify({

@@ -122,11 +122,15 @@ class MemoryService {
     return status;
   }
 
-  async configuredClients() {
+  async configuredClients(locale) {
     if (!this.serviceStatus().url) return [];
     const { url, token } = this.mcp.connection();
     const clients = Object.keys(CLIENTS);
-    const configured = await Promise.all(clients.map(client => isMemoryClientConfigured(client, url, token, this.home, this.env)));
+    const rules = locale ? await this.rules(locale) : null;
+    const configured = await Promise.all(clients.map(async client => {
+      if (!(await isMemoryClientConfigured(client, url, token, this.home, this.env))) return false;
+      return !rules || this.rulesInstaller.matches(CLIENTS[client], rules);
+    }));
     return clients.filter((_, index) => configured[index]);
   }
 
@@ -180,7 +184,9 @@ class MemoryService {
     if (!Object.hasOwn(CLIENTS, client)) return failed('client_unsupported');
     try {
       const rules = await this.rules(locale);
-      return { outcome: 'success', data: await this.rulesInstaller.install(CLIENTS[client], rules, projectPath) };
+      const data = await this.rulesInstaller.install(CLIENTS[client], rules, projectPath);
+      if (!projectPath) this.onServiceChange?.(this.serviceStatus());
+      return { outcome: 'success', data };
     } catch (error) {
       return failed(/^rules_[a-z_]+$/.test(error.message) ? error.message : 'rules_unavailable');
     }

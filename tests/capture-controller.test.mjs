@@ -90,6 +90,7 @@ test('cleanup removes generated screenshot files and preserves unrelated files a
   const outside = join(profile, 'saved');
   await Promise.all([mkdir(generated, { recursive: true }), mkdir(extra, { recursive: true }), mkdir(outside)]);
   await Promise.all([
+    writeFile(join(root, 'FlyCode-Screenshot-1800000000000.png'), 'capture'),
     writeFile(join(generated, 'Screenshot.png'), 'capture'),
     writeFile(join(extra, 'Screenshot.png'), 'capture'),
     writeFile(join(extra, 'notes.txt'), 'other'),
@@ -98,7 +99,7 @@ test('cleanup removes generated screenshot files and preserves unrelated files a
     symlink(outside, join(root, 'selection-Ab3Xy7'), process.platform === 'win32' ? 'junction' : 'dir'),
   ]);
   const app = await controller({ getUserDataPath: () => profile });
-  assert.deepEqual(await app.clearFolder(), { removed: 2 });
+  assert.deepEqual(await app.clearFolder(), { removed: 3 });
   assert.deepEqual((await readdir(root)).sort(), ['copied.png', 'selection-Ab3Xy7', 'selection-Ab3Xy8']);
   assert.deepEqual(await readdir(extra), ['notes.txt']);
   assert.deepEqual(await readdir(outside), ['Screenshot.png']);

@@ -3,6 +3,7 @@ import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { decodeCapturePng } from './capture.mjs';
 import { captureText } from './capture-language.mjs';
+import { captureFileName } from './capture-paths.mjs';
 
 const require = createRequire(import.meta.url);
 export function flyenvWindowManager(platform = process.platform) {
@@ -117,13 +118,14 @@ export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, scre
     selector.setMenu(null);
     const contents = selector.webContents;
     const ipc = contents.ipc;
-    const trusted = event => event.sender === contents && event.senderFrame === contents.mainFrame;
     let tracking;
     let shown = false;
     let done = false;
     let lastId;
     let lastPoint;
     let saving = false;
+    const active = () => !done && !selector.isDestroyed() && !contents.isDestroyed();
+    const trusted = event => active() && event.sender === contents && event.senderFrame === contents.mainFrame;
     const timeout = setTimeout(() => settle(null, new Error(text('selectorTimeout'))), 15000);
     const cancel = () => settle(null);
 
@@ -160,13 +162,14 @@ export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, scre
     }
 
     function hover() {
+      if (!active()) return;
       const viewport = selector.getContentBounds();
       const point = screen.getCursorScreenPoint();
       if (lastPoint?.x === point.x && lastPoint.y === point.y) return;
       lastPoint = point;
       const hit = hitTest(point.x - viewport.x, point.y - viewport.y, viewport);
       const id = hit?.id ?? null;
-      if (id === lastId) return;
+      if (id === lastId || !active()) return;
       lastId = id;
       contents.send('capture:window-hover', hit);
     }
@@ -182,11 +185,11 @@ export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, scre
       };
     });
     ipc.handle('capture:window-at-point', (event, x, y) => {
-      if (!trusted(event) || done) return null;
+      if (!trusted(event)) return null;
       return hitTest(x, y, selector.getContentBounds());
     });
     ipc.handle('capture:window-image', (event, id) => {
-      if (!trusted(event) || done) return null;
+      if (!trusted(event)) return null;
       return getWindow(id);
     });
     ipc.on('capture:stop-tracking', event => { if (trusted(event)) clearInterval(tracking); });
@@ -194,13 +197,13 @@ export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, scre
       if (trusted(event) && !saving && typeof png === 'string') settle(png);
     });
     ipc.handle('capture:save-copy', async (event, value) => {
-      if (!trusted(event) || done || saving) return { saved: false };
+      if (!trusted(event) || saving) return { saved: false };
       saving = true;
       try {
         const png = decodeCapturePng(nativeImage, value, language);
         const { canceled, filePath } = await dialog.showSaveDialog(selector, {
           title: text(toTerminal ? 'saveAndSendTitle' : 'saveAsTitle'),
-          defaultPath: 'FlyCode-Screenshot.png',
+          defaultPath: captureFileName(),
           properties: ['createDirectory', 'showOverwriteConfirmation'],
           filters: [{ name: text('png'), extensions: ['png'] }],
         });
@@ -219,13 +222,21 @@ export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, scre
       if (!trusted(event) || shown) return;
       shown = true;
       clearTimeout(timeout);
-      if (display) selector.setAlwaysOnTop(true, 'screen-saver');
-      selector.show();
-      if (fullscreen) coverWindowsTaskbar(selector, windowsPrimary);
-      selector.moveTop();
-      selector.focus();
-      hover();
-      if (getWindowAtPoint) tracking = setInterval(hover, 80);
+      try {
+        if (display) selector.setAlwaysOnTop(true, 'screen-saver');
+        if (!active()) return;
+        selector.show();
+        if (!active()) return;
+        if (fullscreen) coverWindowsTaskbar(selector, windowsPrimary);
+        if (!active()) return;
+        selector.moveTop();
+        if (!active()) return;
+        selector.focus();
+        hover();
+        if (getWindowAtPoint && active()) tracking = setInterval(hover, 80);
+      } catch (error) {
+        settle(null, active() ? new Error(text('selectorError'), { cause: error }) : undefined);
+      }
     });
 
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));

@@ -113,19 +113,26 @@ test('installing memory rules preserves existing FlyEnv blocks and user-owned in
   const prior = '# User instructions\n\n<!-- flyenv-ai-memory:start -->\nAn existing FlyEnv block.\n<!-- flyenv-ai-memory:end -->\n';
   await mkdir(codex, { recursive: true });
   await writeFile(instructions, prior);
-  assert.deepEqual((await memory.installRules('codex', 'en')).data, { path: instructions, unchanged: true });
-  assert.equal(await readFile(instructions, 'utf8'), prior);
+  assert.equal((await memory.installRules('codex', 'en')).outcome, 'success');
+  const withForeignBlock = await readFile(instructions, 'utf8');
+  assert.ok(withForeignBlock.startsWith(prior));
+  assert.match(withForeignBlock, /<!-- flycode-ai-memory:start -->\n# FlyCode Memory Rules/);
 
   const project = join(root, 'project');
   await mkdir(project);
   const projectInstructions = join(project, 'AGENTS.md');
-  await writeFile(projectInstructions, '# Project-owned content\n');
+  await writeFile(projectInstructions, '# Project-owned content\n\n<!-- flyenv-ai-memory:start -->\n# FlyCode 记忆规则\nold\n<!-- flyenv-ai-memory:end -->\n\n# After\n');
   assert.equal((await memory.installRules('codex', 'en', project)).outcome, 'success');
   const installed = await readFile(projectInstructions, 'utf8');
   assert.match(installed, /^# Project-owned content\n/);
-  assert.match(installed, /<!-- flyenv-ai-memory:start -->\n# FlyCode Memory Rules/);
+  assert.match(installed, /<!-- flycode-ai-memory:start -->\n# FlyCode Memory Rules/);
+  assert.ok(!installed.includes('flyenv-ai-memory:start'));
   assert.equal((await memory.installRules('codex', 'en', project)).data.unchanged, true);
   assert.equal(await readFile(projectInstructions, 'utf8'), installed);
+  await memory.installRules('codex', 'zh', project);
+  const localized = await readFile(projectInstructions, 'utf8');
+  assert.match(localized, /<!-- flycode-ai-memory:start -->\n# FlyCode 记忆规则/);
+  assert.ok(localized.endsWith('\n\n# After\n'));
 });
 
 test('one-click setup starts MCP, configures supported clients, and preserves conflicting configs', async t => {
@@ -150,9 +157,30 @@ test('one-click setup starts MCP, configures supported clients, and preserves co
   assert.match(rules, /flycode_memory_search/);
   await memory.quickSetup(['opencode'], 'en');
   assert.equal(await readFile(rulesPath, 'utf8'), rules);
+  assert.deepEqual(await memory.configuredClients('zh'), []);
+  await memory.quickSetup(['opencode'], 'zh');
+  assert.match(await readFile(rulesPath, 'utf8'), /# FlyCode 记忆规则/);
+  assert.deepEqual(await memory.configuredClients('zh'), ['opencode']);
   await memory.stopService();
   assert.equal(changes[0], true);
   assert.equal(changes.at(-1), false);
+});
+
+test('Antigravity quick setup uses serverUrl and installs the selected memory rules', async t => {
+  const { root, open } = await fixture(t);
+  const gemini = join(root, 'custom-gemini');
+  const config = join(gemini, 'config', 'mcp_config.json');
+  const memory = await open({ env: { GEMINI_HOME: gemini } });
+  await mkdir(join(gemini, 'config'), { recursive: true });
+  await writeFile(config, JSON.stringify({ mcpServers: { other: { command: 'keep-me' } } }));
+  const result = await memory.quickSetup(['antigravity'], 'zh');
+  assert.deepEqual(result.data?.map(({ client, connected, error_code }) => [client, connected, error_code]), [['antigravity', true, undefined]]);
+  const data = JSON.parse(await readFile(config, 'utf8'));
+  assert.deepEqual(data.mcpServers.other, { command: 'keep-me' });
+  assert.equal(data.mcpServers['flycode-memory'].serverUrl, memory.serviceStatus().url);
+  assert.match(data.mcpServers['flycode-memory'].headers.Authorization, /^Bearer /);
+  assert.match(await readFile(join(gemini, 'GEMINI.md'), 'utf8'), /^<!-- flycode-ai-memory:start -->\r?\n# FlyCode 记忆规则/);
+  assert.deepEqual(await memory.configuredClients('zh'), ['antigravity']);
 });
 
 test('authenticated MCP exposes five tools and persists an audit without bodies or credentials', async t => {

@@ -4,7 +4,7 @@ import { displayDate, resultData } from './records.jsx';
 
 const clients = [
   ['codex', 'Codex'], ['claude', 'Claude Code'], ['kimi', 'Kimi Code'],
-  ['opencode', 'OpenCode'], ['copilot', 'GitHub Copilot CLI'],
+  ['opencode', 'OpenCode'], ['copilot', 'GitHub Copilot CLI'], ['antigravity', 'Antigravity CLI'],
 ];
 
 function useOperation(t, notify) {
@@ -68,7 +68,7 @@ export function AgentSetup({ api, copy, locale, project, service, setService, t,
       const data = resultData(result);
       setConfigured(previous => ({ ...previous, [client]: data?.path ?? '' }));
       announce(t('configured', { client: label }));
-      const ruleData = resultData(await api.installRules(client, locale, destination === 'project' ? project?.path : undefined));
+      const ruleData = resultData(await api.installRules(client, destination === 'project' ? project?.path : undefined));
       setRulesPath(ruleData.path);
       announce(`${t('configured', { client: label })} ${t('installedRules')}`);
     });
@@ -79,12 +79,12 @@ export function AgentSetup({ api, copy, locale, project, service, setService, t,
   }
 
   function loadRules() {
-    void state.run('rules', async () => setRules(await api.rules(locale)));
+    void state.run('rules', async () => setRules(await api.rules()));
   }
 
   function installRules() {
     void state.run('install', async announce => {
-      const result = await api.installRules(client, locale, destination === 'project' ? project?.path : undefined);
+      const result = await api.installRules(client, destination === 'project' ? project?.path : undefined);
       const data = result?.outcome ? resultData(result) : result;
       setRulesPath(data?.rulesPath ?? data?.path ?? '');
       announce(t('installedRules'));

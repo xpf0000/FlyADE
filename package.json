@@ -1,6 +1,6 @@
 {
   "name": "flycode",
-  "version": "0.3.0",
+  "version": "0.3.6",
   "private": true,
   "description": "FlyCode local AI agent workspace",
   "author": "FlyCode",
@@ -67,17 +67,22 @@
       "desktop/**/*",
       "dist/**/*",
       "assets/flycode-app.png",
-      "assets/flycode-tray.png",
+      "assets/flycode-desktop.png",
+      "assets/flycode-trayTemplate*.png",
+      "assets/flycode-tray-linux.png",
       "assets/flycode-tray.ico",
       "assets/fonts/*.txt"
     ],
     "mac": {
       "category": "public.app-category.developer-tools",
       "identity": null,
-      "icon": "assets/flycode-app.png"
+      "icon": "assets/flycode-desktop.png"
     },
     "win": {
       "icon": "assets/flycode-app.png"
+    },
+    "linux": {
+      "icon": "assets/flycode-desktop.png"
     },
     "nsis": {
       "artifactName": "FlyCode-Setup-${version}.${ext}",

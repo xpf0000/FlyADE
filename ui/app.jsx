@@ -28,7 +28,7 @@ const agentDefaults = [
   { id: 'claude', label: 'Claude Code', available: false },
 ];
 const empty = { projects: [], sessions: [], terminals: [], agents: [] };
-const memoryAgentIds = ['codex', 'claude', 'kimi', 'opencode', 'copilot'];
+const memoryAgentIds = ['codex', 'claude', 'kimi', 'opencode', 'copilot', 'antigravity'];
 const memoryErrors = {
   memory_mcp_start_failed: '无法启动 MCP 服务。', memory_mcp_port_in_use: 'MCP 端口已被占用。',
   memory_mcp_stop_failed: '未能保存 MCP 的停止状态。', memory_no_agents: '未检测到可配置的 Agent。',
@@ -79,14 +79,11 @@ function storeSelection(key, value) {
   } catch { /* The current runtime can continue without a saved selection. */ }
 }
 
-function Sidebar({ projects, active, agents, running, currentTerminalId, add, change, showAgents, open, labelFor, capturesOpen, toggleCaptures }) {
+function Sidebar({ projects, active, agents, running, currentTerminalId, add, change, showAgents, open, labelFor }) {
   return <aside className="sidebar">
     <div className="sidebar-scroll">
       <button type="button" className="home-link" aria-current={active ? undefined : 'page'} onClick={() => change(null)}>
         <span className="nav-home-icon"><PanelRight size={16} /></span> {t("工作台")} <ChevronRight size={14} className="nav-caret" />
-      </button>
-      <button type="button" className="home-link" aria-pressed={capturesOpen} title={t('截图文件')} onClick={toggleCaptures}>
-        <span className="nav-home-icon"><Camera size={16} /></span>{t('截图文件')}<ChevronRight size={14} className="nav-caret" />
       </button>
       <div className="rail-head"><span>{t("本地项目")}</span><IconButton label={t("添加项目")} onClick={add}><Plus size={16} /></IconButton></div>
       <nav className="project-list" aria-label={t("本地项目")}>
@@ -153,11 +150,22 @@ function Onboarding({ add, openFolder, projects, change, showAgents }) {
   </div>;
 }
 
+const alertLabels = {
+  approval: '等待审批', input: '等待回复', auth: '需要登录', completed: '本轮已完成',
+  failed: '本轮出现错误', update: 'Agent 有新动态',
+};
+
+function exitedAbnormally(session, live) {
+  return !live?.running && !session.userStopped && Boolean(session.exitCode)
+    && ![129, 130, 143].includes(session.exitCode);
+}
+
 function statusFor(session, live) {
+  if (session.alert) return [t(alertLabels[session.alert.reason]), 'orange'];
   if (session.attention) return [t("等我处理"), 'orange'];
   if (live?.stopping) return [t("正在结束"), 'orange'];
   if (live?.running) return [t("已连接"), 'green'];
-  if (!session.userStopped && session.exitCode && session.exitCode !== 129 && session.exitCode !== 130 && session.exitCode !== 143) return [t("退出异常"), 'orange'];
+  if (exitedAbnormally(session, live)) return [t("退出异常"), 'orange'];
   if (session.nativeId) return [t("已关联"), 'neutral'];
   return [t("待关联"), 'neutral'];
 }
@@ -267,8 +275,8 @@ function Inspector({ project, notes, mode, setMode, scope, changeScope, attentio
     </div> : <div className="inspector-body">
       <div className="panel-title"><span className="panel-icon"><Bell size={15} /></span><h3>{t("需要你关注")}</h3></div>
       {attention.length ? <div className="attention-list">{attention.map(item => <button type="button" key={item.id} onClick={() => open(item)}>
-        <i className="status-dot orange" /><span><strong className="truncate">{item.title}</strong><small>{item.projectName} · {item.attention ? t("等我处理") : t("退出异常")}</small></span><ArrowRight size={15} />
-      </button>)}</div> : <div className="empty-memory"><p>{t("目前没有待处理会话")}</p><small>{t("会话可手动标为等我。异常退出也会出现在这里。")}</small></div>}
+        <i className="status-dot orange" /><span><strong className="truncate">{item.title}</strong><small>{item.projectName} · {t(item.reason)}</small></span><ArrowRight size={15} />
+      </button>)}</div> : <div className="empty-memory"><p>{t("目前没有待处理会话")}</p><small>{t("支持的 Agent 会自动报告审批、回复和本轮完成等动态。你也可以手动标为等我。")}</small></div>}
     </div>}
   </aside>;
 }
@@ -353,7 +361,7 @@ function App({ initialSettings }) {
     const unsubscribe = api.memory.onServiceChanged(status => { received = true; update(status); });
     api.memory.serviceStatus().then(status => { if (active && !received) update(status); }).catch(() => {});
     return () => { active = false; unsubscribe(); };
-  }, []);
+  }, [settings.language]);
 
   async function changeMemoryService(setup = false) {
     if (mcpBusy) return;
@@ -416,8 +424,12 @@ function App({ initialSettings }) {
   const scope = project ? requestedScope : 'global';
   const notes = { global: memory.global, project: memory.projectId === activeId ? memory.project : [] };
   const sessions = data.sessions.filter(item => item.projectId === activeId);
-  const attention = data.sessions.filter(session => session.attention || statusFor(session, data.terminals.find(item => item.id === session.id))[0] === t("退出异常"))
-    .map(session => ({ ...session, projectName: data.projects.find(item => item.id === session.projectId)?.name }));
+  const attention = data.sessions.flatMap(session => {
+    const terminal = data.terminals.find(item => item.id === session.id);
+    const reason = alertLabels[session.alert?.reason]
+      ?? (exitedAbnormally(session, terminal) ? '退出异常' : session.attention ? '等我处理' : null);
+    return reason ? [{ ...session, terminal, reason, projectName: data.projects.find(item => item.id === session.projectId)?.name }] : [];
+  }).sort((a, b) => (b.alert?.sequence ?? 0) - (a.alert?.sequence ?? 0));
   const shortcutTerminalId = !modal && selectedTerminal?.running && !selectedTerminal.stopping ? selectedTerminal.id : null;
 
   useEffect(() => {
@@ -588,9 +600,14 @@ function App({ initialSettings }) {
   }
 
   function onAttention(item) {
+    showPanel(false);
+    if (item.alert) void run(() => api.readSessionAlert({ id: item.id, sequence: item.alert.sequence }));
+    if (item.terminal && !item.terminal.stopping) {
+      showTerminal(item.terminal);
+      return;
+    }
     if (item.projectId !== activeId) chooseProject(item.projectId);
     else hideTerminal();
-    showPanel(false);
     setMenu(item.id);
     setTimeout(() => document.querySelector('.session-menu')?.scrollIntoView({ block: 'nearest' }), 40);
   }
@@ -622,8 +639,6 @@ function App({ initialSettings }) {
         {canQuickSetup && <ToolbarButton icon={Zap} label={t('一键启用 AI 记忆')} className="memory-quick-setup" disabled={mcpBusy}
           title={t('启动 MCP 并为已检测到的 Agent 配置记忆工具和规则')} onClick={() => changeMemoryService(true)} />}
         <ToolbarButton icon={Settings2} label={t('设置')} onClick={() => setModal({ kind: 'settings' })} />
-        {project && <ToolbarButton icon={FolderOpen} label={t("项目文件")} className="files-toggle" aria-pressed={filesScope === 'project'}
-          title={t(mac ? "项目文件（⌘E）" : "项目文件（Ctrl+E）")} onClick={() => toggleFiles('project')} />}
         <ToolbarButton icon={Bell} label={t("关注")} onClick={() => { setMode('queue'); showPanel(true); }}>
           {attention.length > 0 && <b>{attention.length}</b>}
         </ToolbarButton>
@@ -633,8 +648,7 @@ function App({ initialSettings }) {
     </header>
     <div className="app-body">
       <Sidebar projects={data.projects} active={activeId} agents={agents} running={running} currentTerminalId={selectedTerminal?.id} add={() => setModal({ kind: 'project' })}
-        change={chooseProject} showAgents={() => setModal({ kind: 'agents' })} open={showTerminal} labelFor={labelFor}
-        capturesOpen={capturesOpen} toggleCaptures={() => toggleFiles(captureFilesId)} />
+        change={chooseProject} showAgents={() => setModal({ kind: 'agents' })} open={showTerminal} labelFor={labelFor} />
       <main className="main-area">
         <FilesWorkbench project={filesRoot} open={Boolean(filesScope && filesRoot)} theme={appearance} onClose={() => toggleFiles(null)}
           terminalActive={!!selectedTerminal} workspaceKey={workspaceKey}>
@@ -667,11 +681,17 @@ function App({ initialSettings }) {
       </div>
     </div>
     <footer className="app-footer">
-      <span className="footer-left"><span><i className="status-dot green" /> {t("本地工作区")}</span>
+      <span className="footer-left">
         <button type="button" className="mcp-status" disabled={!memoryService || mcpBusy} aria-busy={mcpBusy}
           aria-label={`${mcpLabel} · ${t(memoryService?.running ? '停止 MCP' : '启动 MCP')}`}
           title={memoryService?.error_code ? memoryError(memoryService.error_code) : t(memoryService?.running ? '停止 MCP' : '启动 MCP')}
-          onClick={() => changeMemoryService()}><Power size={12} className={memoryService?.running ? 'online' : ''} />{mcpLabel}</button></span>
+          onClick={() => changeMemoryService()}><Power size={12} className={memoryService?.running ? 'online' : ''} />{mcpLabel}</button>
+        {project && <button type="button" className="footer-files" aria-pressed={filesScope === 'project'}
+          title={t(mac ? '项目文件（⌘E）' : '项目文件（Ctrl+E）')}
+          onClick={() => toggleFiles('project')}><FolderOpen size={13} />{t('项目文件')}</button>}
+        <button type="button" className="footer-files" aria-pressed={capturesOpen} title={t('截图文件夹')}
+          onClick={() => toggleFiles(captureFilesId)}><Folder size={13} />{t('截图文件')}</button>
+      </span>
       <span className="footer-right">{running.length > 0 && <span><CircleDot size={13} /> {running.length} {t("个终端运行中")}</span>}<span><Command size={12} /> {t("O 添加项目")}</span></span>
     </footer>
     {currentModal === 'settings' && <Settings settings={settings} save={saveSettings} close={closeModal}
@@ -681,11 +701,19 @@ function App({ initialSettings }) {
         service={memoryService} setService={setMemoryService}
         onChange={() => refreshMemory(value => value + 1)} />
     </Suspense>}
-    {currentModal === 'project' && <ProjectDialog project={modal.project} chosen={api.chooseProject} close={closeModal} save={async input => {
+    {currentModal === 'project' && <ProjectDialog project={modal.project} chosen={api.chooseProject} close={closeModal}
+      remove={() => setModal({ kind: 'remove-project', project: modal.project })} save={async input => {
       const saved = await api.saveProject(input);
       chooseProject(saved.id);
       closeModal();
     }} />}
+    {currentModal === 'remove-project' && <SimpleDialog title={t('移除项目')} action={t('确认移除')} close={closeModal} danger
+      subtitle={t('从工作台移除「{0}」。本地文件、记忆和会话索引会保留，重新添加同一文件夹即可恢复。', modal.project.name)}
+      save={async () => {
+        await api.removeProject(modal.project.id);
+        if (active === modal.project.id) chooseProject(null);
+        closeModal();
+      }} />}
     {launchModal && project && <LaunchDialog project={project} agents={agents} initialAgent={modal.preferred ?? (modal.session && agents.find(agent => agent.available && agent.id !== modal.session.agent)?.id)}
       handoff={modal.session} context={context} close={closeModal} start={start} help={id => run(() => api.agentHelp(id))} />}
     {currentModal === 'agents' && <AgentsDialog agents={agents} close={closeModal} refresh={() => run(api.refreshAgents)} help={id => run(() => api.agentHelp(id))} />}
