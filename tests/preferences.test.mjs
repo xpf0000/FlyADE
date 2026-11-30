@@ -15,13 +15,13 @@ test('settings persist across restarts and shortcut conflicts leave the previous
     shortcuts.push(value);
   };
   try {
-    await writeFile(path, JSON.stringify({ theme: 'invalid', language: 'en', ignored: true }));
+    await writeFile(path, JSON.stringify({ theme: 'invalid', language: 'en', hideOnShortcut: true }));
     const settings = createPreferences(path, applyShortcut);
-    assert.deepEqual(settings.get(), { language: 'en', theme: 'light', terminalTheme: 'dark', shortcut: '', hideOnShortcut: false });
-    const saved = settings.update({ theme: 'system', terminalTheme: 'light', shortcut: 'Command+Shift+5', hideOnShortcut: true });
+    assert.deepEqual(settings.get(), { language: 'en', theme: 'light', terminalTheme: 'dark', shortcut: '' });
+    const saved = settings.update({ theme: 'system', terminalTheme: 'light', shortcut: 'Command+Shift+5' });
     assert.deepEqual(createPreferences(path, applyShortcut).get(), saved);
     assert.throws(() => settings.update({ shortcut: 'Command+X', theme: 'dark' }), /Unavailable/);
-    assert.throws(() => settings.update({ hideOnShortcut: 'false' }), /设置/);
+    assert.throws(() => settings.update({ hideOnShortcut: false }), /设置/);
     assert.deepEqual(settings.get(), saved);
     assert.deepEqual(shortcuts, ['Command+Shift+5']);
   } finally { await rm(root, { recursive: true, force: true }); }

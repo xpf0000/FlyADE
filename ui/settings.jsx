@@ -92,8 +92,6 @@ export function Settings({ settings, save, close, openFolder, clearFolder, suspe
           {settings.shortcut && <button type="button" className="button quiet" disabled={busy} onClick={() => change('shortcut', '')}>{t('清除快捷键')}</button>}
         </div>
       </div>
-      <label className="settings-check"><input type="checkbox" checked={settings.hideOnShortcut} disabled={busy}
-        onChange={event => change('hideOnShortcut', event.target.checked)} />{t('截图前隐藏 FlyCode')}</label>
       <div className="settings-row">
         <div><strong>{t('截图文件夹')}</strong><p>{t('管理由 FlyCode 保存的截图。')}</p></div>
         <div className="settings-buttons">

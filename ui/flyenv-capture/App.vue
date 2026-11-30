@@ -2,8 +2,8 @@
   <div class="main h-full w-full flex items-center justify-center relative">
     <img
       v-if="screenImage"
-      style="image-rendering: high-quality"
       class="screen-image"
+      :style="screenImageSize"
       :src="screenImage"
       crossorigin="anonymous"
       decoding="sync"
@@ -54,6 +54,10 @@
   const screenImage = computed(() => {
     return store.screenImage
   })
+  const screenImageSize = computed(() => store.screenRect ? {
+    width: `${store.screenRect.width / store.scaleFactor}px`,
+    height: `${store.screenRect.height / store.scaleY}px`
+  } : undefined)
   const style = computed(() => {
     if (!rect.value?.width) {
       return {
@@ -110,6 +114,7 @@
         inset: 0;
         width: 100%;
         height: 100%;
+        image-rendering: high-quality;
         z-index: -1;
       }
 

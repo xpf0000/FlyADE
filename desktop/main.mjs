@@ -9,8 +9,8 @@ import { Terminals } from './terminals.mjs';
 import { listNativeHistory } from './history.mjs';
 import { createProjectFiles } from './project-files.mjs';
 import { createScreenCapture } from './capture.mjs';
-import { createCaptureSelector, flyenvWindowBounds, flyenvWindowManager } from './capture-selector.mjs';
-import { createCaptureController, normalizeCaptureShortcut } from './capture-controller.mjs';
+import { createCaptureSelector, flyenvWindowBounds, flyenvWindowManager, focusCapturedWindow, revealCapturedFile } from './capture-selector.mjs';
+import { captureFolder, createCaptureController, normalizeCaptureShortcut } from './capture-controller.mjs';
 import { clipboardFiles, copyFinderFiles } from './finder-clipboard.mjs';
 import { createPreferences } from './preferences.mjs';
 import { loadLocale, translator } from './locales/index.mjs';
@@ -52,6 +52,7 @@ async function boot() {
   });
   const files = createProjectFiles({
     getProjectRoot: attachedProjectPath,
+    getCaptureRoot: () => captureFolder(dataPath),
     trashItem: path => shell.trashItem(path),
     revealItem: path => shell.showItemInFolder(path),
   });
@@ -73,10 +74,14 @@ async function boot() {
   const capture = createCaptureController({
     captureScreen, getWindow: () => window, getUserDataPath: () => dataPath, globalShortcut, shell,
     getLanguage: () => preferences.get().language,
+    focusWindow: focusCapturedWindow,
+    revealItem: (path, target) => {
+      revealCapturedFile(shell, path, target);
+      send('files:captures-changed');
+    },
     onShortcut: async () => {
       try {
-        const terminalId = window && !window.isDestroyed() && window.isFocused() ? captureTarget : null;
-        await captureFromWorkbench({ terminalId });
+        await captureFromWorkbench({ terminalId: captureTarget }, true);
       } catch (error) { send('capture:result', { error: message(error.message) }); }
     },
   });
@@ -96,13 +101,9 @@ async function boot() {
   const refreshWindowBackground = () => { if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground()); };
   nativeTheme.on('updated', refreshWindowBackground);
 
-  function hideBeforeCapture(input) {
-    return typeof input?.hideWindow === 'boolean' ? input.hideWindow : preferences.get().hideOnShortcut;
-  }
-
-  async function captureFromWorkbench(input) {
+  async function captureFromWorkbench(input, foreground = false) {
     const terminalId = canCaptureTo(input?.terminalId) ? input.terminalId : null;
-    const path = await capture.run({ hideWindow: hideBeforeCapture(input), focusOnSuccess: Boolean(terminalId), toTerminal: Boolean(terminalId) });
+    const path = await capture.run({ focusOnSuccess: foreground || Boolean(terminalId), toTerminal: Boolean(terminalId) });
     if (path) send('capture:result', { path, terminalId: captureTarget === terminalId && canCaptureTo(terminalId) ? terminalId : null });
     return path;
   }
@@ -258,7 +259,11 @@ async function boot() {
     'capture:suspend-shortcut': suspended => globalShortcut.setSuspended(suspended === true && window.isFocused()),
     'capture:start': captureFromWorkbench,
     'capture:folder': () => capture.openFolder(),
-    'capture:clear': () => capture.clearFolder(),
+    'capture:clear': async () => {
+      const result = await capture.clearFolder();
+      if (result.removed) send('files:captures-changed');
+      return result;
+    },
     'projects:choose': async () => {
       const result = await dialog.showOpenDialog(window, { title: message('选择项目文件夹'), properties: ['openDirectory'] });
       return result.canceled ? null : result.filePaths[0];
@@ -354,7 +359,7 @@ async function boot() {
     },
     'terminal:capture': input => {
       if (!canCaptureTo(input?.terminalId)) throw new Error('请先打开一个运行中的终端。');
-      return capture.run({ hideWindow: hideBeforeCapture(input) });
+      return capture.run();
     },
     'files:list': input => files.list(input),
     'files:read': input => files.read(input),

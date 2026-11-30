@@ -50,6 +50,7 @@ if (frame) {
   try {
     store.language = frame.language
     store.toTerminal = frame.toTerminal
+    store.pixelAligned = frame.pixelAligned
     document.documentElement.lang = frame.language
     document.title = store.text('title')
     store.screenRect = frame.screenRect

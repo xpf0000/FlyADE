@@ -14,6 +14,7 @@ import { Settings } from './settings.jsx';
 import ScrollArea from './scroll-area.jsx';
 import { ToastProvider, useToast } from './toast.jsx';
 import { defaultPreferences } from '../desktop/preference-defaults.mjs';
+import { captureFilesId } from '../desktop/capture-paths.mjs';
 import appIcon from '../assets/flycode-app.png';
 import './style.css';
 
@@ -53,6 +54,12 @@ function IconButton({ label, children, className = '', ...props }) {
   return <button type="button" className={`icon-button ${className}`} title={label} aria-label={label} {...props}>{children}</button>;
 }
 
+function ToolbarButton({ icon: Icon, label, children, className = '', ...props }) {
+  return <button type="button" className={`toolbar-button ${className}`} title={label} aria-label={label} {...props}>
+    <Icon size={16} /><span>{label}</span>{children}
+  </button>;
+}
+
 function relativeTime(timestamp) {
   const minutes = Math.floor((Date.now() - timestamp) / 60000);
   if (minutes < 1) return t("刚刚");
@@ -72,11 +79,14 @@ function storeSelection(key, value) {
   } catch { /* The current runtime can continue without a saved selection. */ }
 }
 
-function Sidebar({ projects, active, agents, running, currentTerminalId, add, change, showAgents, open, labelFor }) {
+function Sidebar({ projects, active, agents, running, currentTerminalId, add, change, showAgents, open, labelFor, capturesOpen, toggleCaptures }) {
   return <aside className="sidebar">
     <div className="sidebar-scroll">
       <button type="button" className="home-link" aria-current={active ? undefined : 'page'} onClick={() => change(null)}>
         <span className="nav-home-icon"><PanelRight size={16} /></span> {t("工作台")} <ChevronRight size={14} className="nav-caret" />
+      </button>
+      <button type="button" className="home-link" aria-pressed={capturesOpen} title={t('截图文件')} onClick={toggleCaptures}>
+        <span className="nav-home-icon"><Camera size={16} /></span>{t('截图文件')}<ChevronRight size={14} className="nav-caret" />
       </button>
       <div className="rail-head"><span>{t("本地项目")}</span><IconButton label={t("添加项目")} onClick={add}><Plus size={16} /></IconButton></div>
       <nav className="project-list" aria-label={t("本地项目")}>
@@ -299,7 +309,8 @@ function App({ initialSettings }) {
   const [modal, setModal] = useState(null);
   const [menu, setMenu] = useState(null);
   const showNotice = useToast();
-  const [filesOpen, setFilesOpen] = useState(() => Boolean(initialValue('flycode.files-open')));
+  const [filesScope, setFilesScope] = useState(() => initialValue('flycode.files-open') ? 'project' : null);
+  const capturesOpen = filesScope === captureFilesId;
   const [workspaceKey, setWorkspaceKey] = useState(0);
   const [drafts, setDrafts] = useState({});
   const appearance = settings.theme === 'system' ? (systemDark ? 'dark' : 'light') : settings.theme;
@@ -500,10 +511,11 @@ function App({ initialSettings }) {
     setMenu(null);
   }
 
-  function toggleFiles(open = !filesOpen) {
-    if (open && !project) return;
-    setFilesOpen(open);
-    storeSelection('flycode.files-open', open ? 'true' : null);
+  function toggleFiles(scope) {
+    if (scope === 'project' && !project) return;
+    const next = scope === filesScope ? null : scope;
+    setFilesScope(next);
+    storeSelection('flycode.files-open', next === 'project' ? 'true' : null);
   }
 
   function beginLaunch(preferred) {
@@ -531,7 +543,7 @@ function App({ initialSettings }) {
       }
       if (event.key.toLowerCase() === 'e' && project) {
         event.preventDefault();
-        toggleFiles();
+        toggleFiles('project');
       }
       if (event.key.toLowerCase() === 'o') {
         event.preventDefault();
@@ -540,7 +552,7 @@ function App({ initialSettings }) {
     }
     window.addEventListener('keydown', shortcuts, true);
     return () => window.removeEventListener('keydown', shortcuts, true);
-  }, [project, modal, running, filesOpen]);
+  }, [project, modal, running, filesScope]);
 
   async function start(input) {
     const id = await api.start({ ...input, projectId: input.projectId ?? activeId });
@@ -593,6 +605,7 @@ function App({ initialSettings }) {
   const launchModal = modal?.kind === 'launch' || modal?.kind === 'handoff';
   const variants = terminals.filter(item => item.running || item.id === selectedTerminal?.id || item.id === secondary?.id);
   const currentModal = modal?.kind;
+  const filesRoot = capturesOpen ? { id: captureFilesId, name: t('截图文件夹') } : project;
 
   if (!api) return <div className="unsupported"><Logo /><h1>{t("请在 FlyCode 桌面应用中打开")}</h1><p>{t("本地项目、原生会话和终端由桌面应用提供。")}</p></div>;
   return <div className="app-frame" onClick={event => {
@@ -602,30 +615,28 @@ function App({ initialSettings }) {
       <div className="brand"><Logo /><strong>FlyCode</strong></div>
       <div className="breadcrumb"><span>{t("工作台")}</span>{project && <><ChevronRight size={13} /><strong className="truncate">{project.name}</strong></>}</div>
       <div className="top-actions">
-        <IconButton label={t('截图')} onClick={() => run(() => api.captureDesktop({
+        <ToolbarButton icon={Camera} label={t('截图')} onClick={() => run(() => api.captureDesktop({
           terminalId: selectedTerminal?.running ? selectedTerminal.id : null,
-        }))}><Camera size={16} /></IconButton>
-        <button type="button" className="queue-button" aria-label={t('AI 记忆')} onClick={() => setModal({ kind: 'memory-center' })}>
-          <BookOpen size={16} /><span>{t('AI 记忆')}</span>
-        </button>
-        {canQuickSetup && <button type="button" className="queue-button memory-quick-setup" disabled={mcpBusy}
-          title={t('启动 MCP 并为已检测到的 Agent 配置记忆工具和规则')} onClick={() => changeMemoryService(true)}><Zap size={15} />{t('一键启用 AI 记忆')}</button>}
-        <IconButton label={t('设置')} onClick={() => setModal({ kind: 'settings' })}><Settings2 size={16} /></IconButton>
-        {project && <button type="button" className="queue-button files-toggle" aria-pressed={filesOpen}
-          title={t(mac ? "项目文件（⌘E）" : "项目文件（Ctrl+E）")} aria-label={t("项目文件")} onClick={() => toggleFiles()}>
-          <FolderOpen size={16} /><span>{t("项目文件")}</span>
-        </button>}
-        <button type="button" className="queue-button" onClick={() => { setMode('queue'); showPanel(true); }}>
-          <Bell size={16} /><span>{t("关注")}</span>{attention.length > 0 && <b>{attention.length}</b>}
-        </button>
-        <IconButton label={t("显示上下文")} className="inspector-toggle" aria-expanded={panel} onClick={() => { setMode('context'); showPanel(!panel); }}><PanelRight size={17} /></IconButton>
+        }))} />
+        <ToolbarButton icon={BookOpen} label={t('AI 记忆')} onClick={() => setModal({ kind: 'memory-center' })} />
+        {canQuickSetup && <ToolbarButton icon={Zap} label={t('一键启用 AI 记忆')} className="memory-quick-setup" disabled={mcpBusy}
+          title={t('启动 MCP 并为已检测到的 Agent 配置记忆工具和规则')} onClick={() => changeMemoryService(true)} />}
+        <ToolbarButton icon={Settings2} label={t('设置')} onClick={() => setModal({ kind: 'settings' })} />
+        {project && <ToolbarButton icon={FolderOpen} label={t("项目文件")} className="files-toggle" aria-pressed={filesScope === 'project'}
+          title={t(mac ? "项目文件（⌘E）" : "项目文件（Ctrl+E）")} onClick={() => toggleFiles('project')} />}
+        <ToolbarButton icon={Bell} label={t("关注")} onClick={() => { setMode('queue'); showPanel(true); }}>
+          {attention.length > 0 && <b>{attention.length}</b>}
+        </ToolbarButton>
+        <ToolbarButton icon={PanelRight} label={t("显示上下文")} className="inspector-toggle" aria-expanded={panel}
+          onClick={() => { setMode('context'); showPanel(!panel); }} />
       </div>
     </header>
     <div className="app-body">
       <Sidebar projects={data.projects} active={activeId} agents={agents} running={running} currentTerminalId={selectedTerminal?.id} add={() => setModal({ kind: 'project' })}
-        change={chooseProject} showAgents={() => setModal({ kind: 'agents' })} open={showTerminal} labelFor={labelFor} />
+        change={chooseProject} showAgents={() => setModal({ kind: 'agents' })} open={showTerminal} labelFor={labelFor}
+        capturesOpen={capturesOpen} toggleCaptures={() => toggleFiles(captureFilesId)} />
       <main className="main-area">
-        <FilesWorkbench project={project} open={filesOpen && !!project} theme={appearance} onClose={() => toggleFiles(false)}
+        <FilesWorkbench project={filesRoot} open={Boolean(filesScope && filesRoot)} theme={appearance} onClose={() => toggleFiles(null)}
           terminalActive={!!selectedTerminal} workspaceKey={workspaceKey}>
           {!ready ? <div className="loading">{t("正在打开 FlyCode…")}</div>
             : !selectedTerminal && (project ? <ProjectHome project={project} agents={agents} sessions={sessions} terminals={data.terminals} launch={beginLaunch}

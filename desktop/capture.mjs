@@ -53,7 +53,7 @@ export function createScreenCapture({
   getWindowBounds = window => window.getBounds(), platform = process.platform,
 }) {
   let capturing = false;
-  return async function captureScreen(userDataPath, { signal, language = 'zh-CN', toTerminal = true, excludeWindowId } = {}) {
+  return async function captureScreen(userDataPath, { signal, language = 'zh-CN', toTerminal = true } = {}) {
     if (capturing) throw new Error(captureText(language, 'busy'));
     if (signal?.aborted) return null;
     capturing = true;
@@ -62,7 +62,6 @@ export function createScreenCapture({
       const displays = screen.getAllDisplays();
       const active = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
       const primary = platform === 'win32' && active.id === screen.getPrimaryDisplay().id;
-      const omitted = Number(mediaWindowId(excludeWindowId));
       const thumbnailSize = {
         width: Math.max(1, ...displays.map(item => Math.ceil(item.bounds.width * item.scaleFactor))),
         height: Math.max(1, ...displays.map(item => Math.ceil(item.bounds.height * item.scaleFactor))),
@@ -98,9 +97,15 @@ export function createScreenCapture({
       }
       if (signal?.aborted) return null;
       const { width, height } = image.getSize();
+      // Electron rounds display bounds to logical pixels. A full-resolution frame
+      // can therefore differ from those bounds times the display scale by a pixel.
+      const scale = active.scaleFactor;
+      const rounding = Math.ceil(scale / 2);
+      const pixelScale = display && Math.abs(width - Math.round(display.width * scale)) <= rounding &&
+        Math.abs(height - Math.round(display.height * scale)) <= rounding ? scale : undefined;
       const hitWindows = new Set();
       const exported = await selectRegion({
-        ...context, display, width, height, windowsPrimary: primary,
+        ...context, display, width, height, pixelScale, windowsPrimary: primary,
         dataUrl: `data:image/png;base64,${image.toPNG().toString('base64')}`,
         getWindowAtPoint: display && addon?.getWindowAtPoint ? (point, selectorId) => {
           const physical = platform === 'win32' ? screen.dipToScreenPoint?.(point) ?? point : point;
@@ -109,11 +114,11 @@ export function createScreenCapture({
             // FlyEnv obtains the window and its bounds from the same native hit test.
             const window = addon.getWindowAtPoint(physical.x, physical.y, selectorWindow);
             const id = window?.id;
-            if (!Number.isSafeInteger(id) || id <= 0 || id === omitted || id === selectorWindow) return null;
+            if (!Number.isSafeInteger(id) || id <= 0 || id === selectorWindow) return null;
             const raw = getWindowBounds(window);
             const bounds = platform === 'win32' ? screen.screenToDipRect?.(null, raw) ?? raw : raw;
-            const scaleX = width / display.width;
-            const scaleY = height / display.height;
+            const scaleX = pixelScale ?? width / display.width;
+            const scaleY = pixelScale ?? height / display.height;
             const region = pixels({
               x: (bounds.x - display.x) * scaleX, y: (bounds.y - display.y) * scaleY,
               width: bounds.width * scaleX, height: bounds.height * scaleY,

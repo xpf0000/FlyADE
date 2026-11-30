@@ -9,7 +9,7 @@ async function controller(options) {
   return capture.createCaptureController(options);
 }
 
-test('capture hides the visible workbench before taking a snapshot and restores it on cancellation', async () => {
+test('capture leaves the workbench visible and does not reveal a file when cancelled', async () => {
   let visible = true;
   const window = {
     isDestroyed: () => false,
@@ -21,12 +21,13 @@ test('capture hides the visible workbench before taking a snapshot and restores 
   };
   const app = await controller({
     captureScreen: async (_path, options) => {
-      assert.equal(visible, false);
-      assert.equal(options.mode, undefined);
+      assert.equal(visible, true);
+      assert.equal(options.excludeWindowId, undefined);
       return null;
     },
     getUserDataPath: () => '/unused',
     getWindow: () => window,
+    shell: { showItemInFolder: () => assert.fail('Cancelled capture must not open the file manager') },
   });
   assert.equal(await app.run({ hideWindow: true }), null);
   assert.equal(visible, true);
@@ -53,6 +54,31 @@ test('an unavailable global shortcut preserves the existing capture shortcut', a
   assert.equal(fired, 1);
   assert.equal(app.setShortcut(''), '');
   assert.equal(bindings.size, 0);
+});
+
+test('a successful capture raises and focuses a minimized workbench even without a terminal', async () => {
+  const calls = [];
+  const window = {
+    isDestroyed: () => false,
+    isMinimized: () => true,
+    isVisible: () => false,
+    restore: () => calls.push('restore'),
+    show: () => calls.push('show'),
+    moveTop: () => calls.push('raise'),
+    focus: () => calls.push('focus'),
+  };
+  const app = await controller({
+    captureScreen: async (_path, { toTerminal }) => {
+      assert.equal(toTerminal, false);
+      assert.deepEqual(calls, []);
+      return 'Screenshot.png';
+    },
+    getUserDataPath: () => '/unused',
+    getWindow: () => window,
+    shell: { showItemInFolder: path => calls.push(['reveal', path]) },
+  });
+  assert.equal(await app.run({ toTerminal: false }), 'Screenshot.png');
+  assert.deepEqual(calls, ['restore', 'show', 'raise', 'focus', ['reveal', 'Screenshot.png']]);
 });
 
 test('cleanup removes generated screenshot files and preserves unrelated files and symlinks', async t => {

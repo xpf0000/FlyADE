@@ -53,6 +53,7 @@ contextBridge.exposeInMainWorld('flycode', {
   capture: invoke('terminal:capture'),
   files: {
     trackDirty: count => ipcRenderer.send('files:dirty-count', count),
+    onCapturesChanged: callback => subscribe('files:captures-changed', callback),
     list: invoke('files:list'),
     read: invoke('files:read'),
     save: invoke('files:save'),

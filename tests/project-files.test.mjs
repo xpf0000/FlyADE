@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createProjectFiles } from '../desktop/project-files.mjs';
@@ -10,15 +10,17 @@ async function fixture(t) {
   t.after(() => rm(temp, { recursive: true, force: true }));
   const root = join(temp, '项目 with spaces');
   const other = join(temp, 'other');
-  await Promise.all([mkdir(root), mkdir(other)]);
+  const captures = join(temp, 'captures');
+  await Promise.all([mkdir(root), mkdir(other), mkdir(captures)]);
   const trashed = [];
   const api = createProjectFiles({
     getProjectRoot: id => ({ project: root, other })[id],
+    getCaptureRoot: () => captures,
     trashItem: async path => { trashed.push(path); await rename(path, join(temp, 'trash')); },
     revealItem: path => path,
   });
   const input = (path = '') => ({ projectId: 'project', path });
-  return { root, other, api, input, trashed };
+  return { root, other, captures, api, input, trashed };
 }
 
 test('lists project-relative children, directories first, with optional hidden entries', async t => {
@@ -32,6 +34,33 @@ test('lists project-relative children, directories first, with optional hidden e
   ]);
   assert.ok((await api.list({ ...input(), showHidden: true })).some(item => item.path === '.env'));
   assert.equal((await api.list(input('notes')))[0].path, 'notes/任务.md');
+});
+
+test('capture files list newest first and remain manageable at their saved paths', async t => {
+  const { root, captures, api, trashed } = await fixture(t);
+  const scope = { projectId: '@captures' };
+  const list = () => api.list({ ...scope, path: '' });
+  const older = 'selection-AbC123/Screenshot.png';
+  const newer = 'selection-XyZ789/Screenshot.png';
+  const standalone = 'Copy.png';
+  for (const [path, seconds] of [[older, 100], [newer, 300], [standalone, 200]]) {
+    const file = join(captures, path);
+    if (path.includes('/')) await mkdir(join(captures, path.split('/')[0]));
+    await writeFile(file, Buffer.from([137, 80, 78, 71, 0]));
+    await utimes(file, seconds, seconds);
+  }
+  await mkdir(join(captures, 'Folder'));
+  assert.deepEqual((await list()).map(entry => entry.path), [newer, standalone, older, 'Folder']);
+  assert.equal((await list())[0].modifiedAt, 300_000);
+  await assert.rejects(api.resolve({ ...scope, path: '../other' }), /相对路径/);
+  assert.equal((await api.read({ ...scope, path: newer })).kind, 'binary');
+  const { path } = await api.rename({ ...scope, path: newer, name: 'New.png' });
+  assert.equal((await list())[0].path, path);
+  await api.transfer({ projectId: 'project', destination: '', operation: 'copy', sources: [{ ...scope, path }] });
+  assert.deepEqual(await readFile(join(root, 'New.png')), await readFile(join(captures, path)));
+  await api.trash({ ...scope, path, confirmed: true });
+  assert.deepEqual(trashed, [join(captures, path)]);
+  assert.ok(!(await list()).some(entry => entry.path === path));
 });
 
 test('edits UTF-8 text, preserves BOM and CRLF, and refuses stale saves', async t => {

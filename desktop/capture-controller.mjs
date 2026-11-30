@@ -1,7 +1,7 @@
 import { lstat, mkdir, readdir, rmdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { captureText } from './capture-language.mjs';
+import { isCaptureDirectory } from './capture-paths.mjs';
 
 const modifiers = new Map([
   ['commandorcontrol', 'CommandOrControl'], ['cmdorctrl', 'CommandOrControl'],
@@ -51,7 +51,7 @@ async function pathInfo(path) {
 async function clearGeneratedCaptures(root) {
   let removed = 0;
   for (const entry of await readdir(root, { withFileTypes: true })) {
-    if (!entry.isDirectory() || !/^selection-[A-Za-z0-9]{6}$/.test(entry.name)) continue;
+    if (!entry.isDirectory() || !isCaptureDirectory(entry.name)) continue;
     const folder = join(root, entry.name);
     if (!(await pathInfo(folder))?.isDirectory()) continue;
     const png = join(folder, 'Screenshot.png');
@@ -66,7 +66,8 @@ async function clearGeneratedCaptures(root) {
 
 export function createCaptureController({
   captureScreen, getWindow, getUserDataPath, globalShortcut, shell,
-  onShortcut, getLanguage = () => 'zh-CN',
+  onShortcut, getLanguage = () => 'zh-CN', focusWindow = window => window.focus(),
+  revealItem = path => shell.showItemInFolder(path),
 }) {
   let request;
   let clearing = false;
@@ -77,35 +78,28 @@ export function createCaptureController({
   }
 
   return {
-    async run({ hideWindow = false, focusOnSuccess = true, toTerminal = true, excludeWindowId } = {}) {
+    async run({ focusOnSuccess = true, toTerminal = true } = {}) {
       assertIdle();
       const origin = getWindow();
-      const hidden = hideWindow && origin && !origin.isDestroyed() && !origin.isMinimized() && origin.isVisible();
-      const focused = hidden && origin.isFocused();
-      const id = excludeWindowId ?? (hideWindow && origin && !origin.isDestroyed() ? origin.getMediaSourceId?.() : undefined);
       request = new AbortController();
       const { signal } = request;
-      let result;
       try {
-        if (hidden) {
-          origin.hide();
-          await delay(250, undefined, { signal });
+        const path = await captureScreen(getUserDataPath(), { signal, language: getLanguage(), toTerminal });
+        if (!path || signal.aborted) return null;
+        const target = focusOnSuccess && origin && !origin.isDestroyed() ? origin : undefined;
+        if (target) {
+          if (target.isMinimized()) target.restore();
+          if (!target.isVisible()) target.show();
+          target.moveTop();
+          focusWindow(target);
         }
-        result = await captureScreen(getUserDataPath(), { signal, language: getLanguage(), toTerminal, excludeWindowId: id });
-        return result;
+        revealItem(path, target);
+        return path;
       } catch (error) {
         if (signal.aborted && error.name === 'AbortError') return null;
         throw error;
       } finally {
         request = undefined;
-        if (origin && !origin.isDestroyed()) {
-          if (hidden && !origin.isVisible() && !origin.isMinimized()) {
-            if (focused || (result && focusOnSuccess)) origin.show();
-            else origin.showInactive();
-          } else if (result && focusOnSuccess) {
-            origin.focus();
-          }
-        }
       }
     },
     abort() {

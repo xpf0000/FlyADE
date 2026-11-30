@@ -29,7 +29,11 @@ async function open() {
 try {
   await Promise.all([mkdir(project), mkdir(profile)]);
   if (windows) {
-    await writeFile(join(root, 'composer.cjs'), String.raw`process.stdout.write('\x1b[48;2;57;59;57mCOMPOSER TEST FIELD                 \x1b[0m\r\n'); process.stdin.resume();`);
+    await writeFile(join(root, 'composer.cjs'), String.raw`
+      process.stdout.write('\x1b[48;2;57;59;57mCOMPOSER TEST FIELD                 \x1b[0m\r\n');
+      process.stdout.write('\x1b[48;2;249;246;241mSUBMITTED TEST MESSAGE              \x1b[0m\r\n');
+      process.stdin.resume();
+    `);
     await writeFile(codexFixture, `@echo off\r\nif "%~1"=="--version" (echo codex-cli fixture& exit /b 0)\r\n"${process.execPath}" "%~dp0composer.cjs"\r\n`);
   }
   let page = await open();
@@ -72,9 +76,7 @@ try {
   await recorder.press('Control+Alt+Shift+8');
   await dialog.getByRole('button', { name: 'Clear shortcut', exact: true }).waitFor();
   assert.equal(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+Shift+8')), true);
-  const hide = dialog.getByLabel('Hide FlyCode before capturing');
-  await hide.click();
-  await hide.and(dialog.locator('input:checked')).waitFor();
+  assert.equal(await dialog.getByLabel('Hide FlyCode before capturing').count(), 0);
   const captures = join(profile, 'captures');
   const selection = join(captures, 'selection-abc123');
   await mkdir(selection, { recursive: true });
@@ -92,6 +94,11 @@ try {
   assert.equal(await readFile(join(captures, 'keep.txt'), 'utf8'), 'untouched');
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Open folder', exact: true }).click();
+  for (const label of ['Capture', 'AI Memory', 'Settings', 'Project files', 'Attention']) {
+    const action = page.locator('.top-actions').getByRole('button', { name: label, exact: true });
+    await action.getByText(label, { exact: true }).waitFor();
+    assert.equal(await action.locator('svg').count(), 1);
+  }
   if (windows) {
     await app.evaluate((_electron, fixture) => {
       const fs = process.getBuiltinModule('node:fs');
@@ -118,7 +125,7 @@ try {
   await viewport.evaluate(node => { node.dataset.originalViewport = 'true'; });
   assert.equal(await viewport.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(255, 252, 246)');
   const originalId = await page.evaluate(async () => (await window.flycode.workspace()).terminals[0].id);
-  async function checkComposerColors(background, foreground) {
+  async function checkCodexColors(composer, history, foreground) {
     if (!windows) return;
     const screen = page.locator('.xterm-screen');
     const until = Date.now() + 6000;
@@ -133,12 +140,12 @@ try {
           }
           return count;
         });
-      }, { png, colors: [background, foreground] });
-      if (counts[0] > 100 && counts[1] > 5) return;
+      }, { png, colors: [composer, history, foreground] });
+      if (counts[0] > 100 && counts[1] > 100 && counts[2] > 5) return;
     }
-    assert.fail(`Composer colors rgb(${background}) and rgb(${foreground}) did not render`);
+    assert.fail(`Expected Codex colors ${JSON.stringify({ composer, history, foreground })} did not render`);
   }
-  await checkComposerColors([244, 241, 236], [47, 53, 45]);
+  await checkCodexColors([244, 241, 236], [249, 246, 241], [47, 53, 45]);
   assert.deepEqual(await app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0];
     window.close();
@@ -154,7 +161,15 @@ try {
   assert.equal(await viewport.getAttribute('data-original-viewport'), 'true');
   assert.equal(await page.evaluate(async () => (await window.flycode.workspace()).terminals[0].id), originalId);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await checkComposerColors([57, 59, 57], [238, 236, 229]);
+  await checkCodexColors([57, 59, 57], [66, 68, 66], [238, 236, 229]);
+  await page.setViewportSize({ width: 991, height: 680 });
+  assert.ok(await page.locator('.top-actions').evaluate(actions =>
+    Array.from(actions.children).every(button => button.getBoundingClientRect().right <= innerWidth)));
+  await page.setViewportSize({ width: 760, height: 680 });
+  await page.locator('.top-actions').getByRole('button', { name: 'Show context' }).waitFor();
+  assert.equal(await page.locator('.top-actions button > span:visible').count(), 0);
+  assert.ok(await page.locator('.top-actions').evaluate(actions =>
+    Array.from(actions.children).every(button => button.getBoundingClientRect().right <= innerWidth)));
   const exited = app.waitForEvent('close');
   await app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0];
@@ -168,7 +183,7 @@ try {
   dialog = page.getByRole('dialog', { name: 'Settings' });
   await dialog.waitFor();
   const restored = await page.evaluate(() => window.flycode.settings());
-  assert.deepEqual(restored, { language: 'en', theme: 'dark', terminalTheme: 'dark', shortcut: 'Control+Alt+Shift+8', hideOnShortcut: true });
+  assert.deepEqual(restored, { language: 'en', theme: 'dark', terminalTheme: 'dark', shortcut: 'Control+Alt+Shift+8' });
   assert.equal(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+Shift+8')), true);
   const clear = dialog.getByRole('button', { name: 'Clear shortcut', exact: true });
   await clear.click();

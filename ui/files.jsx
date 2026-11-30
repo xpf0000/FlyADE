@@ -1,9 +1,10 @@
-import { t } from './i18n.mjs';
+import { localeTag, t } from './i18n.mjs';
 import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Eye, EyeOff, ExternalLink, File, FileCode2,
-  FilePlus2, FileSymlink, Files, Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, RefreshCw, Save,
+  FilePlus2, FileSymlink, Files, Folder, FolderOpen, FolderPlus, Image, MoreHorizontal, Pencil, RefreshCw, Save,
   Scissors, Terminal, Trash2, X } from 'lucide-react';
 import { Modal } from './dialogs.jsx';
+import { captureFilesId } from '../desktop/capture-paths.mjs';
 import './files.css';
 
 const FileEditor = lazy(() => import('./file-editor.jsx'));
@@ -18,6 +19,8 @@ const isDirty = doc => doc?.kind === 'text' && doc.text !== doc.original;
 const transferable = entry => ['file', 'directory'].includes(entry?.kind);
 const fromFinder = event => Array.from(event.dataTransfer.types).includes('Files');
 const fromProject = event => Array.from(event.dataTransfer.types).includes(dragType);
+const revealLabel = navigator.platform.startsWith('Mac') ? '在 Finder 中显示'
+  : navigator.platform.startsWith('Win') ? '在资源管理器中显示' : '在文件管理器中显示';
 
 function Tool({ label, children, ...attrs }) {
   return <button type="button" className="files-tool" title={label} aria-label={label} {...attrs}>{children}</button>;
@@ -26,11 +29,12 @@ function Tool({ label, children, ...attrs }) {
 function EntryIcon({ entry, expanded }) {
   if (entry.kind === 'directory') return expanded ? <FolderOpen size={15} /> : <Folder size={15} />;
   if (entry.kind === 'symlink') return <FileSymlink size={15} />;
+  if (/\.png$/i.test(entry.name)) return <Image size={15} />;
   return /\.(?:[cm]?[jt]sx?|rs|vue|py|go|rb|php|json|html|s?css|sh|ya?ml)$/i.test(entry.name)
     ? <FileCode2 size={15} /> : <File size={15} />;
 }
 
-function FileActionDialog({ dialog, dirtyCount, close, submit }) {
+function FileActionDialog({ dialog, rootLabel, dirtyCount, close, submit }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const create = dialog.kind === 'create';
@@ -40,7 +44,7 @@ function FileActionDialog({ dialog, dirtyCount, close, submit }) {
   const needsName = create || rename;
   const title = create ? (dialog.type === 'directory' ? t("新建文件夹") : t("新建文件"))
     : rename ? t("重命名") : trash ? t("移到废纸篓") : reload ? t("重新读取文件") : t("关闭文件");
-  const note = create ? t("位置：{0}", dialog.parent || t("项目根目录"))
+  const note = create ? t("位置：{0}", dialog.parent || rootLabel)
     : trash ? t("「{0}」将移到系统废纸篓。", nameOf(dialog.path)) : t("文件：{0}", dialog.path);
   const confirm = trash ? t("移到废纸篓") : needsName ? (create ? t("创建") : t("重命名")) : t("放弃修改");
   return <Modal title={title} subtitle={note} close={() => { if (!busy) close(); }}>
@@ -107,6 +111,10 @@ function FileMenu({ actions, x, y, close, restoreFocus }) {
 function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, theme, clipboard, setClipboard, docs, changeDocs }) {
   const api = window.flycode?.files;
   const projectId = project?.id;
+  const captures = projectId === captureFilesId;
+  const rootLabel = captures ? t('截图文件夹') : t('项目根目录');
+  const sidebarLabel = captures ? t('截图文件') : t('项目文件');
+  const dates = captures ? new Intl.DateTimeFormat(localeTag(), { dateStyle: 'short', timeStyle: 'short' }) : null;
   const available = Boolean(projectId && api && project.available !== false);
   const tree = useRef(null);
   const activeTab = useRef(null);
@@ -147,8 +155,9 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
     void refresh(expanded);
     const refreshOnFocus = () => void refresh(expanded);
     window.addEventListener('focus', refreshOnFocus);
-    return () => { window.removeEventListener('focus', refreshOnFocus); };
-  }, [open, available, expanded, refresh]);
+    const unsubscribe = captures ? api.onCapturesChanged(refreshOnFocus) : undefined;
+    return () => { window.removeEventListener('focus', refreshOnFocus); unsubscribe?.(); };
+  }, [api, captures, open, available, expanded, refresh]);
 
   useEffect(() => { setEditorShown(false); }, [workspaceKey]);
   useEffect(() => {
@@ -424,7 +433,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
         report(t("已复制 {0} 到系统剪贴板", entry.name));
       }) }] : []),
     );
-    if (transferable(entry)) list.push({ label: t("在 Finder 中显示"), icon: FolderOpen, run: () => run(() => api.reveal(input(entry.path))) });
+    if (transferable(entry)) list.push({ label: t(revealLabel), icon: FolderOpen, run: () => run(() => api.reveal(input(entry.path))) });
     if (entry.path) list.push(
       { label: t("重命名"), icon: Pencil, run: () => setDialog({ kind: 'rename', path: entry.path, type: entry.kind }) },
       { label: t("移到废纸篓…"), icon: Trash2, danger: true, run: () => setDialog({ kind: 'trash', path: entry.path }) },
@@ -478,6 +487,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
       const isFolder = entry.kind === 'directory';
       const isExpanded = isFolder && expanded.has(entry.path);
       const canDrag = transferable(entry);
+      const savedAt = dates && entry.kind === 'file' && entry.modifiedAt != null ? dates.format(entry.modifiedAt) : null;
       const cut = clipboard?.operation === 'move' && clipboard.projectId === projectId && clipboard.path === entry.path;
       return <div role="none" key={entry.path}>
         <button type="button" className="files-row" role="treeitem" tabIndex={-1} id={entryId(entry.path)}
@@ -491,7 +501,9 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
             event.dataTransfer.effectAllowed = 'copyMove';
           }} onDragEnd={() => setDropTarget(null)}>
           <span className="files-chevron">{isFolder && (isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />)}</span>
-          <EntryIcon entry={entry} expanded={isExpanded} /><span className="truncate">{entry.name}</span>
+          <EntryIcon entry={entry} expanded={isExpanded} />
+          {savedAt ? <span className="files-dated-entry"><span className="truncate">{entry.name}</span><time dateTime={new Date(entry.modifiedAt).toISOString()}>{savedAt}</time></span>
+            : <span className="truncate">{entry.name}</span>}
         </button>
         {isExpanded && <div role="group">{treeRows(entry.path, level + 1)}</div>}
       </div>;
@@ -499,11 +511,11 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
   }
 
   return <>
-    {open && projectId && <aside className="files-sidebar" aria-label={t("项目文件")} onDragLeave={event => {
+    {open && projectId && <aside className="files-sidebar" aria-label={sidebarLabel} onDragLeave={event => {
       if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropTarget(null);
     }}>
       <header className="files-sidebar-head">
-        <strong>{t("项目文件")}</strong>
+        <strong>{sidebarLabel}</strong>
         <div className="files-actions">
           <Tool label={t("新建文件")} disabled={!available} onClick={() => setDialog({ kind: 'create', parent: destinationOf(selection), type: 'file' })}><FilePlus2 size={15} /></Tool>
           <Tool label={t("新建文件夹")} disabled={!available} onClick={() => setDialog({ kind: 'create', parent: destinationOf(selection), type: 'directory' })}><FolderPlus size={15} /></Tool>
@@ -514,19 +526,19 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
         </div>
       </header>
       <div className="files-sidebar-tools">
-        <button type="button" className="files-root-label" title={t("选择项目根目录")} onClick={() => { setSelected(''); tree.current?.focus(); }}><Folder size={14} /><span className="truncate">{project.name}</span></button>
+        <button type="button" className="files-root-label" title={captures ? rootLabel : t("选择项目根目录")} onClick={() => { setSelected(''); tree.current?.focus(); }}><Folder size={14} /><span className="truncate">{project.name}</span></button>
         <Tool label={showHidden ? t("隐藏点文件") : t("显示隐藏文件")} aria-pressed={showHidden} disabled={!available} onClick={() => setShowHidden(!showHidden)}>
           {showHidden ? <Eye size={15} /> : <EyeOff size={15} />}
         </Tool>
         <Tool label={t("刷新文件树")} disabled={!available} onClick={() => { setStatus(null); void refresh(expanded); }}><RefreshCw size={14} /></Tool>
         <Tool label={t("文件操作")} aria-haspopup="menu" aria-expanded={Boolean(menu)} disabled={!available} onClick={event => showMenu(event, selection, true)}><MoreHorizontal size={16} /></Tool>
       </div>
-      {available ? <div className="files-tree" role="tree" aria-label={t("项目文件树")} tabIndex={0} ref={tree}
+      {available ? <div className="files-tree" role="tree" aria-label={captures ? t('截图文件树') : t('项目文件树')} tabIndex={0} ref={tree}
         aria-activedescendant={entryId(selection.path)} onKeyDown={handleTreeKey} {...dragHandlers('')}
         onContextMenu={event => showMenu(event, rootEntry)}>
         <button type="button" className="files-row files-tree-root" role="treeitem" tabIndex={-1} aria-selected={selection.path === ''}
           aria-level={1} aria-expanded="true" id={entryId('')} data-drop={dropTarget === '' || undefined}
-          onClick={() => { setSelected(''); tree.current?.focus(); }}><FolderOpen size={14} />{t("项目根目录")}</button>
+          onClick={() => { setSelected(''); tree.current?.focus(); }}><FolderOpen size={14} />{rootLabel}</button>
         <div role="group">{treeRows('', 1)}</div>
       </div> : <div className="files-tree-message">{t("项目文件夹不可用。")}{docs.size > 0 && t("已打开的草稿仍可复制或关闭。")}</div>}
       {status && <div className={`files-status${status.error ? ' files-error' : ''}`} role={status.error ? 'alert' : 'status'}>
@@ -571,7 +583,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
             <File size={29} /><strong>{activeDoc.reason === 'large' ? t("此文件超过 2 MiB") : t("此文件无法作为 UTF-8 文本编辑")}</strong>
             <div className="files-binary-actions">
               {api.open && <button type="button" className="button secondary" disabled={!available} onClick={() => run(() => api.open(input(activePath)))}><ExternalLink size={15} />{t("用默认应用打开")}</button>}
-              <button type="button" className="button quiet" disabled={!available} onClick={() => run(() => api.reveal(input(activePath)))}><FolderOpen size={15} />{t("在 Finder 中显示")}</button>
+              <button type="button" className="button quiet" disabled={!available} onClick={() => run(() => api.reveal(input(activePath)))}><FolderOpen size={15} />{t(revealLabel)}</button>
             </div>
           </div>}
           {activeDoc?.kind === 'error' && <div className="files-editor-empty"><p role="alert">{activeDoc.message}</p>
@@ -581,14 +593,14 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
         </div>
     </section>}
     {menu && open && available && <FileMenu {...menu} actions={menuItems(menu.entry)} close={closeMenu} restoreFocus={() => tree.current?.focus()} />}
-    {dialog && open && (available || dialog.kind === 'close') && <FileActionDialog dialog={dialog} dirtyCount={[...docs].filter(([path, doc]) => inPath(path, dialog.path) && isDirty(doc)).length}
+    {dialog && open && (available || dialog.kind === 'close') && <FileActionDialog dialog={dialog} rootLabel={rootLabel} dirtyCount={[...docs].filter(([path, doc]) => inPath(path, dialog.path) && isDirty(doc)).length}
       close={() => setDialog(null)} submit={handleDialog} />}
   </>;
 }
 
 export function FilesWorkbench({ children, ...props }) {
   const { project } = props;
-  const scope = project ? `${project.id}:${project.path}` : '';
+  const scope = project ? `${project.id}:${project.path ?? ''}` : '';
   const [allDocs, setAllDocs] = useState(new Map());
   const [clipboard, setClipboard] = useState(null);
   const lastDirtyReport = useRef('');

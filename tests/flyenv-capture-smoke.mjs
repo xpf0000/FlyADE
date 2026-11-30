@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { _electron as electron } from 'playwright';
 import { terminalPathText } from '../ui/terminal-input.mjs';
 
@@ -13,9 +15,11 @@ const captureDir = join(dataDir, 'captures');
 const inputLog = join(base, 'pty-input');
 const reader = join(base, 'read-pty.cjs');
 const saveCopy = join(projectDir, 'Selected Screenshot.png');
+const discardedCapture = join(base, 'discarded.png');
 const executablePath = process.env.FLYCODE_TEST_EXECUTABLE;
 const windows = process.platform === 'win32';
 const quote = value => windows ? terminalPathText([value], 'win32') : `'${value.replaceAll("'", "'\\''")}'`;
+const run = promisify(execFile);
 let app;
 
 async function prepareSelector(selector) {
@@ -63,6 +67,7 @@ try {
     process.stdin.on('data', data => appendFileSync(process.argv[2], data));
     process.stdout.write('CAPTURE_PTY_READY\\n');
   `)]);
+  await writeFile(join(dataDir, 'preferences.json'), JSON.stringify({ hideOnShortcut: true }));
   app = await electron.launch({
     executablePath,
     args: executablePath ? [] : ['.'],
@@ -83,10 +88,17 @@ try {
     return { paused, resumed: !globalShortcut.isSuspended() };
   });
   assert.deepEqual(suspension, { paused: true, resumed: true });
-  await app.evaluate(({ app, BrowserWindow, clipboard, desktopCapturer, dialog, nativeImage, screen }, { projectDir, saveCopy }) => {
+  await app.evaluate(({ app, BrowserWindow, clipboard, desktopCapturer, dialog, nativeImage, screen, shell }, { projectDir, saveCopy, discardedCapture }) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [projectDir] });
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: saveCopy });
     dialog.showMessageBoxSync = () => 1;
+    shell.trashItem = path => process.getBuiltinModule('node:fs/promises').rename(path, discardedCapture);
+    globalThis.flycodeRevealedScreenshots = [];
+    const reveal = shell.showItemInFolder;
+    shell.showItemInFolder = path => {
+      globalThis.flycodeRevealedScreenshots.push(path);
+      if (process.env.FLYCODE_TEST_REAL_REVEAL === '1') reveal(path);
+    };
 
     // All capture backends in this Electron process use fixtures before opening the selector.
     const [workbench] = BrowserWindow.getAllWindows();
@@ -133,12 +145,19 @@ try {
               : workRight < right ? { x: workRight + Math.floor((right - workRight) / 2), y }
               : workArea.x > bounds.x ? { x: bounds.x + Math.floor((workArea.x - bounds.x) / 2), y } : null;
             if (!point) return { content, bounds };
-            const physical = screen.dipToScreenPoint(point);
             const coverId = Number(selector.getMediaSourceId().split(':')[1]);
-            const front = find(physical.x, physical.y);
-            const underlying = find(physical.x, physical.y, coverId);
-            const hit = underlying?.id ? screen.screenToDipRect(null, getBounds(underlying.id)) : null;
-            return { content, bounds, point, covered: front?.id === coverId, id: underlying?.id, hit };
+            // Other desktop windows can overlap the taskbar at the midpoint.
+            const horizontal = point.y < workArea.y || point.y >= workBottom;
+            const probes = [0.5, 0.25, 0.75, 0.125, 0.875].map(fraction => {
+              const candidate = horizontal ? { x: bounds.x + Math.floor(bounds.width * fraction), y: point.y }
+                : { x: point.x, y: bounds.y + Math.floor(bounds.height * fraction) };
+              const physical = screen.dipToScreenPoint(candidate);
+              const front = find(physical.x, physical.y);
+              const underlying = find(physical.x, physical.y, coverId);
+              const hit = underlying?.id ? screen.screenToDipRect(null, getBounds(underlying.id)) : null;
+              return { content, bounds, point: candidate, covered: front?.id === coverId, id: underlying?.id, hit };
+            });
+            return probes.find(({ covered, hit }) => covered && hit && hit.width * hit.height < bounds.width * bounds.height / 3) ?? probes[0];
           };
         }
         windowManager.getDesktopWindowID = () => 0;
@@ -163,8 +182,9 @@ try {
       }
       if (types.includes('window')) throw new Error('The overlay should use the native window hit test');
       return screen.getAllDisplays().map(display => {
-        const width = Math.round(display.bounds.width * display.scaleFactor);
-        const height = Math.round(display.bounds.height * display.scaleFactor);
+        const rounding = globalThis.flycodeOddCaptureSize ? 1 : 0;
+        const width = Math.round(display.bounds.width * display.scaleFactor) - rounding;
+        const height = Math.round(display.bounds.height * display.scaleFactor) - rounding;
         const seam = Math.floor(width / 2) * 4;
         const blue = Buffer.from([204, 102, 25, 255]);
         const green = Buffer.from([76, 153, 25, 255]);
@@ -189,7 +209,14 @@ try {
         throw new Error('Unexpected clipboard write');
       };
     }
-  }, { projectDir, saveCopy });
+  }, { projectDir, saveCopy, discardedCapture });
+
+  const captureFiles = page.getByRole('button', { name: '截图文件', exact: true });
+  const captureTree = page.getByRole('tree', { name: '截图文件树' });
+  const shots = captureTree.getByRole('treeitem', { name: /Screenshot\.png/ });
+  await captureFiles.click();
+  await captureTree.getByText('没有可显示的文件', { exact: true }).waitFor();
+  await captureFiles.click();
 
   await page.getByRole('button', { name: '打开文件夹' }).click();
   await page.getByRole('heading', { name: 'Capture Project', exact: true }).waitFor();
@@ -209,7 +236,7 @@ try {
       if (taskbar.point) {
         assert.equal(taskbar.covered, true, 'The Windows taskbar must be underneath the capture overlay');
         assert.ok(taskbar.id > 0 && taskbar.hit, 'The plugin should find the taskbar underneath the overlay');
-        assert.ok(taskbar.hit.width * taskbar.hit.height < taskbar.bounds.width * taskbar.bounds.height / 3);
+        assert.ok(taskbar.hit.width * taskbar.hit.height < taskbar.bounds.width * taskbar.bounds.height / 3, JSON.stringify(taskbar));
         const x = taskbar.point.x - taskbar.content.x;
         const y = taskbar.point.y - taskbar.content.y;
         const hit = await toolbarSelector.evaluate(({ x, y }) => window.flycodeCapture.windowAtPoint(x, y), { x, y });
@@ -241,6 +268,8 @@ try {
     await delay(100);
   }
 
+  await captureFiles.click();
+  await captureTree.getByText('没有可显示的文件', { exact: true }).waitFor();
   const button = page.getByRole('button', { name: '截图到终端' });
   const selector = await openSelector(button);
   const { width, height, scaleX, scaleY } = await selector.evaluate(() => ({
@@ -275,6 +304,9 @@ try {
   const folders = await readdir(captureDir);
   assert.equal(folders.length, 1);
   const png = join(captureDir, folders[0], 'Screenshot.png');
+  await shots.first().locator('time').waitFor();
+  assert.equal(await shots.first().getAttribute('title'), `${folders[0]}/Screenshot.png`);
+  assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), [png]);
   const expectedInput = `${quote(png)} `;
   const input = await waitForTerminalInput(expectedInput.length);
   assert.equal(input, expectedInput, 'The PTY must receive only a quoted path and a space.');
@@ -318,6 +350,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.terminal-capture')?.disabled === false);
   assert.deepEqual(await readdir(captureDir), folders);
   assert.equal(await readFile(inputLog, 'utf8'), sentPaths);
+  assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), [png, saveCopy]);
 
   const nativeFixture = await app.evaluate(() => globalThis.flycodeHasNativeFixture);
   if (nativeFixture) {
@@ -356,15 +389,99 @@ try {
         pixel: [...pixels.subarray(0, 4)],
         annotated: changed > 30,
         wasVisible: globalThis.flycodeVisibleDuringCapture,
-        restored: BrowserWindow.getAllWindows().some(window => window.isVisible()),
+        visibleAfter: BrowserWindow.getAllWindows().some(window => window.isVisible()),
       };
     }, windowPng);
     assert.deepEqual(windowResult, {
-      width: 513, height: 257, pixel: [32, 44, 205, 255], annotated: true, wasVisible: false, restored: true,
+      width: 513, height: 257, pixel: [32, 44, 205, 255], annotated: true, wasVisible: true, visibleAfter: true,
     });
+    assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), [png, saveCopy, windowPng]);
   }
+  if (windows) {
+    await page.evaluate(() => window.flycode.updateSettings({ shortcut: 'Control+Alt+Shift+F9' }));
+    const foldersBeforeShortcut = await readdir(captureDir);
+    const otherOpened = app.waitForEvent('window');
+    const { workbenchId, otherId } = await app.evaluate(async ({ BrowserWindow }) => {
+      globalThis.flycodeOddCaptureSize = true;
+      const [workbench] = BrowserWindow.getAllWindows();
+      const other = new BrowserWindow({ width: 320, height: 200, show: false });
+      await other.loadURL('about:blank');
+      workbench.minimize();
+      other.show();
+      other.focus();
+      const deadline = Date.now() + 3000;
+      while ((!workbench.isMinimized() || workbench.isFocused()) && Date.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      if (!workbench.isMinimized() || workbench.isFocused()) {
+        throw new Error(`The workbench did not enter the background: minimized=${workbench.isMinimized()} focused=${workbench.isFocused()}`);
+      }
+      return { workbenchId: workbench.id, otherId: other.id };
+    });
+    await otherOpened;
+    const [shortcutWindow] = await Promise.all([
+      app.waitForEvent('window', { timeout: 15_000 }),
+      run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+        Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);' -Name CaptureHotkey -Namespace FlyCodeTest
+        $keys = @(0x11, 0x12, 0x10, 0x78)
+        foreach ($key in $keys) { [FlyCodeTest.CaptureHotkey]::keybd_event($key, 0, 0, [UIntPtr]::Zero) }
+        [Array]::Reverse($keys)
+        foreach ($key in $keys) { [FlyCodeTest.CaptureHotkey]::keybd_event($key, 0, 2, [UIntPtr]::Zero) }
+      `], { windowsHide: true, timeout: 12_000 }),
+    ]);
+    const shortcutSelector = await prepareSelector(shortcutWindow);
+    const frame = await shortcutSelector.evaluate(() => {
+      const image = document.querySelector('img.screen-image');
+      const { width, height } = image.getBoundingClientRect();
+      return { drawn: [width * devicePixelRatio, height * devicePixelRatio], source: [image.naturalWidth, image.naturalHeight] };
+    });
+    assert.ok(frame.drawn.every((size, index) => Math.abs(size - frame.source[index]) < 0.05), JSON.stringify(frame));
+    await drag(shortcutSelector, 80, 80, 200, 200);
+    await Promise.all([shortcutSelector.waitForEvent('close'), shortcutSelector.getByRole('button', { name: '发送到终端', exact: true }).click()]);
+    await page.getByText('截图路径已插入终端。', { exact: true }).waitFor();
+    const shortcutFolder = (await readdir(captureDir)).find(folder => !foldersBeforeShortcut.includes(folder));
+    assert.ok(shortcutFolder);
+    const shortcutPath = join(captureDir, shortcutFolder, 'Screenshot.png');
+    await shots.first().and(captureTree.locator(`[title="${shortcutFolder}/Screenshot.png"]`)).waitFor();
+    assert.equal(await app.evaluate(() => globalThis.flycodeRevealedScreenshots.at(-1)), shortcutPath);
+    const shortcutInput = `${sentPaths}${quote(shortcutPath)} `;
+    assert.equal(await waitForTerminalInput(shortcutInput.length), shortcutInput);
+    if (process.env.FLYCODE_TEST_REAL_REVEAL === '1') {
+      await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
+        $fileManager = New-Object -ComObject Shell.Application
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        do {
+          foreach ($folder in $fileManager.Windows()) {
+            foreach ($file in $folder.Document.SelectedItems()) {
+              if ($file.Path -eq $env:FLYCODE_EXPECTED_SCREENSHOT) { exit 0 }
+            }
+          }
+          Start-Sleep -Milliseconds 100
+        } while ([DateTime]::UtcNow -lt $deadline)
+        throw 'Explorer did not select the saved screenshot'
+      `], { env: { ...process.env, FLYCODE_EXPECTED_SCREENSHOT: shortcutPath }, windowsHide: true, timeout: 12_000 });
+    }
+    await page.waitForFunction(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea'));
+    assert.deepEqual(await app.evaluate(({ BrowserWindow }, id) => {
+      const workbench = BrowserWindow.fromId(id);
+      return [workbench.isVisible(), workbench.isFocused(), workbench.isMinimized(), workbench.isAlwaysOnTop()];
+    }, workbenchId), [true, true, false, false]);
+    await app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id)?.destroy(), otherId);
+  }
+  await shots.first().click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '重命名' }).click();
+  const renameDialog = page.getByRole('dialog', { name: '重命名' });
+  await renameDialog.getByLabel('名称').fill('Renamed.png');
+  await renameDialog.getByRole('button', { name: '重命名' }).click();
+  const renamed = captureTree.getByRole('treeitem', { name: /Renamed\.png/ });
+  await renamed.waitFor();
+  await renamed.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '移到废纸篓…' }).click();
+  await page.getByRole('dialog', { name: '移到废纸篓' }).getByRole('button', { name: '移到废纸篓' }).click();
+  await renamed.waitFor({ state: 'detached' });
+  assert.equal((await readFile(discardedCapture)).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   assert.equal(await app.evaluate(() => globalThis.flycodeCaptureClipboardWrites), 0);
-  console.log('FlyEnv capture smoke passed: direct overlay, region drag, native window click, annotations, exact window pixels, hidden workbench restoration, Save As, terminal input and Escape.');
+  console.log('FlyEnv capture smoke passed: overlay, native selection, exact pixels, file reveal, terminal input, and screenshot management.');
 } finally {
   await app?.close().catch(() => {});
   await rm(base, { recursive: true, force: true, maxRetries: 3 });

@@ -42,6 +42,7 @@ export interface State {
   windowImages: Record<number, string>
   magnifyingInfo: MagnifyingInfo
   scaleFactor: number
+  pixelAligned: boolean
   scaleY: number
   saving: boolean
   saveError: string
@@ -69,6 +70,7 @@ const state: State = {
     componentHeight: 0
   },
   scaleFactor: 1,
+  pixelAligned: false,
   scaleY: 1,
   saving: false,
   saveError: ''
@@ -83,8 +85,8 @@ export const CapturerStore = defineStore('capturerStore', {
     },
     updateViewport() {
       if (this.screenRect) {
-        this.scaleFactor = this.screenRect.width / window.innerWidth
-        this.scaleY = this.screenRect.height / window.innerHeight
+        this.scaleFactor = this.pixelAligned ? window.devicePixelRatio : this.screenRect.width / window.innerWidth
+        this.scaleY = this.pixelAligned ? window.devicePixelRatio : this.screenRect.height / window.innerHeight
       }
     },
 
@@ -331,10 +333,15 @@ export const CapturerStore = defineStore('capturerStore', {
       const rect = RectSelect.editRect!
       const rectID = RectSelect.editRectId
       const windowImage = rectID ? ScreenStore.windowImagesDom[rectID] : undefined
+      const source = ScreenStore.canvas!
+      const left = Math.max(0, Math.min(source.width - 1, Math.round(rect.x * this.scaleFactor)))
+      const top = Math.max(0, Math.min(source.height - 1, Math.round(rect.y * this.scaleY)))
+      const right = Math.min(source.width, Math.round((rect.x + rect.width) * this.scaleFactor))
+      const bottom = Math.min(source.height, Math.round((rect.y + rect.height) * this.scaleY))
 
       const canvas = document.createElement('canvas')!
-      canvas.width = windowImage?.naturalWidth ?? Math.max(1, Math.round(rect.width * this.scaleFactor))
-      canvas.height = windowImage?.naturalHeight ?? Math.max(1, Math.round(rect.height * this.scaleY))
+      canvas.width = windowImage?.naturalWidth ?? Math.max(1, right - left)
+      canvas.height = windowImage?.naturalHeight ?? Math.max(1, bottom - top)
       const ctx = canvas.getContext('2d')!
       ctx.imageSmoothingEnabled = false
       if (windowImage) {
@@ -343,16 +350,15 @@ export const CapturerStore = defineStore('capturerStore', {
         /**
          * 底图
          */
-        const baseCanvas = ScreenStore.canvas!
         /**
          * 把baseCanvas的rect选区的图像, 绘制到canvas上
          */
         ctx.drawImage(
-          baseCanvas,
-          rect.x * this.scaleFactor,
-          rect.y * this.scaleY,
-          rect.width * this.scaleFactor,
-          rect.height * this.scaleY,
+          source,
+          left,
+          top,
+          canvas.width,
+          canvas.height,
           0,
           0,
           canvas.width,

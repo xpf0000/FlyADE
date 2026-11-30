@@ -8,7 +8,6 @@ const valid = {
   theme: value => themes.includes(value),
   terminalTheme: value => themes.includes(value),
   shortcut: value => typeof value === 'string' && value.length <= 100,
-  hideOnShortcut: value => typeof value === 'boolean',
 };
 
 export function createPreferences(path, applyShortcut) {

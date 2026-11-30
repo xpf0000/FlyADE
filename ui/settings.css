@@ -11,8 +11,6 @@
 .settings-options button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 27px; border: 1px solid transparent; border-radius: 5px; background: transparent; padding-inline: 8px; color: var(--muted); font-size: 12px; }
 .settings-options button[aria-pressed='true'] { color: var(--text); border-color: var(--line); background: var(--surface); }
 .settings-buttons kbd { font: 12px var(--mono); }
-.settings-check { display: flex; align-items: center; gap: 7px; width: fit-content; color: var(--text); }
-.settings-check input { accent-color: var(--accent); }
 .settings-confirm { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--rail); }
 .settings-confirm p { font-size: 12px; }
 .settings-dialog .form-error { margin-top: 12px; }

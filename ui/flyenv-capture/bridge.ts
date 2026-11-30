@@ -3,6 +3,7 @@ import type { Rect, WindowBoundAndInfo } from './store/app'
 export type CaptureFrame = {
   language: string
   toTerminal: boolean
+  pixelAligned: boolean
   image: string
   screenRect: Rect
 }

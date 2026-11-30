@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { constants, lstatSync, mkdirSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { access, cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { captureFilesId, isCaptureDirectory } from './capture-paths.mjs';
 
 const maxTextBytes = 2 * 1024 * 1024;
 const maxBatchEntries = 128;
@@ -124,7 +125,29 @@ function moveNew(item, target) {
   }
 }
 
-export function createProjectFiles({ getProjectRoot, trashItem, revealItem }) {
+async function captureEntry(folder, entry, atRoot) {
+  const absolute = join(folder, entry.name);
+  try {
+    const { info, kind } = await metadata(absolute);
+    if (atRoot && kind === 'directory' && isCaptureDirectory(entry.name)) {
+      // Show the saved PNG directly while retaining its real path for file operations.
+      const children = await readdir(absolute, { withFileTypes: true });
+      const [file] = children;
+      if (children.length === 1 && file.isFile() && validName(file.name) && !file.name.startsWith('.') && /\.png$/i.test(file.name)) {
+        const image = await metadata(join(absolute, file.name));
+        if (image.kind === 'file') {
+          return { name: file.name, path: joined(entry.path, file.name), kind: 'file', modifiedAt: Number(image.info.mtimeMs) };
+        }
+      }
+    }
+    return { ...entry, kind, modifiedAt: Number(info.mtimeMs) };
+  } catch (error) {
+    if (error.code === 'EACCES' || error.code === 'EPERM') return entry;
+    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+  }
+}
+
+export function createProjectFiles({ getProjectRoot, getCaptureRoot, trashItem, revealItem }) {
   let pendingMutation = Promise.resolve();
   const action = fn => async input => {
     try { return await fn(input); } catch (error) { throw errorFor(error); }
@@ -138,7 +161,7 @@ export function createProjectFiles({ getProjectRoot, trashItem, revealItem }) {
   async function locate(projectId, path, { allowRoot = false, allowSpecial = false } = {}) {
     const names = segments(path, allowRoot);
     if (typeof projectId !== 'string' || !projectId) throw new Error('找不到此项目。');
-    const root = await getProjectRoot(projectId);
+    const root = await (projectId === captureFilesId ? getCaptureRoot?.() : getProjectRoot(projectId));
     if (!root || !isAbsolute(root)) throw new Error('找不到此项目。');
     if (relative(root, await realpath(root)) !== '') throw new Error('项目位置已更改，请在项目设置中重新选择。');
     let current = assertUsable(await metadata(root));
@@ -203,11 +226,16 @@ export function createProjectFiles({ getProjectRoot, trashItem, revealItem }) {
   return {
     list: action(async ({ projectId, path, showHidden }) => {
       const folder = await directory(projectId, path);
-      const entries = await readdir(folder.path, { withFileTypes: true });
-      return entries.filter(entry => validName(entry.name) && (showHidden === true || !entry.name.startsWith('.')))
-        .map(entry => ({ name: entry.name, path: joined(path, entry.name), kind: type(entry) }))
-        .sort((left, right) => Number(right.kind === 'directory') - Number(left.kind === 'directory')
-          || collator.compare(left.name, right.name));
+      const entries = (await readdir(folder.path, { withFileTypes: true }))
+        .filter(entry => validName(entry.name) && (showHidden === true || !entry.name.startsWith('.')))
+        .map(entry => ({ name: entry.name, path: joined(path, entry.name), kind: type(entry) }));
+      if (projectId === captureFilesId) {
+        const captures = await Promise.all(entries.map(entry => captureEntry(folder.path, entry, path === '')));
+        return captures.filter(Boolean).sort((left, right) => Number(right.kind === 'file') - Number(left.kind === 'file')
+          || (right.modifiedAt ?? 0) - (left.modifiedAt ?? 0) || collator.compare(left.path, right.path));
+      }
+      return entries.sort((left, right) => Number(right.kind === 'directory') - Number(left.kind === 'directory')
+        || collator.compare(left.name, right.name));
     }),
     read: action(async ({ projectId, path }) => {
       const result = await readText(await locate(projectId, path));

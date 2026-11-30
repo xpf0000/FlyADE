@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { decodeCapturePng } from './capture.mjs';
 import { captureText } from './capture-language.mjs';
 
@@ -16,11 +16,45 @@ export function flyenvWindowBounds(window) {
   return require('@xpf0000/node-window-manager').addon.getWindowBounds(window.id);
 }
 
+function windowHandle(window) {
+  return Number(/^window:(\d+):/.exec(window.getMediaSourceId())?.[1]);
+}
+
+export function focusCapturedWindow(window) {
+  window.focus();
+  if (process.platform !== 'win32' || window.isFocused() || window.isAlwaysOnTop()) return;
+  try {
+    const handle = windowHandle(window);
+    if (Number.isSafeInteger(handle) && handle > 0) require('@xpf0000/node-window-manager').addon.bringWindowToTop(handle);
+  } catch { /* Window activation is still attempted through Electron when the native add-on is unavailable. */ }
+}
+
+export function revealCapturedFile(shell, path, window) {
+  if (process.platform === 'win32' && window) {
+    const manager = flyenvWindowManager();
+    if (manager) {
+      // Electron opens Explorer asynchronously. Restore focus once if that
+      // reveal activates Explorer after the workbench has already been raised.
+      function restore() {
+        clearTimeout(timeout);
+        setImmediate(() => {
+          if (window.isDestroyed() || !window.isVisible() || window.isMinimized() || window.isFocused()) return;
+          const active = manager.getActiveWindow();
+          if (basename(active?.path ?? '').toLowerCase() === 'explorer.exe') focusCapturedWindow(window);
+        });
+      }
+      const timeout = setTimeout(() => window.removeListener('blur', restore), 2000).unref();
+      window.once('blur', restore);
+    }
+  }
+  shell.showItemInFolder(path);
+}
+
 function coverWindowsTaskbar(selector, primary) {
   if (primary) {
     try {
       const { addon } = require('@xpf0000/node-window-manager');
-      const id = Number(selector.getMediaSourceId().split(':')[1]);
+      const id = windowHandle(selector);
       if (Number.isSafeInteger(id) && id > 0 && addon?.setWindowFullScreenCover?.(id)) return;
     } catch {
       // FlyEnv's native method targets the primary monitor. Electron covers other monitors.
@@ -41,7 +75,7 @@ async function writeCopy(filePath, png) {
 }
 
 export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, screen }) {
-  return ({ display, width, height, windowsPrimary, dataUrl, getWindow, getWindowAtPoint, signal, language, toTerminal }) => new Promise((resolve, reject) => {
+  return ({ display, width, height, pixelScale, windowsPrimary, dataUrl, getWindow, getWindowAtPoint, signal, language, toTerminal }) => new Promise((resolve, reject) => {
     if (signal?.aborted) { resolve(null); return; }
     const text = key => captureText(language, key);
     const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
@@ -110,15 +144,17 @@ export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, scre
       const hit = getWindowAtPoint?.({ x: Math.floor(viewport.x + clientX), y: Math.floor(viewport.y + clientY) },
         selector.getMediaSourceId());
       const region = hit?.region ?? { x: 0, y: 0, width, height };
-      const left = Math.floor(region.x * viewport.width / width);
-      const top = Math.floor(region.y * viewport.height / height);
+      const scaleX = pixelScale ?? width / viewport.width;
+      const scaleY = pixelScale ?? height / viewport.height;
+      const left = Math.floor(region.x / scaleX);
+      const top = Math.floor(region.y / scaleY);
       return {
         id: hit?.id ?? -1,
         name: hit?.name ?? text('fullscreen'),
         bounds: {
           x: left, y: top,
-          width: Math.ceil((region.x + region.width) * viewport.width / width) - left,
-          height: Math.ceil((region.y + region.height) * viewport.height / height) - top,
+          width: Math.ceil((region.x + region.width) / scaleX) - left,
+          height: Math.ceil((region.y + region.height) / scaleY) - top,
         },
       };
     }
@@ -140,6 +176,7 @@ export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, scre
       return {
         language,
         toTerminal,
+        pixelAligned: pixelScale !== undefined,
         image: dataUrl,
         screenRect: { x: 0, y: 0, width, height },
       };
@@ -185,6 +222,7 @@ export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, scre
       if (display) selector.setAlwaysOnTop(true, 'screen-saver');
       selector.show();
       if (fullscreen) coverWindowsTaskbar(selector, windowsPrimary);
+      selector.moveTop();
       selector.focus();
       hover();
       if (getWindowAtPoint) tracking = setInterval(hover, 80);
