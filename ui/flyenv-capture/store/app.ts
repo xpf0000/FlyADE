@@ -1,9 +1,7 @@
 import { defineStore } from 'pinia'
-import { nextTick } from 'vue'
 import RectSelect from '../RectSelector/RectSelect'
 import RectCanvas from '../RectCanvas/RectCanvas'
 import { asImageDataUrl } from '../bridge'
-import type { WindowChoice } from '../bridge'
 import { captureText } from '../../../desktop/capture-language.mjs'
 import { loadImage } from '../util/Index'
 
@@ -36,11 +34,8 @@ export interface MagnifyingInfo {
 }
 
 export interface State {
-  mode: 'region' | 'window'
   language: string
   toTerminal: boolean
-  choices?: WindowChoice[]
-  openingWindow: boolean
   screenRect: Rect | undefined
   currentRect?: WindowBoundAndInfo
   screenImage?: string
@@ -53,10 +48,8 @@ export interface State {
 }
 
 const state: State = {
-  mode: 'region',
   language: 'zh-CN',
   toTerminal: true,
-  openingWindow: false,
   screenRect: undefined,
   currentRect: undefined,
   screenImage: undefined,
@@ -121,27 +114,6 @@ export const CapturerStore = defineStore('capturerStore', {
       return null
     },
 
-    async openWindowChoice(id: number) {
-      if (this.openingWindow) return
-      this.openingWindow = true
-      this.saveError = ''
-      try {
-        const data = await window.flycodeCapture.getWindow(id)
-        if (!data) throw new Error(this.text('windowError'))
-        this.screenImage = asImageDataUrl(data)
-        await this.getCanvas(this.screenImage)
-        this.choices = undefined
-        await nextTick()
-        await document.querySelector<HTMLImageElement>('.screen-image')?.decode()
-        this.updateViewport()
-        RectSelect.selectFrame(-1)
-      } catch (error) {
-        console.error('Unable to open the selected window:', error)
-        this.saveError = this.text('windowError')
-      } finally {
-        this.openingWindow = false
-      }
-    },
     /**
      * 鼠标移动时，获取坐标，坐标点的hex，rgb色值，从ScreenStore.canvas获取放大镜效果的图片
      * 获取到的数据，写入magnifyingInfo

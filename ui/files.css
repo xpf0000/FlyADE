@@ -1,16 +1,17 @@
 .files-workbench {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template: "main" minmax(0, 1fr) / minmax(0, 1fr);
   width: 100%;
   height: 100%;
   min-height: 0;
   min-width: 0;
 }
-.files-workbench-open { grid-template-columns: clamp(172px, 29%, 248px) minmax(0, 1fr); }
-.files-main, .files-main-content, .files-documents { min-width: 0; min-height: 0; height: 100%; }
+.files-workbench-open { grid-template: "sidebar main" minmax(0, 1fr) / clamp(172px, 29%, 248px) minmax(0, 1fr); }
+.files-main-content, .files-documents { grid-area: main; min-width: 0; min-height: 0; height: 100%; }
 .files-main-content { overflow: auto; scrollbar-color: light-dark(#d2cfc3, #555b4d) transparent; }
-.files-main-content[hidden] { display: none; }
+.files-workbench:has(> .files-documents) > .files-main-content { display: none; }
 .files-sidebar {
+  grid-area: sidebar;
   display: flex;
   flex-direction: column;
   min-width: 0;

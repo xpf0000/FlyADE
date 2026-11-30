@@ -22,13 +22,13 @@ test('capture hides the visible workbench before taking a snapshot and restores 
   const app = await controller({
     captureScreen: async (_path, options) => {
       assert.equal(visible, false);
-      assert.equal(options.mode, 'window');
+      assert.equal(options.mode, undefined);
       return null;
     },
     getUserDataPath: () => '/unused',
     getWindow: () => window,
   });
-  assert.equal(await app.run({ hideWindow: true, mode: 'window' }), null);
+  assert.equal(await app.run({ hideWindow: true }), null);
   assert.equal(visible, true);
 });
 
@@ -69,7 +69,7 @@ test('cleanup removes generated screenshot files and preserves unrelated files a
     writeFile(join(extra, 'notes.txt'), 'other'),
     writeFile(join(outside, 'Screenshot.png'), 'Save As'),
     writeFile(join(root, 'copied.png'), 'copied in'),
-    symlink(outside, join(root, 'selection-Ab3Xy7'), 'dir'),
+    symlink(outside, join(root, 'selection-Ab3Xy7'), process.platform === 'win32' ? 'junction' : 'dir'),
   ]);
   const app = await controller({ getUserDataPath: () => profile });
   assert.deepEqual(await app.clearFolder(), { removed: 2 });

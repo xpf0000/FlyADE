@@ -128,6 +128,33 @@ test('installing memory rules preserves existing FlyEnv blocks and user-owned in
   assert.equal(await readFile(projectInstructions, 'utf8'), installed);
 });
 
+test('one-click setup starts MCP, configures supported clients, and preserves conflicting configs', async t => {
+  const { root, open } = await fixture(t);
+  const changes = [];
+  const memory = await open({ onServiceChange: status => changes.push(status.running) });
+  assert.equal((await memory.quickSetup([], 'en')).error_code, 'memory_no_agents');
+  assert.equal(memory.serviceStatus().running, false);
+
+  const codex = join(root, 'home', '.codex');
+  await mkdir(codex, { recursive: true });
+  const custom = '[mcp_servers."flycode-memory"]\nurl = "http://localhost:9876/mcp"\n';
+  await writeFile(join(codex, 'config.toml'), custom);
+  const result = await memory.quickSetup(['codex', 'opencode', 'opencode', 'unsupported'], 'en');
+  assert.deepEqual(result.data.map(row => [row.client, row.connected, row.error_code]), [
+    ['codex', false, 'client_config_conflict'], ['opencode', true, undefined],
+  ]);
+  assert.deepEqual(await memory.configuredClients(), ['opencode']);
+  assert.equal(await readFile(join(codex, 'config.toml'), 'utf8'), custom);
+  const rulesPath = join(root, 'home', '.config', 'opencode', 'AGENTS.md');
+  const rules = await readFile(rulesPath, 'utf8');
+  assert.match(rules, /flycode_memory_search/);
+  await memory.quickSetup(['opencode'], 'en');
+  assert.equal(await readFile(rulesPath, 'utf8'), rules);
+  await memory.stopService();
+  assert.equal(changes[0], true);
+  assert.equal(changes.at(-1), false);
+});
+
 test('authenticated MCP exposes five tools and persists an audit without bodies or credentials', async t => {
   const { root, open, cleanup } = await fixture(t);
   const memory = await open();
@@ -145,18 +172,18 @@ test('authenticated MCP exposes five tools and persists an audit without bodies 
     requestInit: { headers: details.headers },
   }));
   assert.deepEqual((await client.listTools()).tools.map(({ name }) => name), [
-    'flyenv_memory_search', 'flyenv_memory_get', 'flyenv_memory_store',
-    'flyenv_memory_update', 'flyenv_memory_forget',
+    'flycode_memory_search', 'flycode_memory_get', 'flycode_memory_store',
+    'flycode_memory_update', 'flycode_memory_forget',
   ]);
   const credential = 'sk-test-SandboxSecretExample';
   const saved = await client.callTool({
-    name: 'flyenv_memory_store',
+    name: 'flycode_memory_store',
     arguments: { ...draft(), summary: `api_key=${credential}` },
   });
   assert.equal(saved.isError, false);
   const { id } = JSON.parse(saved.content[0].text).data;
-  await client.callTool({ name: 'flyenv_memory_get', arguments: { scope: 'global', id } });
-  assert.equal(memory.calls()[0].tool, 'flyenv_memory_get');
+  assert.equal((await client.callTool({ name: 'flyenv_memory_get', arguments: { scope: 'global', id } })).isError, false);
+  assert.equal(memory.calls()[0].tool, 'flycode_memory_get');
   assert.doesNotMatch(JSON.stringify(memory.calls()), /Private body text/);
   assert.doesNotMatch(JSON.stringify(memory.calls()), /SandboxSecretExample/);
 
@@ -164,8 +191,8 @@ test('authenticated MCP exposes five tools and persists an audit without bodies 
   await memory.close();
   const reopened = await open();
   assert.deepEqual(reopened.calls().map(({ call_id, tool }) => ({ call_id, tool })), [
-    { call_id: 2, tool: 'flyenv_memory_get' },
-    { call_id: 1, tool: 'flyenv_memory_store' },
+    { call_id: 2, tool: 'flycode_memory_get' },
+    { call_id: 1, tool: 'flycode_memory_store' },
   ]);
   const auditPath = join(root, 'ai-memory-audit.sqlite');
   const auditDb = await readFile(auditPath);

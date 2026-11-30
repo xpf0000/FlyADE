@@ -1,36 +1,25 @@
 import { useEffect, useState } from 'react';
 import { Activity, Cable, Clipboard, Code2, Download, FileText, Power, RefreshCw, Terminal, Upload } from 'lucide-react';
-import { displayDate, ErrorMessage, resultData } from './records.jsx';
+import { displayDate, resultData } from './records.jsx';
 
 const clients = [
   ['codex', 'Codex'], ['claude', 'Claude Code'], ['kimi', 'Kimi Code'],
   ['opencode', 'OpenCode'], ['copilot', 'GitHub Copilot CLI'],
 ];
 
-function useOperation() {
+function useOperation(t, notify) {
   const [busy, setBusy] = useState('');
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   async function run(action, task) {
     setBusy(action);
-    setError('');
-    setNotice('');
     try {
-      await task(setNotice);
+      await task(notify);
     } catch (failure) {
-      setError(failure.message || 'unavailable');
+      notify(t(failure.message || 'unavailable'), true);
     } finally {
       setBusy('');
     }
   }
-  return { busy, error, notice, run };
-}
-
-function Feedback({ state, t }) {
-  return <>
-    <ErrorMessage error={state.error} t={t} />
-    {state.notice && <p className="memory-notice" role="status">{state.notice}</p>}
-  </>;
+  return { busy, run };
 }
 
 function ServiceState({ service, t }) {
@@ -54,14 +43,14 @@ function Snippet({ t, title, text, copy }) {
   </section>;
 }
 
-export function AgentSetup({ api, copy, locale, project, service, setService, t }) {
+export function AgentSetup({ api, copy, locale, project, service, setService, t, notify }) {
   const [client, setClient] = useState(clients[0][0]);
   const [configured, setConfigured] = useState({});
   const [config, setConfig] = useState('');
   const [rules, setRules] = useState(null);
   const [destination, setDestination] = useState('home');
   const [rulesPath, setRulesPath] = useState('');
-  const state = useOperation();
+  const state = useOperation(t, notify);
   const label = clients.find(([id]) => id === client)[1];
   useEffect(() => { setRules(null); }, [locale]);
 
@@ -108,7 +97,6 @@ export function AgentSetup({ api, copy, locale, project, service, setService, t 
 
   return <div className="memory-operation">
     <SectionHeading icon={Cable} title={t('connect')} description={t('connectHelp')}><ServiceState service={service} t={t} /></SectionHeading>
-    <Feedback state={state} t={t} />
     <fieldset className="memory-client-picker" disabled={!!state.busy}>
       <legend>{t('client')}</legend>
       {clients.map(([id, name]) => <label key={id}>
@@ -138,8 +126,8 @@ export function AgentSetup({ api, copy, locale, project, service, setService, t 
   </div>;
 }
 
-export function Service({ api, copy, service, setService, t }) {
-  const state = useOperation();
+export function Service({ api, copy, service, setService, t, notify }) {
+  const state = useOperation(t, notify);
   const tools = Array.isArray(service?.tools) ? service.tools : [];
   const toolCount = Array.isArray(service?.tools) ? service.tools.length : service?.tools;
 
@@ -153,7 +141,6 @@ export function Service({ api, copy, service, setService, t }) {
 
   return <div className="memory-operation">
     <SectionHeading icon={Power} title={t('mcp')} description={t('serviceHelp')}><ServiceState service={service} t={t} /></SectionHeading>
-    <Feedback state={state} t={t} />
     <section className="memory-operation-panel">
       <div><h3>{t('endpoint')}</h3><p className="memory-path">{service?.url || '—'}</p></div>
       <div className="memory-operation-actions">
@@ -172,21 +159,19 @@ export function Service({ api, copy, service, setService, t }) {
   </div>;
 }
 
-export function Calls({ api, locale, t }) {
+export function Calls({ api, locale, t, notify }) {
   const [rows, setRows] = useState([]);
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
   const [outcome, setOutcome] = useState('');
-  const [error, setError] = useState('');
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setError('');
     api.calls().then(result => {
       if (active) setRows(Array.isArray(result) ? result : resultData(result));
-    }).catch(failure => { if (active) setError(failure.message); }).finally(() => { if (active) setLoading(false); });
+    }).catch(failure => { if (active) notify(t(failure.message || 'unavailable'), true); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [api, refresh]);
+  }, [api, refresh, notify, t]);
   const statuses = [...new Set(rows.map(row => row.outcome))];
   const filtered = outcome ? rows.filter(row => row.outcome === outcome) : rows;
 
@@ -194,7 +179,6 @@ export function Calls({ api, locale, t }) {
     <SectionHeading icon={Activity} title={t('activity')} description={t('callsHelp')}>
       <button type="button" className="memory-button" disabled={loading} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={16} />{t('refresh')}</button>
     </SectionHeading>
-    <ErrorMessage error={error} t={t} />
     <div className="memory-call-filters"><select aria-label={t('outcome')} value={outcome} onChange={event => setOutcome(event.target.value)}>
       <option value="">{t('allOutcomes')}</option>{statuses.map(status => <option key={status} value={status}>{t(status)}</option>)}
     </select></div>
@@ -207,7 +191,7 @@ export function Calls({ api, locale, t }) {
         <summary><time dateTime={row.time}>{displayDate(row.time, locale)}</time><code title={row.tool}>{row.tool}</code><span>{row.client?.name || '—'}</span>
           <span className={`memory-call-outcome ${row.outcome}`}>{t(row.outcome)}</span><span>{row.duration_ms === undefined ? '—' : `${row.duration_ms} ms`}</span><span>{row.hit_count ?? '—'}</span></summary>
         <div className="memory-call-detail">
-          {row.error_code && <ErrorMessage t={t} error={row.error_code} />}
+          {row.error_code && <p className="memory-call-error">{t(row.error_code)}</p>}
           <div><h3>{t('request')}</h3><pre tabIndex={0}>{JSON.stringify(row.request ?? {}, null, 2)}</pre></div>
           <div><h3>{t('response')}</h3><pre tabIndex={0}>{JSON.stringify(row.response ?? {}, null, 2)}</pre></div>
         </div>
@@ -216,9 +200,9 @@ export function Calls({ api, locale, t }) {
   </div>;
 }
 
-export function Backups({ api, onRestore, t }) {
+export function Backups({ api, onRestore, t, notify }) {
   const [receipt, setReceipt] = useState(null);
-  const state = useOperation();
+  const state = useOperation(t, notify);
   function run(action) {
     void state.run(action, async announce => {
       const result = await api[action]();
@@ -230,7 +214,6 @@ export function Backups({ api, onRestore, t }) {
   }
   return <div className="memory-operation">
     <SectionHeading icon={Download} title={t('backup')} />
-    <Feedback state={state} t={t} />
     <section className="memory-operation-panel">
       <div><h3>{t('createBackup')}</h3><p>{t('backupHelp')}</p></div>
       <button type="button" className="memory-button main" disabled={!!state.busy} onClick={() => run('backup')}><Download size={16} />{t('createBackup')}</button>

@@ -56,13 +56,11 @@ class RectSelect {
     }
 
     this.isSelecting = true
-    if (CapturerStore().mode === 'region') {
-      this.editRect = {
-        x: e.clientX,
-        y: e.clientY,
-        width: 0,
-        height: 0
-      }
+    this.editRect = {
+      x: e.clientX,
+      y: e.clientY,
+      width: 0,
+      height: 0
     }
 
     window.addEventListener('mousemove', this.onMouseMove)
@@ -96,7 +94,7 @@ class RectSelect {
     window.removeEventListener('mousemove', this.onMouseMove)
     window.removeEventListener('mouseup', this.onMouseUp)
     const store = CapturerStore()
-    if (store.mode === 'window' || !this.moved) {
+    if (!this.moved && e.clientX === this.beginPoint.x && e.clientY === this.beginPoint.y) {
       this.editRect = null
       this.selectAble = false
       try {
@@ -130,7 +128,7 @@ class RectSelect {
     item ??= store.currentRect
     if (!item || this.selected || this.choosingWindow) return
     if (item.id <= 0) {
-      this.selectFrame()
+      this.finishSelection({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }, null)
       return
     }
     this.choosingWindow = true
@@ -138,10 +136,6 @@ class RectSelect {
     store.saveError = ''
     try {
       const fitted = await store.loadWindow(item)
-      if (!fitted && store.mode === 'window') {
-        store.saveError = store.text('windowError')
-        return
-      }
       const rect = fitted ?? { ...item.bounds }
       store.currentRect = { ...item, bounds: rect }
       this.finishSelection(rect, fitted ? item.id : null)
@@ -149,10 +143,6 @@ class RectSelect {
       this.choosingWindow = false
       if (!this.selected) this.selectAble = true
     }
-  }
-
-  selectFrame(id: number | null = null) {
-    this.finishSelection({ x: 0, y: 0, width: window.innerWidth, height: window.innerHeight }, id)
   }
 
   private finishSelection(rect: Rect, id: number | null) {

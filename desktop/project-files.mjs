@@ -108,6 +108,12 @@ function available(path) {
 
 // Reserve the destination before rename so a concurrent create never becomes an overwrite.
 function moveNew(item, target) {
+  // Windows can rename a directory only to a vacant destination.
+  if (item.kind === 'directory' && process.platform === 'win32') {
+    available(target);
+    renameSync(item.path, target);
+    return;
+  }
   if (item.kind === 'directory') mkdirSync(target);
   else writeFileSync(target, '', { flag: 'wx' });
   try { renameSync(item.path, target); }
@@ -260,9 +266,11 @@ export function createProjectFiles({ getProjectRoot, trashItem, revealItem }) {
         // Case-only and normalization-only renames on a case-insensitive volume.
         const stage = await mkdtemp(join(folder, '.flycode-rename-'));
         const temporary = join(stage, 'entry');
-        renameSync(item.path, temporary);
-        try { moveNew({ ...item, path: temporary }, target); }
-        catch (error) { moveNew({ ...item, path: temporary }, item.path); throw error; }
+        try {
+          renameSync(item.path, temporary);
+          try { moveNew({ ...item, path: temporary }, target); }
+          catch (error) { moveNew({ ...item, path: temporary }, item.path); throw error; }
+        }
         finally { await rmdir(stage); }
       } else {
         moveNew(item, target);

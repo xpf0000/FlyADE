@@ -1,11 +1,11 @@
 import type { Rect, WindowBoundAndInfo } from './store/app'
 
-export type WindowChoice = { id: number; name: string; thumbnail?: string }
 export type CaptureFrame = {
-  mode: 'region' | 'window'
   language: string
   toTerminal: boolean
-} & ({ choices: WindowChoice[] } | { image: string; screenRect: Rect })
+  image: string
+  screenRect: Rect
+}
 
 declare global {
   interface Window {

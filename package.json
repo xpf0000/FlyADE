@@ -16,6 +16,8 @@
     "test": "node --test tests/*.test.mjs",
     "test:desktop": "node tests/desktop-smoke.mjs",
     "package:mac": "npm run build && electron-builder --mac --arm64 --dir",
+    "package:win": "npm run build && electron-builder --win --x64 --dir",
+    "package:win:installer": "npm run build && electron-builder --win nsis --x64 --publish never",
     "postinstall": "node scripts/prepare-pty.mjs",
     "test:native": "node tests/native-smoke.mjs",
     "test:expansion": "node tests/expansion-smoke.mjs",
@@ -57,18 +59,31 @@
   "build": {
     "appId": "com.flycode.workbench",
     "productName": "FlyCode",
+    "afterExtract": "scripts/prepare-pty.mjs",
     "directories": {
       "output": "release"
     },
     "files": [
       "desktop/**/*",
       "dist/**/*",
+      "assets/flycode-app.png",
+      "assets/flycode-tray.png",
+      "assets/flycode-tray.ico",
       "assets/fonts/*.txt"
     ],
     "mac": {
       "category": "public.app-category.developer-tools",
       "identity": null,
-      "icon": "assets/icon.png"
+      "icon": "assets/flycode-app.png"
+    },
+    "win": {
+      "icon": "assets/flycode-app.png"
+    },
+    "nsis": {
+      "artifactName": "FlyCode-Setup-${version}.${ext}",
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "allowElevation": true
     },
     "asarUnpack": [
       "**/node_modules/node-pty/**"

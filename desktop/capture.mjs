@@ -24,65 +24,12 @@ function fromNativeWindow(windowManager, nativeImage, id) {
   }
 }
 
-function nativeWindows(windowManager, display, excludedId, language) {
-  if (!display || !windowManager) return [];
-  let windows;
-  try { windows = windowManager.getWindows?.() ?? []; } catch { return []; }
-  return windows.slice(0, 80).flatMap(window => {
-    try {
-      if (!Number.isSafeInteger(window.id) || window.id <= 0 ||
-          window.id === excludedId || window.isVisible?.() === false) return [];
-      const bounds = window.getBounds();
-      const frame = { ...bounds, x: bounds.x - display.x, y: bounds.y - display.y };
-      const local = pixels(frame, display.width, display.height);
-      if (!local || local.width < 16 || local.height < 16) return [];
-      const name = String(window.getName?.() || window.getTitle?.() || captureText(language, 'unnamedWindow')).slice(0, 120);
-      return [{ id: window.id, frame, name }];
-    } catch {
-      return [];
-    }
-  });
-}
-
-function windowRegions(windows, display, width, height) {
-  const scaleX = width / display.width;
-  const scaleY = height / display.height;
-  return windows.map(({ id, name, frame }) => ({
-    id, name, region: pixels({
-      x: frame.x * scaleX, y: frame.y * scaleY,
-      width: frame.width * scaleX, height: frame.height * scaleY,
-    }, width, height),
-  })).filter(window => window.region);
-}
-
 function mediaWindowId(value) {
   return /^window:(\d+):/.exec(value)?.[1];
 }
 
 function cancelled(error, signal) {
   return signal?.aborted || /cancel(?:l?ed|lation)/i.test(error?.message);
-}
-
-async function electronWindowChoices(desktopCapturer, thumbnailSize, excludedId, language, signal, platform) {
-  let sources;
-  try {
-    sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize });
-  } catch (error) {
-    if (cancelled(error, signal)) return null;
-    throw new Error(captureText(language, platform === 'darwin' ? 'macPermission' : 'sharePermission'), { cause: error });
-  }
-  if (signal?.aborted) return null;
-  const offered = sources.filter(source => mediaWindowId(source.id) &&
-    mediaWindowId(source.id) !== excludedId && !source.thumbnail.isEmpty()).slice(0, 80);
-  if (!offered.length) throw new Error(captureText(language, 'noWindows'));
-  return {
-    choices: offered.map((source, index) => ({
-      id: index + 1,
-      name: String(source.name || captureText(language, 'unnamedWindow')).slice(0, 120),
-      thumbnail: source.thumbnail.resize?.({ width: 240 })?.toDataURL(),
-    })),
-    getWindow: id => Number.isInteger(id) ? offered[id - 1]?.thumbnail.toPNG().toString('base64') ?? null : null,
-  };
 }
 
 async function saveImage(userDataPath, png, signal) {
@@ -101,9 +48,12 @@ async function saveImage(userDataPath, png, signal) {
   }
 }
 
-export function createScreenCapture({ desktopCapturer, screen, nativeImage, selectRegion, windowManager, getWindowManager, platform = process.platform }) {
+export function createScreenCapture({
+  desktopCapturer, screen, nativeImage, selectRegion, windowManager, getWindowManager,
+  getWindowBounds = window => window.getBounds(), platform = process.platform,
+}) {
   let capturing = false;
-  return async function captureScreen(userDataPath, { signal, mode = 'region', language = 'zh-CN', toTerminal = true, excludeWindowId } = {}) {
+  return async function captureScreen(userDataPath, { signal, language = 'zh-CN', toTerminal = true, excludeWindowId } = {}) {
     if (capturing) throw new Error(captureText(language, 'busy'));
     if (signal?.aborted) return null;
     capturing = true;
@@ -112,24 +62,17 @@ export function createScreenCapture({ desktopCapturer, screen, nativeImage, sele
       const displays = screen.getAllDisplays();
       const active = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
       const primary = platform === 'win32' && active.id === screen.getPrimaryDisplay().id;
-      const omitted = mediaWindowId(excludeWindowId);
-      const native = platform === 'darwin' || primary ? nativeWindows(addon, active.bounds, Number(omitted), language) : [];
+      const omitted = Number(mediaWindowId(excludeWindowId));
       const thumbnailSize = {
         width: Math.max(1, ...displays.map(item => Math.ceil(item.bounds.width * item.scaleFactor))),
         height: Math.max(1, ...displays.map(item => Math.ceil(item.bounds.height * item.scaleFactor))),
       };
-      const context = { signal, mode, language, toTerminal };
+      const context = { signal, language, toTerminal };
       async function saveExport(exported) {
         if (signal?.aborted || !exported) return null;
         if (exported.savedPath) return exported.savedPath;
         return saveImage(userDataPath, decodeCapturePng(nativeImage, exported, language), signal);
       }
-      async function pickWindow() {
-        const picker = await electronWindowChoices(desktopCapturer, thumbnailSize, omitted, language, signal, platform);
-        if (!picker) return null;
-        return saveExport(await selectRegion({ ...context, ...picker, display: null, windows: [] }));
-      }
-      if (mode === 'window' && !native.length) return await pickWindow();
       let display = active.bounds;
       let image;
       if (primary && addon) {
@@ -149,25 +92,40 @@ export function createScreenCapture({ desktopCapturer, screen, nativeImage, sele
           if (image.isEmpty()) throw new Error('Desktop source produced an empty image');
         } catch (error) {
           if (cancelled(error, signal)) return null;
-          if (mode === 'window') return await pickWindow();
           const hint = captureText(language, platform === 'darwin' ? 'macPermission' : 'sharePermission');
           throw new Error(`${captureText(language, 'displayError')} ${hint}`, { cause: error });
         }
       }
       if (signal?.aborted) return null;
       const { width, height } = image.getSize();
-      const windows = display ? windowRegions(native, display, width, height) : [];
-      if (mode === 'window' && !windows.length) return await pickWindow();
+      const hitWindows = new Set();
       const exported = await selectRegion({
-        ...context, display, width, height, windows,
+        ...context, display, width, height, windowsPrimary: primary,
         dataUrl: `data:image/png;base64,${image.toPNG().toString('base64')}`,
-        getWindowAtPoint: windows.length && addon?.getWindowAtPoint ? (point, selectorId) => {
+        getWindowAtPoint: display && addon?.getWindowAtPoint ? (point, selectorId) => {
           const physical = platform === 'win32' ? screen.dipToScreenPoint?.(point) ?? point : point;
-          try { return addon.getWindowAtPoint(physical.x, physical.y, Number(mediaWindowId(selectorId)))?.id; }
-          catch { return undefined; }
+          const selectorWindow = Number(mediaWindowId(selectorId)) || 0;
+          try {
+            // FlyEnv obtains the window and its bounds from the same native hit test.
+            const window = addon.getWindowAtPoint(physical.x, physical.y, selectorWindow);
+            const id = window?.id;
+            if (!Number.isSafeInteger(id) || id <= 0 || id === omitted || id === selectorWindow) return null;
+            const raw = getWindowBounds(window);
+            const bounds = platform === 'win32' ? screen.screenToDipRect?.(null, raw) ?? raw : raw;
+            const scaleX = width / display.width;
+            const scaleY = height / display.height;
+            const region = pixels({
+              x: (bounds.x - display.x) * scaleX, y: (bounds.y - display.y) * scaleY,
+              width: bounds.width * scaleX, height: bounds.height * scaleY,
+            }, width, height);
+            if (!region) return null;
+            const name = String(window.getName?.() || window.getTitle?.() || captureText(language, 'unnamedWindow')).slice(0, 120);
+            hitWindows.add(id);
+            return { id, name, region };
+          } catch { return null; }
         } : undefined,
         getWindow: id => {
-          if (!windows.some(item => item.id === id)) return null;
+          if (!hitWindows.has(id)) return null;
           const snapshot = fromNativeWindow(addon, nativeImage, id);
           return snapshot ? snapshot.toPNG().toString('base64') : null;
         },

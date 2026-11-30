@@ -104,7 +104,7 @@ function FileMenu({ actions, x, y, close, restoreFocus }) {
   </div>;
 }
 
-function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, theme, children, clipboard, setClipboard, docs, changeDocs }) {
+function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, theme, clipboard, setClipboard, docs, changeDocs }) {
   const api = window.flycode?.files;
   const projectId = project?.id;
   const available = Boolean(projectId && api && project.available !== false);
@@ -498,7 +498,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
     });
   }
 
-  return <div className={`files-workbench${open && projectId ? ' files-workbench-open' : ''}`}>
+  return <>
     {open && projectId && <aside className="files-sidebar" aria-label={t("项目文件")} onDragLeave={event => {
       if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropTarget(null);
     }}>
@@ -533,9 +533,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
         <span>{status.message}</span><Tool label={t("关闭提示")} onClick={() => setStatus(null)}><X size={13} /></Tool>
       </div>}
     </aside>}
-    <div className="files-main">
-      <div className="files-main-content" hidden={openEditor}>{children}</div>
-      {openEditor && <section className="files-documents" aria-label={t("文件编辑器")}>
+    {openEditor && <section className="files-documents" aria-label={t("文件编辑器")}>
         <header className="files-editor-head">
           <button type="button" className="files-workspace-button" onClick={() => setEditorShown(false)}>
             {terminalActive ? <Terminal size={15} /> : <ChevronRight size={15} className="files-go-back" />}
@@ -581,15 +579,14 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
           </div>}
           {!activeDoc && <div className="files-editor-empty">{t("从文件树打开一个文件。")}</div>}
         </div>
-      </section>}
-    </div>
+    </section>}
     {menu && open && available && <FileMenu {...menu} actions={menuItems(menu.entry)} close={closeMenu} restoreFocus={() => tree.current?.focus()} />}
     {dialog && open && (available || dialog.kind === 'close') && <FileActionDialog dialog={dialog} dirtyCount={[...docs].filter(([path, doc]) => inPath(path, dialog.path) && isDirty(doc)).length}
       close={() => setDialog(null)} submit={handleDialog} />}
-  </div>;
+  </>;
 }
 
-export function FilesWorkbench(props) {
+export function FilesWorkbench({ children, ...props }) {
   const { project } = props;
   const scope = project ? `${project.id}:${project.path}` : '';
   const [allDocs, setAllDocs] = useState(new Map());
@@ -623,5 +620,8 @@ export function FilesWorkbench(props) {
       return next;
     });
   }
-  return <ProjectFiles {...props} key={scope} docs={allDocs.get(scope) ?? emptyDocs} changeDocs={changeDocs} clipboard={clipboard} setClipboard={setClipboard} />;
+  return <div className={`files-workbench${props.open && project ? ' files-workbench-open' : ''}`}>
+    <ProjectFiles {...props} key={scope} docs={allDocs.get(scope) ?? emptyDocs} changeDocs={changeDocs} clipboard={clipboard} setClipboard={setClipboard} />
+    <div className="files-main-content">{children}</div>
+  </div>;
 }

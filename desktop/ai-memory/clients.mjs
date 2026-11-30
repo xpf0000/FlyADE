@@ -119,6 +119,17 @@ export function clientSnippet(client, url, token) {
   return JSON.stringify({ [serverField(client)]: { [serverName]: value } }, null, 2);
 }
 
+export async function isMemoryClientConfigured(client, url, token, home, env) {
+  try {
+    const raw = await readConfig(await configPath(client, home, env));
+    const servers = raw === null ? undefined : parseConfig(raw, client);
+    const current = servers && own(servers, serverName);
+    return current !== undefined && sameEntry(current, valueForClient(client, url, token));
+  } catch {
+    return false;
+  }
+}
+
 export async function configureMemoryClient(client, url, token, home, env) {
   try {
     const path = await configPath(client, home, env);

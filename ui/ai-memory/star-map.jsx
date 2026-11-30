@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Focus, Minus, Plus, Rotate3d } from 'lucide-react';
+import { ArrowUpRight, ChevronLeft, Focus, Minus, Pin, Plus, Rotate3d } from 'lucide-react';
+import ScrollArea from '../scroll-area.jsx';
+import { displayDate } from './records.jsx';
 import { buildNeuralData, categoryNodeId } from './neural/data.ts';
 import { NeuralScene } from './neural/scene.ts';
 import { memoryColors, memoryNodeId, memoryTypes } from './model.mjs';
 
 const homeRotation = scene => scene.root.rotation.set(-0.1, 0.16, 0);
 
-export default function StarMap({ hits, category, selected, onCategory, onSelect, t }) {
+export default function StarMap({ hits, category, selected, onCategory, onSelect, t, scopeLabel, loading, disabled, locale, children }) {
   const data = useMemo(() => buildNeuralData(hits, t), [hits, t]);
   const stage = useRef(null);
   const scene = useRef(null);
@@ -17,6 +19,11 @@ export default function StarMap({ hits, category, selected, onCategory, onSelect
   const [failed, setFailed] = useState(false);
   const [hover, setHover] = useState(null);
   const focusId = selected ? memoryNodeId(selected) : category ? categoryNodeId(category) : undefined;
+  const counts = Object.fromEntries(memoryTypes.map(type => [type, hits.filter(hit => hit.type === type).length]));
+  const categoryHits = category ? hits.filter(hit => hit.type === category) : [];
+  const coverage = Object.values(counts).filter(Boolean).length;
+  const selectedIndex = selected ? data.model.nodes.findIndex(node => node.id === focusId) : -1;
+  const relatedCount = selectedIndex < 0 ? 0 : data.model.semanticNeighbors?.(selectedIndex).length ?? 0;
 
   useEffect(() => {
     const element = stage.current;
@@ -154,7 +161,7 @@ export default function StarMap({ hits, category, selected, onCategory, onSelect
   const height = stage.current?.clientHeight ?? 240;
   return <section className="memory-map" aria-label={t('map')}>
     <div className="memory-map-head">
-      <p>{t('mapHelp')}</p>
+      <strong className="memory-map-scope" title={scopeLabel}>{scopeLabel}</strong>
       <div className="memory-map-actions">
         <button type="button" title={t('autoRotate')} aria-label={t('autoRotate')} aria-pressed={auto} disabled={failed || reduced} onClick={() => setAuto(!auto)}><Rotate3d size={16} /></button>
         <label className="memory-check"><input type="checkbox" checked={reduced} disabled={failed} onChange={event => setReduced(event.target.checked)} />{t('reducedMotion')}</label>
@@ -175,15 +182,53 @@ export default function StarMap({ hits, category, selected, onCategory, onSelect
         {hoverHit?.summary && <p>{hoverHit.summary}</p>}
       </div>}
       {failed && <div className="memory-map-fallback" role="status"><p>{t('mapUnavailable')}</p><button type="button" onClick={() => setAttempt(attempt + 1)}>{t('retry')}</button></div>}
+      <aside className="memory-map-panel" aria-label={t(category ? 'categoryMemories' : 'overview')}
+        style={{ '--map-active': memoryColors[category] }}>
+        <header><span className="memory-panel-caption">{t(category ? 'categoryMemories' : 'mapOverviewCaption')}</span>
+          {category && <button type="button" className="memory-overview-back" disabled={disabled} onClick={reset}><ChevronLeft size={13} />{t('backToOverview')}</button>}
+        </header>
+        {category ? <>
+          <div className="memory-panel-title"><h2>{t(category)}</h2><p title={scopeLabel}>{scopeLabel}</p></div>
+          <p className="memory-map-count">{t('recordsCount', { count: categoryHits.length })}</p>
+          <ScrollArea className="memory-map-scroll" label={t('categoryMemories')} key={category}>
+            {!categoryHits.length && <p className="memory-map-guide">{t(loading ? 'loading' : 'noMemories')}</p>}
+            {categoryHits.map(hit => <button type="button" className="memory-record-row" key={memoryNodeId(hit)} disabled={disabled}
+              aria-current={memoryNodeId(hit) === focusId ? 'true' : undefined} title={hit.title} onClick={() => onSelect(hit)}>
+              <span><strong>{hit.title}</strong><small>
+                {hit.pinned && <Pin size={11} aria-label={t('pinned')} />}
+                {displayDate(hit.updated_at, locale)} · {t('revision', { revision: hit.revision })}
+              </small></span>
+              <ArrowUpRight size={13} aria-hidden="true" />
+            </button>)}
+          </ScrollArea>
+        </> : <ScrollArea className="memory-map-scroll" label={t('overview')}>
+          <div className="memory-panel-title"><h2>{t('overview')}</h2><p title={scopeLabel}>{scopeLabel}</p></div>
+          <dl className="memory-map-metrics">
+            <div><dt>{t('memoryNodes')}</dt><dd>{hits.length}</dd></div>
+            <div><dt>{t('categoryHubs')}</dt><dd>{memoryTypes.length}</dd></div>
+            <div><dt>{t('relations')}</dt><dd>{data.semanticEdgeCount}</dd></div>
+            <div><dt>{t('pinned')}</dt><dd>{hits.filter(hit => hit.pinned).length}</dd></div>
+          </dl>
+          <div className="memory-map-coverage"><span>{t('categories')}</span><strong>{coverage} / {memoryTypes.length}</strong>
+            <div aria-hidden="true"><i style={{ width: `${coverage / memoryTypes.length * 100}%` }} /></div>
+          </div>
+          <div className="memory-map-key">
+            <h3 className="memory-panel-caption">{t('connectionKey')}</h3>
+            <p><i aria-hidden="true" /><span>{t('relations')}<small>{t('semanticHelp')}</small></span></p>
+            <p><i className="membership" aria-hidden="true" /><span>{t('structuralLinks')}<small>{t('structuralHelp')}</small></span></p>
+          </div>
+          <p className="memory-map-guide">{t(hits.length ? 'mapHelp' : loading ? 'loading' : 'noMemories')}</p>
+        </ScrollArea>}
+      </aside>
+      {children(relatedCount)}
     </div>
     <footer className="memory-map-foot">
       <div className="memory-map-legend">
-        <button type="button" aria-pressed={!category} onClick={reset}>{t('allTypes')}</button>
-        {memoryTypes.map(type => <button type="button" key={type} aria-pressed={category === type} onClick={() => onCategory(type)}>
-          <i style={{ background: memoryColors[type] }} />{t(type)}
+        <button type="button" aria-pressed={!category} disabled={disabled} onClick={reset}>{t('allTypes')} <small>{hits.length}</small></button>
+        {memoryTypes.map(type => <button type="button" key={type} aria-pressed={category === type} disabled={disabled} onClick={() => onCategory(type)}>
+          <i style={{ background: memoryColors[type] }} />{t(type)} <small>{counts[type]}</small>
         </button>)}
       </div>
-      {data.semanticEdgeCount > 0 && <span>{t('relationsCount', { count: data.semanticEdgeCount })}</span>}
     </footer>
   </section>;
 }

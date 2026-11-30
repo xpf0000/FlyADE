@@ -5,11 +5,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { translator } from './locales/index.mjs';
 
 const defaultTranslation = translator(null);
+const resolveRealPath = process.platform === 'win32' ? realpathSync.native : realpathSync;
 
 export function projectPath(path) {
   if (typeof path !== 'string' || !isAbsolute(path)) throw new Error('请选择本地项目文件夹。');
   try {
-    const canonical = realpathSync(path);
+    const canonical = resolveRealPath(path);
     if (statSync(canonical).isDirectory()) return canonical;
   } catch {
     // Paths may have moved or become inaccessible.

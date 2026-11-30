@@ -77,7 +77,7 @@ done
     if (width === 1060) assert.deepEqual(resized, widths, 'The first fit must match a fit after manually resizing');
   }
   await page.evaluate(terminalId => window.flycode.write(terminalId, 'exit\r'), id);
-  await page.getByText('已退出 · 0', { exact: true }).waitFor();
+  await page.locator('.terminal-deck').waitFor({ state: 'detached' });
 } finally {
   await app?.close().catch(() => {});
   await rm(fixture, { recursive: true, force: true, maxRetries: 3 });

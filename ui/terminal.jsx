@@ -6,6 +6,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import { ArrowLeft, Bell, Camera, ClipboardPaste, Columns2, FileInput, LoaderCircle, Square, Terminal as TerminalIcon } from 'lucide-react';
 import { terminalDraftText, terminalPathText } from './terminal-input.mjs';
 import { activateWebgl, terminalFont } from './terminal-renderer.mjs';
+import { codexTerminalOutput, codexTerminalTheme } from './codex-terminal-colors.mjs';
 import '@fontsource/jetbrains-mono/latin-400.css';
 import '@fontsource/jetbrains-mono/latin-700.css';
 import './terminal-fonts.css';
@@ -13,6 +14,10 @@ import '@xterm/xterm/css/xterm.css';
 import './terminal-pane.css';
 
 const projectFileType = 'application/x-flycode-file';
+const platform = navigator.platform.startsWith('Win') ? 'win32' : undefined;
+const mac = navigator.platform.startsWith('Mac');
+// ConPTY's Win32 input sequence carries the virtual key, scan code and Ctrl modifier.
+const windowsCtrlJ = '\x1b[74;36;10;1;8;1_';
 const terminalThemes = {
   dark: {
     background: '#1e211f', foreground: '#eeece5', cursor: '#e99573', cursorAccent: '#1e211f',
@@ -31,6 +36,8 @@ const terminalThemes = {
     brightMagenta: '#834b87', brightCyan: '#287277', brightWhite: '#20261f',
   },
 };
+const codexThemes = Object.fromEntries(Object.entries(terminalThemes).map(([appearance, palette]) =>
+  [appearance, codexTerminalTheme(palette, appearance)]));
 const primaryFontReady = Promise.allSettled([
   document.fonts.load('400 13px "JetBrains Mono"', '0'),
   document.fonts.load('700 13px "JetBrains Mono"', '0'),
@@ -45,24 +52,39 @@ function hasFilePaths(transfer) {
   return transfer?.types.includes('Files') || transfer?.types.includes(projectFileType);
 }
 
-function TerminalPane({ item, active, label, select, attention, markAttention, stop, draft, onDraftApplied, capture, capturing, notice, theme }) {
+function TerminalPane({ item, position, active, label, select, attention, markAttention, stop, draft, onDraftApplied, capture, capturing, notice, theme }) {
   const { id } = item;
   const api = window.flycode;
   const element = useRef(null);
   const terminal = useRef(null);
+  const fitCurrent = useRef(null);
   const available = useRef(false);
   const colors = useRef(null);
-  colors.current = terminalThemes[theme];
+  const codex = item.agent === 'codex';
+  colors.current = (codex ? codexThemes : terminalThemes)[theme];
+  const visible = position > 0;
+  const isVisible = useRef(visible);
+  const [opened, setOpened] = useState(visible);
   const [ready, setReady] = useState(false);
   const [dragging, setDragging] = useState(false);
   const canInput = item.running && !item.stopping;
-  const interactive = canInput && ready;
+  const interactive = visible && canInput && ready;
+  useLayoutEffect(() => {
+    isVisible.current = visible;
+    if (visible) {
+      setOpened(true);
+      fitCurrent.current?.();
+    } else {
+      setDragging(false);
+    }
+  }, [visible]);
   useLayoutEffect(() => {
     available.current = interactive;
     return () => { available.current = false; };
   }, [interactive]);
 
   useEffect(() => {
+    if (!opened) return;
     const openLink = (_event, uri) => {
       void api.openTerminalLink(uri).catch(error => notice(error.message, true));
     };
@@ -88,12 +110,34 @@ function TerminalPane({ item, active, label, select, attention, markAttention, s
     const queued = [];
     // Disable clipboard control sequences. Clipboard shortcuts still work through the app.
     const oscClipboard = term.parser.registerOscHandler(52, () => true);
+    term.attachCustomKeyEventHandler(event => {
+      if (event.type !== 'keydown' || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return true;
+      if (event.code === 'KeyC' && term.hasSelection()) {
+        event.preventDefault();
+        void api.copy(term.getSelection()).catch(error => notice(error.message, true));
+        return false;
+      }
+      if (platform === 'win32' && event.code === 'KeyJ') {
+        event.preventDefault();
+        if (attached && available.current) api.write(id, windowsCtrlJ);
+        return false;
+      }
+      return true;
+    });
     const input = term.onData(data => { if (attached) api.write(id, data); });
-    const resize = term.onResize(({ cols, rows }) => api.resize(id, cols, rows));
+    let lastSize;
+    const syncSize = () => {
+      const size = `${term.cols}:${term.rows}`;
+      if (size === lastSize) return;
+      lastSize = size;
+      api.resize(id, term.cols, term.rows);
+    };
+    const resize = term.onResize(syncSize);
+    const styleOutput = codex ? codexTerminalOutput() : null;
     const onChunk = chunk => {
       if (chunk.seq <= historyEnd) return;
       historyEnd = chunk.seq;
-      term.write(chunk.data);
+      term.write(styleOutput ? styleOutput(chunk.data) : chunk.data);
     };
     const detach = api.onData(chunk => {
       if (chunk.id !== id) return;
@@ -102,9 +146,9 @@ function TerminalPane({ item, active, label, select, attention, markAttention, s
     });
     const fitTerminal = () => {
       const host = element.current;
-      if (disposed || !host || host.clientWidth <= 40 || host.clientHeight <= 40) return false;
+      if (disposed || !isVisible.current || !host || host.clientWidth <= 40 || host.clientHeight <= 40) return;
       fit.fit();
-      return true;
+      syncSize();
     };
     const observer = new ResizeObserver(fitTerminal);
     const render = primaryFontReady.then(() => {
@@ -112,6 +156,7 @@ function TerminalPane({ item, active, label, select, attention, markAttention, s
       term.options.theme = colors.current;
       term.open(element.current);
       terminal.current = term;
+      fitCurrent.current = fitTerminal;
       fitTerminal();
       observer.observe(element.current);
       void import('@xterm/addon-webgl').then(({ WebglAddon }) => {
@@ -128,20 +173,28 @@ function TerminalPane({ item, active, label, select, attention, markAttention, s
     Promise.all([render, api.attach(id)]).then(([, state]) => {
       if (disposed) return;
       if (!state) throw new Error(t("终端已关闭。"));
-      if (fitTerminal()) api.resize(id, term.cols, term.rows);
+      fitTerminal();
       for (const chunk of state.chunks) onChunk(chunk);
-      for (const chunk of queued) onChunk(chunk);
-      queued.length = 0;
-      attached = true;
-      term.write('', () => {
+      const finishAttach = () => {
         if (disposed) return;
-        fitTerminal();
-        setReady(true);
-      });
+        for (const chunk of queued) onChunk(chunk);
+        queued.length = 0;
+        attached = true;
+        term.write('', () => {
+          if (disposed) return;
+          fitTerminal();
+          setReady(true);
+        });
+      };
+      // A new PTY can query the terminal during startup. Replaying an existing
+      // PTY's output must not send those device responses into the live prompt.
+      if (state.replay) term.write('', finishAttach);
+      else finishAttach();
     }).catch(() => { if (!disposed) term.writeln(t("无法连接终端，请返回工作台重试。")); });
     return () => {
       disposed = true;
       terminal.current = null;
+      fitCurrent.current = null;
       detach();
       observer.disconnect();
       input.dispose();
@@ -149,14 +202,14 @@ function TerminalPane({ item, active, label, select, attention, markAttention, s
       oscClipboard.dispose();
       term.dispose();
     };
-  }, [api, id]);
+  }, [api, id, opened, codex]);
 
   useEffect(() => {
     if (terminal.current) terminal.current.options.theme = colors.current;
   }, [theme]);
 
   function focus() {
-    if (!document.querySelector('dialog[open]')) terminal.current?.focus();
+    if (isVisible.current && !document.querySelector('dialog[open]')) terminal.current?.focus();
   }
 
   useEffect(() => { if (active && ready) focus(); }, [active, ready]);
@@ -171,13 +224,16 @@ function TerminalPane({ item, active, label, select, attention, markAttention, s
   }
 
   function useScreenshot(path) {
-    if (paste(`${terminalPathText([path])} `)) notice(t("截图路径已插入终端。"));
+    if (paste(`${terminalPathText([path], platform)} `)) notice(t("截图路径已插入终端。"));
     else notice(t("截图已保存至 {0}", path));
   }
 
-  useEffect(() => api.onCaptureResult(result => {
-    if (result.terminalId === id && result.path) useScreenshot(result.path);
-  }), [api, id, notice]);
+  useEffect(() => {
+    if (!opened) return;
+    return api.onCaptureResult(result => {
+      if (result.terminalId === id && result.path) useScreenshot(result.path);
+    });
+  }, [api, id, notice, opened]);
 
   function fileDrag(event) {
     if (!hasFilePaths(event.dataTransfer)) return;
@@ -201,7 +257,7 @@ function TerminalPane({ item, active, label, select, attention, markAttention, s
       if (!paths.length || paths.some(path => typeof path !== 'string' || !path)) {
         throw new Error(t("无法读取拖入文件的路径。"));
       }
-      if (!paste(`${terminalPathText(paths)} `)) throw new Error(t("终端已关闭，无法插入文件路径。"));
+      if (!paste(`${terminalPathText(paths, platform)} `)) throw new Error(t("终端已关闭，无法插入文件路径。"));
     } catch (error) {
       notice(error.message, true);
     }
@@ -232,7 +288,8 @@ function TerminalPane({ item, active, label, select, attention, markAttention, s
     }
   }
 
-  return <section className="terminal-pane">
+  if (!opened) return null;
+  return <section className="terminal-pane" data-position={position} inert={!visible}>
     <div className="terminal-pane-header">
       <TerminalIcon size={15} /><strong title={label}>{label}</strong>
       {item.yolo && <span className="terminal-mode" title={t("YOLO 模式")}>YOLO</span>}
@@ -272,7 +329,10 @@ export function TerminalDeck({
 }) {
   const captureLock = useRef(false);
   const [capturing, setCapturing] = useState(null);
-  const panes = other ? (other.id === firstPaneId ? [other, terminal] : [terminal, other]) : [terminal];
+  const primaryId = terminal?.id;
+  const otherFirst = other && other.id === firstPaneId;
+  const firstId = otherFirst ? other.id : primaryId;
+  const secondId = otherFirst ? primaryId : other?.id;
   async function capture(id) {
     if (captureLock.current) return null;
     captureLock.current = true;
@@ -285,12 +345,13 @@ export function TerminalDeck({
     }
   }
 
-  return <div className="terminal-deck">
+  if (!variants.length) return null;
+  return <div className="terminal-deck" hidden={!terminal}>
     <div className="terminal-tabs">
       <button type="button" className="icon-button deck-back" onClick={back} title={t("返回工作台")} aria-label={t("返回工作台")}><ArrowLeft size={17} /></button>
       <div className="terminal-tab-list" aria-label={t("打开的终端")}>
-        {variants.map(item => <button type="button" key={item.id} aria-current={item.id === terminal.id ? 'true' : undefined}
-          className={item.id === terminal.id ? 'selected' : ''} onClick={() => choose(item)}>
+        {variants.map(item => <button type="button" key={item.id} aria-current={item.id === primaryId ? 'true' : undefined}
+          className={item.id === primaryId ? 'selected' : ''} onClick={() => choose(item)}>
           <TerminalIcon size={15} /><span>{labelFor(item)}</span>{item.running && <i className="status-dot green" />}
         </button>)}
       </div>
@@ -298,11 +359,13 @@ export function TerminalDeck({
         aria-label={other ? t("关闭分屏") : t("分屏查看")} disabled={!other && variants.length < 2} onClick={setSplit}><Columns2 size={16} /></button>
     </div>
     <div className={other ? 'terminal-panes split' : 'terminal-panes'}>
-      {panes.map(item =>
-        <TerminalPane key={`${item.id}:${item.startedAt}`} item={item} active={item.id === terminal.id} label={labelFor(item)} select={() => choose(item)}
+      {variants.map(item =>
+        <TerminalPane key={`${item.id}:${item.startedAt}`} item={item} active={item.id === primaryId} label={labelFor(item)} select={() => choose(item)}
+          position={item.id === firstId ? 1 : item.id === secondId ? 2 : 0}
           attention={attentionFor(item.id)} markAttention={markAttention} stop={stop} draft={draftFor(item.id)}
           onDraftApplied={onDraftApplied} capture={capture} capturing={capturing} notice={notice} theme={theme} />)}
     </div>
-    <div className="terminal-foot">{t("Ctrl+C 中断进程")} <span>{t("⌘K 启动新会话")}</span></div>
+    <div className="terminal-foot">{platform === 'win32' ? `${t("Ctrl+J 换行")} · ` : ''}{t("Ctrl+C 复制选中文字或中断进程")}
+      <span>{t(mac ? "⌘K 启动新会话" : "Ctrl+K 启动新会话")}</span></div>
   </div>;
 }

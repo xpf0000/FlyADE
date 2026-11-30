@@ -4,6 +4,7 @@ import { spawn } from 'node-pty';
 const BUFFER_LIMIT = 384 * 1024;
 const MAX_RUNNING = 12;
 const MAX_RETAINED = 20;
+const windows = process.platform === 'win32';
 
 export class Terminals extends EventEmitter {
   #items = new Map();
@@ -16,7 +17,11 @@ export class Terminals extends EventEmitter {
     if (agent !== 'shell' && this.running().some(item => item.projectId === projectId && item.agent !== 'shell')) {
       throw new Error('此项目已有 Agent 仍在运行，请先结束或回到原会话。');
     }
-    const terminal = spawn(file, args, { name: 'xterm-256color', cwd, env, cols: 98, rows: 28, encoding: 'utf8' });
+    const terminal = spawn(file, args, {
+      name: 'xterm-256color', cwd, env, cols: 98, rows: 28,
+      // The bundled ConPTY closes the console directly without a separate AttachConsole process.
+      ...(windows ? { useConptyDll: true } : { encoding: 'utf8' }),
+    });
     const title = agent === 'shell' ? `终端 ${++this.#shellCount}` : undefined;
     const entry = { id, projectId, agent, title, process: terminal, chunks: [], size: 0, seq: 0, startedAt: Date.now(), exitCode: null, stopping: false, userStopped: false };
     this.#items.delete(id);
@@ -32,7 +37,11 @@ export class Terminals extends EventEmitter {
     });
     terminal.onExit(({ exitCode, signal }) => {
       clearTimeout(entry.killTimer);
-      if (entry.stopping && terminal.pid > 1 && process.platform !== 'win32') {
+      if (windows) {
+        // node-pty 1.1.0 leaves these handles open after a natural ConPTY exit.
+        terminal._agent.inSocket.destroy();
+        terminal._agent._conoutSocketWorker?.dispose();
+      } else if (entry.stopping && terminal.pid > 1) {
         try { process.kill(-terminal.pid, 'SIGKILL'); } catch { /* Process group has exited. */ }
       }
       entry.process = null;
@@ -62,6 +71,14 @@ export class Terminals extends EventEmitter {
     return entry ? { ...this.meta(entry), chunks: [...entry.chunks] } : null;
   }
 
+  attach(id) {
+    const entry = this.#items.get(id);
+    if (!entry) return null;
+    const replay = entry.attached === true;
+    entry.attached = true;
+    return { ...this.snapshot(id), replay };
+  }
+
   write(id, data) {
     if (typeof data !== 'string' || data.length > 512 * 1024) return;
     const entry = this.#items.get(id);
@@ -82,11 +99,13 @@ export class Terminals extends EventEmitter {
     if (!entry?.process || entry.stopping) return;
     entry.stopping = true;
     try { entry.process.kill(); } catch { /* Exit notification may already be pending. */ }
-    entry.killTimer = setTimeout(() => {
-      if (!entry.process) return;
-      try { entry.process.kill('SIGKILL'); } catch { /* No remaining leader. */ }
-    }, 700);
-    entry.killTimer.unref();
+    if (!windows) {
+      entry.killTimer = setTimeout(() => {
+        if (!entry.process) return;
+        try { entry.process.kill('SIGKILL'); } catch { /* No remaining leader. */ }
+      }, 700);
+      entry.killTimer.unref();
+    }
   }
 
   stopAll() {

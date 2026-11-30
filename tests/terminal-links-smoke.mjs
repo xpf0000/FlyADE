@@ -113,7 +113,7 @@ done
   assert.equal(await page.evaluate(() => window.terminalLinkConfirmations), 0);
 
   await page.evaluate(id => window.flycode.write(id, 'exit\r'), id);
-  await page.getByText('已退出 · 0', { exact: true }).waitFor();
+  await page.locator('.terminal-deck').waitFor({ state: 'detached' });
   console.log('Terminal link smoke passed: OSC 8, plain HTTP, confirmation, cancel and blocked file URLs.');
 } finally {
   await app?.close().catch(() => {});

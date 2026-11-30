@@ -62,7 +62,7 @@ test('distinguishes binary, skips large files and rejects tampered revisions', a
 test('rejects traversal and linked path components even for authorized projects', async t => {
   const { root, other, api, input } = await fixture(t);
   await writeFile(join(other, 'private.md'), 'private');
-  await symlink(other, join(root, 'link'), 'dir');
+  await symlink(other, join(root, 'link'), process.platform === 'win32' ? 'junction' : 'dir');
   assert.equal((await api.list(input()))[0].kind, 'symlink');
   for (const invalid of ['../other/private.md', join(other, 'private.md'), 'link/private.md']) {
     await assert.rejects(api.read(input(invalid)), /项目|符号链接/);
@@ -105,7 +105,8 @@ test('imports trusted native files and rejects folder trees with symlinks', asyn
   const { root, other, api } = await fixture(t);
   await mkdir(join(other, 'assets'));
   await writeFile(join(other, '图.png'), 'asset');
-  await symlink(join(other, '图.png'), join(other, 'assets', 'alias.png'));
+  if (process.platform === 'win32') await symlink(root, join(other, 'assets', 'alias'), 'junction');
+  else await symlink(join(other, '图.png'), join(other, 'assets', 'alias.png'));
   const args = { projectId: 'project', destination: '' };
   await assert.rejects(api.importFiles({ ...args, paths: [join(other, '图.png'), join(other, 'assets')] }), /符号链接/);
   assert.deepEqual(await readdir(root), []);

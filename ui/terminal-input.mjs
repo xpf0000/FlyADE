@@ -12,8 +12,16 @@ function quoteTerminalPath(path) {
   return `$'${escaped}'`;
 }
 
-export function terminalPathText(paths) {
-  return paths.map(quoteTerminalPath).join(' ');
+function quotePowerShellPath(path) {
+  const quote = text => `'${text.replace(/['‘’‚‛]/gu, apostrophe => apostrophe.repeat(2))}'`;
+  if (!pathControls.test(path)) return quote(path);
+  const parts = path.split(/([\x00-\x1f\x7f-\x9f])/u).map(part => pathControls.test(part)
+    ? `[char]0x${part.charCodeAt(0).toString(16)}` : quote(part));
+  return `(${parts.join(' + ')})`;
+}
+
+export function terminalPathText(paths, platform) {
+  return paths.map(platform === 'win32' ? quotePowerShellPath : quoteTerminalPath).join(' ');
 }
 
 export function terminalDraftText(text, bracketedPaste) {

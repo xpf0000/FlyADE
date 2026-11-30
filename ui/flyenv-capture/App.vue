@@ -1,28 +1,14 @@
 <template>
   <div class="main h-full w-full flex items-center justify-center relative">
-    <section v-if="store.choices" class="window-picker" aria-labelledby="picker-title">
-      <header>
-        <h1 id="picker-title">{{ store.text('chooseWindow') }}</h1>
-        <button type="button" class="picker-cancel" @click="store.exitCapturer">{{ store.text('cancel') }}</button>
-      </header>
-      <ul class="window-choices">
-        <li v-for="choice in store.choices" :key="choice.id">
-          <button type="button" :disabled="store.openingWindow" @click="store.openWindowChoice(choice.id)">
-            <img v-if="choice.thumbnail" :src="choice.thumbnail" alt="" />
-            <span :title="choice.name">{{ choice.name }}</span>
-          </button>
-        </li>
-      </ul>
-    </section>
     <img
-      v-if="screenImage && !store.choices"
+      v-if="screenImage"
       style="image-rendering: high-quality"
       class="screen-image"
       :src="screenImage"
       crossorigin="anonymous"
       decoding="sync"
     />
-    <div v-show="rect && !store.choices" :class="{ 'no-border': !!RectSelect?.editRect }" class="rect" :style="style">
+    <div v-show="rect" :class="{ 'no-border': !!RectSelect?.editRect }" class="rect" :style="style">
       <img
         v-show="rectImage"
         decoding="sync"
@@ -30,13 +16,9 @@
         :src="rectImage"
       />
     </div>
-    <div v-if="store.mode === 'window' && !store.choices && !RectSelect.selected" class="window-hint">
-      {{ store.text('chooseWindow') }}
-      <span v-if="currentRect">{{ currentRect.name }}</span>
-    </div>
     <RectSelector />
     <Magnifying />
-    <SizeVM v-if="!store.choices && (store.mode === 'region' || currentRect || RectSelect.selected)" />
+    <SizeVM />
     <CapturerToolVM />
     <div
       v-if="store.saveError"
@@ -182,92 +164,4 @@
     pointer-events: none;
   }
 
-  .window-hint {
-    position: fixed;
-    z-index: 500;
-    top: 14px;
-    max-width: calc(100% - 24px);
-    padding: 7px 12px;
-    border-radius: 6px;
-    background: #1e293b;
-    color: white;
-    font-size: 13px;
-    pointer-events: none;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-
-    span {
-      margin-left: 10px;
-      color: #bfdbfe;
-    }
-  }
-
-  .window-picker {
-    position: absolute;
-    inset: 0;
-    padding: 20px;
-    display: flex;
-    flex-direction: column;
-    background: light-dark(#f1f5f9, #111827);
-    color: light-dark(#0f172a, #f8fafc);
-    cursor: default;
-
-    header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding-bottom: 16px;
-    }
-
-    h1 {
-      font-weight: 600;
-      font-size: 17px;
-    }
-
-    .picker-cancel {
-      padding: 5px 10px;
-      border-radius: 5px;
-      background: light-dark(#e2e8f0, #334155);
-    }
-
-    .window-choices {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(155px, 1fr));
-      gap: 10px;
-      align-content: start;
-      overflow: auto;
-      padding: 3px;
-      margin: 0 -3px;
-
-      button {
-        width: 100%;
-        min-height: 112px;
-        padding: 7px;
-        border-radius: 6px;
-        background: light-dark(white, #1e293b);
-
-        &:hover,
-        &:focus-visible {
-          outline: 2px solid #409eff;
-        }
-      }
-
-      img {
-        width: 100%;
-        height: 100px;
-        object-fit: contain;
-      }
-
-      span {
-        display: block;
-        margin-top: 6px;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-        font-size: 13px;
-      }
-    }
-  }
 </style>

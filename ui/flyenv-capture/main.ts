@@ -31,7 +31,6 @@ window.addEventListener('keydown', async (event) => {
   } else if (
     event.key === 'Enter' &&
     !event.isComposing &&
-    !store.choices &&
     !(event.target instanceof HTMLElement && event.target.closest('textarea, input, button, [contenteditable]'))
   ) {
     event.preventDefault()
@@ -49,30 +48,21 @@ const frame = await host.getFrame().catch((error: Error) => {
 
 if (frame) {
   try {
-    store.mode = frame.mode
     store.language = frame.language
     store.toTerminal = frame.toTerminal
     document.documentElement.lang = frame.language
     document.title = store.text('title')
-    store.magnifyingInfo.show = frame.mode === 'region'
-    if ('choices' in frame) {
-      RectSelect.selectAble = false
-      store.choices = frame.choices
-    } else {
-      store.screenRect = frame.screenRect
-      store.screenImage = asImageDataUrl(frame.image)
-      await store.getCanvas(store.screenImage)
-      await nextTick()
-      await document.querySelector<HTMLImageElement>('.screen-image')?.decode()
-      host.onHover((item) => {
-        if (!RectSelect.selected) {
-          store.currentRect = item ?? undefined
-        }
-      })
-      window.addEventListener('resize', () => {
-        if (!RectSelect.selected) store.updateViewport()
-      })
-    }
+    store.screenRect = frame.screenRect
+    store.screenImage = asImageDataUrl(frame.image)
+    await store.getCanvas(store.screenImage)
+    await nextTick()
+    await document.querySelector<HTMLImageElement>('.screen-image')?.decode()
+    host.onHover((item) => {
+      if (!RectSelect.selected) store.currentRect = item ?? undefined
+    })
+    window.addEventListener('resize', () => {
+      if (!RectSelect.selected) store.updateViewport()
+    })
     host.ready()
   } catch (error) {
     console.error('Unable to prepare the capture frame:', error)

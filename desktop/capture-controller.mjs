@@ -77,7 +77,7 @@ export function createCaptureController({
   }
 
   return {
-    async run({ mode = 'region', hideWindow = false, focusOnSuccess = true, toTerminal = true, excludeWindowId } = {}) {
+    async run({ hideWindow = false, focusOnSuccess = true, toTerminal = true, excludeWindowId } = {}) {
       assertIdle();
       const origin = getWindow();
       const hidden = hideWindow && origin && !origin.isDestroyed() && !origin.isMinimized() && origin.isVisible();
@@ -91,7 +91,7 @@ export function createCaptureController({
           origin.hide();
           await delay(250, undefined, { signal });
         }
-        result = await captureScreen(getUserDataPath(), { signal, mode, language: getLanguage(), toTerminal, excludeWindowId: id });
+        result = await captureScreen(getUserDataPath(), { signal, language: getLanguage(), toTerminal, excludeWindowId: id });
         return result;
       } catch (error) {
         if (signal.aborted && error.name === 'AbortError') return null;

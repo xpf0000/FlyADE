@@ -6,13 +6,13 @@ Use these rules after enabling the five FlyEnv-compatible memory tools through F
 
 A global connection does not merge memory scopes. Every memory tool requires `scope`. Use `scope="global"` for cross-project memories. Use `scope="project"` with the confirmed absolute project root for project memories. Without project context, search only global memory.
 
-Pass one of these arguments to `flyenv_memory_search`. Replace the example path with the confirmed project root.
+Pass one of these arguments to `flycode_memory_search`. Replace the example path with the confirmed project root.
 
 - Global only `{"scope":"global","queries":["reuse existing implementations"]}`
 - Project only `{"scope":"project","project_path":"/absolute/project/root","queries":["build"]}`
 - Project and global `{"scope":"project","project_path":"/absolute/project/root","queries":["build"],"include_global":true}`
 
-Omit both `project_path` and `include_global` for a global search. For browsing pinned and recent summaries, omit `queries` or pass `[]`. Call `flyenv_memory_get` only for relevant results, using the scope of each result. A global result requires `scope="global"` even when it came from a project search.
+Omit both `project_path` and `include_global` for a global search. For browsing pinned and recent summaries, omit `queries` or pass `[]`. Call `flycode_memory_get` only for relevant results, using the scope of each result. A global result requires `scope="global"` even when it came from a project search.
 
 If a path is unregistered and `project_candidates` are returned, use the confirmed project root, or confirm it is an independent child project and pass `create_project=true` to store. Candidates are hints, not proof of project identity. After moving a project or changing computers, use Maintenance to explicitly relink the existing project to its new directory and retain its memories. An unlinked new path remains a separate project; never guess identity or merge projects automatically. If the destination already has memories, only the user can confirm a merge in Maintenance. Afterwards search using the selected directory; original memory IDs and histories remain intact.
 

@@ -12,6 +12,7 @@ const otherId = 'b720a0d1-1322-4480-8598-abc000000002';
 const legacyId = 'b720a0d1-1322-4480-8598-abc000000003';
 const openId = 'ses_abcdef125670H67d4Y7D26lq9A';
 const openChild = 'ses_abcdef125671H67d4Y7D26lq9A';
+const windows = process.platform === 'win32';
 
 test('launches native sessions interactively and grants permissions only when selected', () => {
   const { agentCommand, validAgentNativeId } = adapters;
@@ -65,7 +66,7 @@ test('indexes only the selected project, preserving native IDs and returning dis
   const { listNativeHistory } = await import('../desktop/history.mjs');
   const { cwd, other, env, base } = await fixture(t);
   const alias = join(base, 'alias');
-  await symlink(cwd, alias);
+  await symlink(cwd, alias, windows ? 'junction' : 'dir');
   const codex = join(env.CODEX_HOME, 'sessions', '2026', '11', '28');
   const meta = (id, cwd, source = 'cli') => ({ type: 'session_meta', payload: { id, source, cwd } });
   const user = (message) => ({ type: 'event_msg', payload: { type: 'user_message', message } });
@@ -151,15 +152,21 @@ test('does not expose prompt credentials or follow transcript symlinks', async t
   const { listNativeHistory } = await import('../desktop/history.mjs');
   const { cwd, env, base } = await fixture(t);
   const codex = join(env.CODEX_HOME, 'sessions', '2026', '11', '28');
-  const external = join(base, 'external.jsonl');
   const makeRecords = (nativeId, message) => [
     { type: 'session_meta', payload: { id: nativeId, cwd, source: { custom: 'IDE' } } },
     { type: 'event_msg', payload: { type: 'user_message', message } },
   ];
   await jsonl(join(codex, 'rollout-session.jsonl'), makeRecords(id,
     'Open \u001b[32mnotes\u001b[0m in /private/work/notes.md using token=not-for-display'));
-  await jsonl(external, makeRecords(otherId, 'A linked file must be ignored'));
-  await symlink(external, join(codex, 'rollout-link.jsonl'));
+  if (windows) {
+    const external = join(base, 'external');
+    await jsonl(join(external, 'rollout-link.jsonl'), makeRecords(otherId, 'A linked directory must be ignored'));
+    await symlink(external, join(dirname(codex), '27'), 'junction');
+  } else {
+    const external = join(base, 'external.jsonl');
+    await jsonl(external, makeRecords(otherId, 'A linked file must be ignored'));
+    await symlink(external, join(codex, 'rollout-link.jsonl'));
+  }
   const found = await listNativeHistory({ cwd, env, agents: ['codex'] });
   assert.deepEqual(found.map(item => [item.nativeId, item.title]), [[id, 'Open notes in … using token •••']]);
 });
@@ -230,7 +237,7 @@ test('Claude reads configured and hashed project folders and verifies transcript
 test('Copilot finds local sessions without a current SQLite index', async t => {
   const { listNativeHistory } = await import('../desktop/history.mjs');
   const { base, cwd: other, env } = await fixture(t);
-  const cwd = join(base, "It's a: # project");
+  const cwd = join(base, "It's a # project");
   await mkdir(cwd);
   const state = join(env.COPILOT_HOME, 'session-state');
   async function addSession(id, cwd, startCwd, prompt, name = '') {

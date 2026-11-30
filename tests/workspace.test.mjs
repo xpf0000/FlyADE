@@ -8,12 +8,13 @@ import { agentCommand, findCodexSession } from '../desktop/agents.mjs';
 
 test('projects, notes and native session metadata survive reopening', () => {
   const dir = mkdtempSync(join(tmpdir(), 'flycode-test-'));
+  let db;
   try {
     const root = mkdirSync(join(dir, '项目 with spaces'), { recursive: true });
     const other = mkdirSync(join(dir, 'other'), { recursive: true });
-    symlinkSync(root, join(dir, 'alias'));
+    symlinkSync(root, join(dir, 'alias'), process.platform === 'win32' ? 'junction' : 'dir');
     const file = join(dir, 'workspace.sqlite');
-    let db = new Workspace(file);
+    db = new Workspace(file);
     const project = db.saveProject({ path: root, name: '项目', version: 'V2', description: '入口是 app' });
     const second = db.saveProject({ path: other, name: 'Other', description: '详细的其他项目说明' });
     assert.throws(() => db.saveProject({ path: join(dir, 'alias') }), /已经添加/);
@@ -34,9 +35,9 @@ test('projects, notes and native session metadata survive reopening', () => {
     assert.equal(db.session(session.id).attention, true);
     assert.equal(db.session(session.id).userStopped, true);
     assert.equal(db.session(session.id).nativeId, '12345678-1234-4234-8234-123456789abc');
-    db.close();
   } finally {
-    rmSync(dir, { force: true, recursive: true });
+    db?.close();
+    rmSync(dir, { force: true, recursive: true, maxRetries: 3 });
   }
 });
 

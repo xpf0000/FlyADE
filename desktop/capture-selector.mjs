@@ -11,6 +11,24 @@ export function flyenvWindowManager(platform = process.platform) {
   catch { return null; }
 }
 
+export function flyenvWindowBounds(window) {
+  if (process.platform !== 'win32') return window.getBounds();
+  return require('@xpf0000/node-window-manager').addon.getWindowBounds(window.id);
+}
+
+function coverWindowsTaskbar(selector, primary) {
+  if (primary) {
+    try {
+      const { addon } = require('@xpf0000/node-window-manager');
+      const id = Number(selector.getMediaSourceId().split(':')[1]);
+      if (Number.isSafeInteger(id) && id > 0 && addon?.setWindowFullScreenCover?.(id)) return;
+    } catch {
+      // FlyEnv's native method targets the primary monitor. Electron covers other monitors.
+    }
+  }
+  selector.setFullScreen(true);
+}
+
 async function writeCopy(filePath, png) {
   const folder = await mkdtemp(join(dirname(filePath), '.flycode-capture-'));
   try {
@@ -23,7 +41,7 @@ async function writeCopy(filePath, png) {
 }
 
 export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, screen }) {
-  return ({ display, width, height, windows, choices, dataUrl, getWindow, getWindowAtPoint, signal, mode, language, toTerminal }) => new Promise((resolve, reject) => {
+  return ({ display, width, height, windowsPrimary, dataUrl, getWindow, getWindowAtPoint, signal, language, toTerminal }) => new Promise((resolve, reject) => {
     if (signal?.aborted) { resolve(null); return; }
     const text = key => captureText(language, key);
     const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
@@ -33,17 +51,16 @@ export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, scre
       x: workArea.x + Math.floor((workArea.width - w) / 2),
       y: workArea.y + Math.floor((workArea.height - h) / 2),
     });
-    const preview = (w, h, minWidth = 1, minHeight = 1) => {
-      const ratio = Math.min(workArea.width / w, workArea.height / h, 1);
-      return centered(Math.min(workArea.width, Math.max(minWidth, Math.floor(w * ratio))),
-        Math.min(workArea.height, Math.max(minHeight, Math.floor(h * ratio))));
-    };
-    const bounds = display ?? (choices ? preview(740, 500) : preview(width, height));
+    const ratio = Math.min(workArea.width / width, workArea.height / height, 1);
+    const bounds = display ?? centered(Math.max(1, Math.floor(width * ratio)), Math.max(1, Math.floor(height * ratio)));
+    const fullscreen = process.platform === 'win32' && Boolean(display);
     const selector = new BrowserWindow({
       ...bounds,
-      useContentSize: true,
+      useContentSize: !fullscreen,
       show: false,
       frame: false,
+      transparent: fullscreen,
+      type: fullscreen ? 'toolbar' : undefined,
       title: text('title'),
       backgroundColor: '#20231e',
       alwaysOnTop: true,
@@ -51,7 +68,7 @@ export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, scre
       movable: false,
       minimizable: false,
       maximizable: false,
-      fullscreenable: false,
+      fullscreenable: fullscreen,
       skipTaskbar: true,
       enableLargerThanScreen: Boolean(display),
       hasShadow: !display,
@@ -90,14 +107,8 @@ export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, scre
     function hitTest(clientX, clientY, viewport) {
       if (!Number.isFinite(clientX) || !Number.isFinite(clientY) ||
           clientX < 0 || clientY < 0 || clientX >= viewport.width || clientY >= viewport.height) return null;
-      const x = clientX * width / viewport.width;
-      const y = clientY * height / viewport.height;
-      const nativeId = getWindowAtPoint?.({ x: Math.floor(viewport.x + clientX), y: Math.floor(viewport.y + clientY) },
+      const hit = getWindowAtPoint?.({ x: Math.floor(viewport.x + clientX), y: Math.floor(viewport.y + clientY) },
         selector.getMediaSourceId());
-      const hit = windows.find(({ id, region }) => (nativeId === undefined || id === nativeId) &&
-        x >= region.x && y >= region.y &&
-        x < region.x + region.width && y < region.y + region.height);
-      if (!hit && mode === 'window') return null;
       const region = hit?.region ?? { x: 0, y: 0, width, height };
       const left = Math.floor(region.x * viewport.width / width);
       const top = Math.floor(region.y * viewport.height / height);
@@ -126,30 +137,20 @@ export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, scre
 
     ipc.handle('capture:frame', event => {
       if (!trusted(event)) return null;
-      const context = { mode, language, toTerminal };
-      if (choices) return { ...context, choices };
       return {
-        ...context,
+        language,
+        toTerminal,
         image: dataUrl,
         screenRect: { x: 0, y: 0, width, height },
       };
     });
     ipc.handle('capture:window-at-point', (event, x, y) => {
-      if (!trusted(event) || done || choices) return null;
+      if (!trusted(event) || done) return null;
       return hitTest(x, y, selector.getContentBounds());
     });
     ipc.handle('capture:window-image', (event, id) => {
       if (!trusted(event) || done) return null;
-      const data = getWindow(id);
-      if (data && choices) {
-        const pngHeader = Buffer.from(data.slice(0, 32), 'base64');
-        if (pngHeader.length >= 24) {
-          const w = pngHeader.readUInt32BE(16);
-          const h = pngHeader.readUInt32BE(20);
-          if (w && h) selector.setContentBounds(preview(w, h, 410, 200));
-        }
-      }
-      return data;
+      return getWindow(id);
     });
     ipc.on('capture:stop-tracking', event => { if (trusted(event)) clearInterval(tracking); });
     ipc.on('capture:finish', (event, png) => {
@@ -183,11 +184,10 @@ export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, scre
       clearTimeout(timeout);
       if (display) selector.setAlwaysOnTop(true, 'screen-saver');
       selector.show();
+      if (fullscreen) coverWindowsTaskbar(selector, windowsPrimary);
       selector.focus();
-      if (!choices) {
-        hover();
-        tracking = setInterval(hover, 80);
-      }
+      hover();
+      if (getWindowAtPoint) tracking = setInterval(hover, 80);
     });
 
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));

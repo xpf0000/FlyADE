@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { _electron as electron } from 'playwright';
 
 const root = await mkdtemp(join(tmpdir(), 'flycode-settings-smoke-'));
 const profile = join(root, 'profile');
 const project = join(root, 'Example');
 const executablePath = process.env.FLYCODE_TEST_EXECUTABLE;
+const windows = process.platform === 'win32';
+const codexFixture = join(root, 'codex.cmd');
 let app;
 
 async function open() {
   app = await electron.launch({ executablePath, args: executablePath ? [] : ['.'], env: {
     ...process.env, FLYCODE_DATA_DIR: profile, ZDOTDIR: root,
+    ...(windows ? { PATH: [root, process.env.PATH].join(delimiter), CODEX_HOME: join(root, 'codex-home') } : {}),
   } });
   const page = await app.firstWindow();
   await app.evaluate(({ dialog, BrowserWindow }, path) => {
@@ -25,11 +28,35 @@ async function open() {
 
 try {
   await Promise.all([mkdir(project), mkdir(profile)]);
+  if (windows) {
+    await writeFile(join(root, 'composer.cjs'), String.raw`process.stdout.write('\x1b[48;2;57;59;57mCOMPOSER TEST FIELD                 \x1b[0m\r\n'); process.stdin.resume();`);
+    await writeFile(codexFixture, `@echo off\r\nif "%~1"=="--version" (echo codex-cli fixture& exit /b 0)\r\n"${process.execPath}" "%~dp0composer.cjs"\r\n`);
+  }
   let page = await open();
+  await app.evaluate(({ Menu, Tray, BrowserWindow }) => {
+    if (process.platform !== 'darwin' && (Menu.getApplicationMenu() || BrowserWindow.getAllWindows()[0].isMenuBarVisible())) {
+      throw new Error('The main window still has a native menu');
+    }
+    const setContextMenu = Tray.prototype.setContextMenu;
+    Tray.prototype.setContextMenu = function (menu) {
+      globalThis.flycodeTrayMenu = menu;
+      return setContextMenu.call(this, menu);
+    };
+  });
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByLabel('界面语言').selectOption('en');
   let dialog = page.getByRole('dialog', { name: 'Settings' });
   await dialog.waitFor();
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0].webContents.send('capture:result', { error: 'Global notification in Settings' });
+  });
+  const dialogToast = dialog.getByRole('alert').filter({ hasText: 'Global notification in Settings' });
+  await dialogToast.waitFor();
+  await dialogToast.getByRole('button', { name: 'Dismiss notification' }).click();
+  await dialogToast.waitFor({ state: 'detached' });
+  assert.equal(await dialog.isVisible(), true);
+  assert.deepEqual(await app.evaluate(() => globalThis.flycodeTrayMenu.items.filter(item => item.id).map(item => item.label)),
+    ['Show FlyCode', 'Quit FlyCode']);
   const appAppearance = dialog.getByRole('group', { name: 'App appearance' });
   await appAppearance.getByRole('button', { name: 'System' }).click();
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -45,7 +72,7 @@ try {
   await recorder.press('Control+Alt+Shift+8');
   await dialog.getByRole('button', { name: 'Clear shortcut', exact: true }).waitFor();
   assert.equal(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+Shift+8')), true);
-  const hide = dialog.getByLabel('Hide FlyCode when capturing with the shortcut');
+  const hide = dialog.getByLabel('Hide FlyCode before capturing');
   await hide.click();
   await hide.and(dialog.locator('input:checked')).waitFor();
   const captures = join(profile, 'captures');
@@ -65,12 +92,61 @@ try {
   assert.equal(await readFile(join(captures, 'keep.txt'), 'utf8'), 'untouched');
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Open folder', exact: true }).click();
-  await page.getByRole('button', { name: 'Open terminal', exact: true }).click();
+  if (windows) {
+    await app.evaluate((_electron, fixture) => {
+      const fs = process.getBuiltinModule('node:fs');
+      const { basename } = process.getBuiltinModule('node:path');
+      const access = fs.accessSync;
+      fs.accessSync = (file, ...options) => {
+        if (typeof file === 'string' && /^codex\.(?:com|exe|bat|cmd)$/i.test(basename(file)) && file !== fixture) {
+          throw Object.assign(new Error('Use the local Codex fixture'), { code: 'ENOENT' });
+        }
+        return access(file, ...options);
+      };
+      process.getBuiltinModule('node:module').syncBuiltinESMExports();
+    }, codexFixture);
+    await page.evaluate(async () => {
+      const projectId = (await window.flycode.workspace()).projects[0].id;
+      await window.flycode.start({ projectId, agent: 'codex', title: 'Composer fixture' });
+    });
+    await page.getByRole('button', { name: 'Composer fixture · Example' }).click();
+  } else {
+    await page.getByRole('button', { name: 'Open terminal', exact: true }).click();
+  }
   const viewport = page.locator('.xterm .xterm-viewport');
   await viewport.waitFor();
   await viewport.evaluate(node => { node.dataset.originalViewport = 'true'; });
   assert.equal(await viewport.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(255, 252, 246)');
   const originalId = await page.evaluate(async () => (await window.flycode.workspace()).terminals[0].id);
+  async function checkComposerColors(background, foreground) {
+    if (!windows) return;
+    const screen = page.locator('.xterm-screen');
+    const until = Date.now() + 6000;
+    while (Date.now() < until) {
+      const png = (await screen.screenshot()).toString('base64');
+      const counts = await app.evaluate(({ nativeImage }, { png, colors }) => {
+        const bitmap = nativeImage.createFromBuffer(Buffer.from(png, 'base64')).toBitmap();
+        return colors.map(([red, green, blue]) => {
+          let count = 0;
+          for (let i = 0; i < bitmap.length; i += 4) {
+            if (bitmap[i] === blue && bitmap[i + 1] === green && bitmap[i + 2] === red) count++;
+          }
+          return count;
+        });
+      }, { png, colors: [background, foreground] });
+      if (counts[0] > 100 && counts[1] > 5) return;
+    }
+    assert.fail(`Composer colors rgb(${background}) and rgb(${foreground}) did not render`);
+  }
+  await checkComposerColors([244, 241, 236], [47, 53, 45]);
+  assert.deepEqual(await app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    window.close();
+    const hidden = !window.isDestroyed() && !window.isVisible();
+    globalThis.flycodeTrayMenu.getMenuItemById('show').click({}, window, window.webContents);
+    return [hidden, window.isVisible()];
+  }), [true, true]);
+  assert.equal(await page.evaluate(async id => (await window.flycode.attach(id)).running, originalId), true);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await dialog.getByRole('group', { name: 'Terminal appearance' }).getByRole('button', { name: 'Dark' }).click();
   await page.locator('html[data-theme="dark"][data-terminal-theme="dark"]').waitFor();
@@ -78,9 +154,14 @@ try {
   assert.equal(await viewport.getAttribute('data-original-viewport'), 'true');
   assert.equal(await page.evaluate(async () => (await window.flycode.workspace()).terminals[0].id), originalId);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await page.getByRole('button', { name: 'Stop', exact: true }).click();
-  await page.getByRole('heading', { name: 'Example', exact: true }).waitFor();
-  await app.close();
+  await checkComposerColors([57, 59, 57], [238, 236, 229]);
+  const exited = app.waitForEvent('close');
+  await app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    window.close();
+    setTimeout(() => globalThis.flycodeTrayMenu.getMenuItemById('quit').click({}, window, window.webContents), 30);
+  });
+  await exited;
 
   page = await open();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -96,7 +177,7 @@ try {
   assert.equal(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+Shift+8')), false);
   await dialog.getByLabel('Display language').selectOption('zh');
   await page.getByRole('dialog', { name: '设置' }).waitFor();
-  console.log('Settings smoke passed: live language, independent xterm palette, registered shortcut, persistence, and reset.');
+  console.log('Settings smoke passed: native menu removal, tray hide/show and quit, live language, terminal palette, shortcut and persistence.');
 } finally {
   await app?.close().catch(() => {});
   await rm(root, { recursive: true, force: true, maxRetries: 3 });

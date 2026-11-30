@@ -1,14 +1,15 @@
-import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, screen, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { Workspace, isAvailable, projectPath, validNativeId } from './workspace.mjs';
-import { agentCommand, agents, codexHome, detectAgents, executable, findCodexSession, loginEnvironment, validAgentNativeId } from './agents.mjs';
+import { agentCommand, agentLaunch, agents, codexHome, detectAgents, executable, findCodexSession, loginEnvironment, shellCommand, validAgentNativeId } from './agents.mjs';
+import { isWindowsScript } from './windows.mjs';
 import { Terminals } from './terminals.mjs';
 import { listNativeHistory } from './history.mjs';
 import { createProjectFiles } from './project-files.mjs';
 import { createScreenCapture } from './capture.mjs';
-import { createCaptureSelector, flyenvWindowManager } from './capture-selector.mjs';
+import { createCaptureSelector, flyenvWindowBounds, flyenvWindowManager } from './capture-selector.mjs';
 import { createCaptureController, normalizeCaptureShortcut } from './capture-controller.mjs';
 import { clipboardFiles, copyFinderFiles } from './finder-clipboard.mjs';
 import { createPreferences } from './preferences.mjs';
@@ -30,8 +31,10 @@ if (!app.requestSingleInstanceLock()) {
 
 async function boot() {
   const dataPath = app.getPath('userData');
+  const assetPath = join(import.meta.dirname, '../assets');
   const db = new Workspace(join(dataPath, 'workspace.sqlite'));
   let window;
+  let tray;
   let env = await loginEnvironment();
   let available = [];
   let quitting = false;
@@ -44,7 +47,7 @@ async function boot() {
   const historyCache = new Map();
   let captureTarget;
   const captureScreen = createScreenCapture({
-    desktopCapturer, screen, nativeImage, getWindowManager: flyenvWindowManager,
+    desktopCapturer, screen, nativeImage, getWindowManager: flyenvWindowManager, getWindowBounds: flyenvWindowBounds,
     selectRegion: createCaptureSelector({ BrowserWindow, dialog, nativeImage, screen }),
   });
   const files = createProjectFiles({
@@ -73,7 +76,7 @@ async function boot() {
     onShortcut: async () => {
       try {
         const terminalId = window && !window.isDestroyed() && window.isFocused() ? captureTarget : null;
-        await captureFromWorkbench({ terminalId, hideWindow: preferences.get().hideOnShortcut });
+        await captureFromWorkbench({ terminalId });
       } catch (error) { send('capture:result', { error: message(error.message) }); }
     },
   });
@@ -82,7 +85,7 @@ async function boot() {
   try { capture.setShortcut(preferences.get().shortcut); }
   catch (error) { console.warn('Unable to register saved capture shortcut:', error.message); }
   const memory = await createMemoryService(dataPath, {
-    legacyDb: db, env, onChange: () => send('memory:changed'),
+    legacyDb: db, env, onChange: () => send('memory:changed'), onServiceChange: status => send('memory:service-changed', status),
   });
 
   function windowBackground() {
@@ -93,13 +96,13 @@ async function boot() {
   const refreshWindowBackground = () => { if (window && !window.isDestroyed()) window.setBackgroundColor(windowBackground()); };
   nativeTheme.on('updated', refreshWindowBackground);
 
-  function captureOptions(input) {
-    return { mode: input?.mode === 'window' ? 'window' : 'region', hideWindow: input?.hideWindow === true };
+  function hideBeforeCapture(input) {
+    return typeof input?.hideWindow === 'boolean' ? input.hideWindow : preferences.get().hideOnShortcut;
   }
 
   async function captureFromWorkbench(input) {
     const terminalId = canCaptureTo(input?.terminalId) ? input.terminalId : null;
-    const path = await capture.run({ ...captureOptions(input), focusOnSuccess: Boolean(terminalId), toTerminal: Boolean(terminalId) });
+    const path = await capture.run({ hideWindow: hideBeforeCapture(input), focusOnSuccess: Boolean(terminalId), toTerminal: Boolean(terminalId) });
     if (path) send('capture:result', { path, terminalId: captureTarget === terminalId && canCaptureTo(terminalId) ? terminalId : null });
     return path;
   }
@@ -180,9 +183,8 @@ async function boot() {
     if (known && terminals.running().some(terminal => terminal.id === known.id)) return known.id;
     if (known && !known.nativeId) throw new Error('此会话还没有原生会话 ID。可在会话菜单中关联 ID。');
     if (agent === 'shell') {
-      const file = isAbsolute(env.SHELL ?? '') ? env.SHELL : '/bin/zsh';
       const id = randomUUID();
-      terminals.start({ id, projectId: input.projectId, agent, file, args: ['-l'], cwd, env });
+      terminals.start({ id, projectId: input.projectId, agent, ...shellCommand(env), cwd, env });
       changed();
       return id;
     }
@@ -194,18 +196,23 @@ async function boot() {
     const initialPrompt = context ? message('{0}\n\n## 当前任务\n{1}', context, prompt) : prompt;
     const nativeId = known?.nativeId ?? historical?.nativeId;
     const newId = !nativeId && ['claude', 'copilot'].includes(agent) ? randomUUID() : null;
-    const spec = agentCommand(agent, { nativeId, newId, prompt: nativeId ? '' : initialPrompt, yolo, cwd });
-    const file = executable(spec.command, env);
+    const file = executable(adapter.command, env);
     if (!file) throw new Error(message('未检测到 {0}，请安装后重新检测。', adapter.label));
+    const viaScript = isWindowsScript(file);
+    const spec = agentCommand(agent, {
+      nativeId, newId, yolo, cwd: viaScript ? undefined : cwd,
+      prompt: nativeId || viaScript ? '' : initialPrompt,
+    });
+    const launch = agentLaunch(file, spec.args, { ...env, ...spec.env });
     const session = known ?? db.createSession(input.projectId, agent, historical?.title || input.title || adapter.label, nativeId ?? newId);
     try {
-      terminals.start({ id: session.id, projectId: input.projectId, agent, file, args: spec.args, cwd, env: { ...env, ...spec.env } });
+      terminals.start({ id: session.id, projectId: input.projectId, agent, ...launch, cwd });
     } catch (error) {
       if (!known) db.removeSession(session.id);
       throw error;
     }
     const live = db.updateSession(session.id, { cwd, exitCode: null, openedAt: Date.now(), endedAt: null, userStopped: false });
-    runtimeOptions.set(session.id, { yolo, draft: spec.input ?? null });
+    runtimeOptions.set(session.id, { yolo, draft: (viaScript && !nativeId ? initialPrompt : spec.input) || null });
     historyCache.delete(input.projectId);
     scheduleCodex(live);
     changed();
@@ -240,7 +247,10 @@ async function boot() {
       }
       const locale = ['zh', 'en'].includes(updates?.language) ? await loadLocale(updates.language) : null;
       const saved = preferences.update(updates);
-      if (locale) message = translator(locale);
+      if (locale) {
+        message = translator(locale);
+        refreshTrayMenu();
+      }
       refreshWindowBackground();
       return saved;
     },
@@ -320,7 +330,7 @@ async function boot() {
       db.removeSession(id);
       changed();
     },
-    'terminal:attach': id => terminals.snapshot(id),
+    'terminal:attach': id => terminals.attach(id),
     'terminal:draft': id => runtimeOptions.get(id)?.draft ?? null,
     'terminal:draft-applied': id => {
       const options = runtimeOptions.get(id);
@@ -344,7 +354,7 @@ async function boot() {
     },
     'terminal:capture': input => {
       if (!canCaptureTo(input?.terminalId)) throw new Error('请先打开一个运行中的终端。');
-      return capture.run(captureOptions(input));
+      return capture.run({ hideWindow: hideBeforeCapture(input) });
     },
     'files:list': input => files.list(input),
     'files:read': input => files.read(input),
@@ -411,6 +421,11 @@ async function boot() {
     'memory:service-status': () => memory.serviceStatus(),
     'memory:start-service': () => memory.startService(),
     'memory:stop-service': () => memory.stopService(),
+    'memory:configured-clients': () => memory.configuredClients(),
+    'memory:quick-setup': async () => {
+      const detected = available.length ? available : await detectAgents(env);
+      return memory.quickSetup(detected.filter(agent => agent.available).map(agent => agent.id), preferences.get().language);
+    },
     'memory:configure-client': client => memory.configureClient(client),
     'memory:config-snippet': client => memory.configSnippet(client),
     'memory:rules': locale => memory.rules(locale),
@@ -435,7 +450,7 @@ async function boot() {
       return response === 1 ? memory.restoreBackup(selected.filePaths[0]) : null;
     },
     'context:get': projectContext,
-    'util:copy': value => { if (typeof value === 'string' && value.length <= 30000) clipboard.writeText(value); },
+    'util:copy': value => { if (typeof value === 'string' && value.length <= 6_000_000) clipboard.writeText(value); },
   };
 
   const trusted = event => event.sender === window?.webContents && event.senderFrame === event.sender.mainFrame;
@@ -474,6 +489,7 @@ async function boot() {
   function createWindow() {
     window = new BrowserWindow({
       title: 'FlyCode',
+      icon: join(assetPath, 'flycode-app.png'),
       width: 1440,
       height: 940,
       minWidth: 760,
@@ -495,8 +511,9 @@ async function boot() {
     window.on('blur', () => globalShortcut.setSuspended(false));
     window.once('closed', () => capture.abort());
     window.on('close', event => {
-      if (!quitting && !confirmDiscardingFiles()) event.preventDefault();
-      else { dirtyFiles = 0; dirtyProjects.clear(); }
+      if (quitting) return;
+      event.preventDefault();
+      window.hide();
     });
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', event => event.preventDefault());
@@ -504,16 +521,29 @@ async function boot() {
     void window.loadFile(join(import.meta.dirname, '../dist/index.html'));
   }
 
-  app.on('second-instance', () => {
+  function showWindow() {
+    if (quitting || closingTerminals) return;
     if (!window || window.isDestroyed()) createWindow();
     if (window.isMinimized()) window.restore();
+    window.show();
     window.focus();
-  });
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  }
+
+  function refreshTrayMenu() {
+    tray?.setContextMenu(Menu.buildFromTemplate([
+      { id: 'show', label: message('显示 FlyCode'), click: showWindow },
+      { type: 'separator' },
+      { id: 'quit', label: message('退出 FlyCode'), click: () => app.quit() },
+    ]));
+  }
+
+  app.on('second-instance', showWindow);
+  app.on('activate', showWindow);
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   app.on('before-quit', event => {
     if (quitting) return;
     capture.abort();
+    if (!closingTerminals && (dirtyFiles || terminals.running().length) && window && !window.isDestroyed() && !window.isVisible()) showWindow();
     if (!closingTerminals && !confirmDiscardingFiles()) {
       event.preventDefault();
       return;
@@ -543,6 +573,8 @@ async function boot() {
       db.updateSession(item.id, { endedAt: Date.now(), userStopped: true });
     }
     quitting = true;
+    tray?.destroy();
+    tray = null;
     for (const id of discoveries.keys()) clearDiscovery(id);
     capture.disposeShortcut();
     nativeTheme.off('updated', refreshWindowBackground);
@@ -553,6 +585,13 @@ async function boot() {
     });
   });
 
+  if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
+  const trayIcon = process.platform === 'win32' ? join(assetPath, 'flycode-tray.ico')
+    : nativeImage.createFromPath(join(assetPath, 'flycode-tray.png')).resize({ width: 32, height: 32 });
+  tray = new Tray(trayIcon);
+  tray.setToolTip('FlyCode');
+  tray.on('click', showWindow);
+  refreshTrayMenu();
   createWindow();
   available = await detectAgents(env);
   if (quitting) return;

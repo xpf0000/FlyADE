@@ -1,5 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { Archive, ArchiveRestore, FolderInput, List, Orbit, Pencil, Pin, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Archive, ArchiveRestore, FolderInput, Pencil, Pin, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import ScrollArea from '../scroll-area.jsx';
 import { forRecord, memoryColors, memoryNodeId, memoryTypes, mutationInput, scopeInput } from './model.mjs';
 
 const StarMap = lazy(() => import('./star-map.jsx'));
@@ -17,10 +18,6 @@ export function useQuery(value, delay = 230) {
 export function resultData(result) {
   if (result?.outcome !== 'success') throw new Error(result?.error_code || result?.outcome || 'unavailable');
   return result.data;
-}
-
-export function ErrorMessage({ error, t }) {
-  return error ? <p className="memory-error" role="alert">{t(error)}</p> : null;
 }
 
 export function displayDate(value, locale) {
@@ -81,59 +78,64 @@ function RecordEditor({ t, record, save, cancel, busy }) {
   </form>;
 }
 
-function RecordDetail({ record, hit, t, locale, edit, archive, remove, disabled }) {
+function RecordDetail({ record, hit, relatedCount, t, locale, edit, archive, remove, disabled, children }) {
   return <>
     <div className="memory-detail-title">
-      <p><span className="memory-type-dot" style={{ background: memoryColors[record.type] }} />{t(record.type)} <span>·</span> {t(hit.scope)}</p>
+      <p className="memory-detail-type">{t(record.type)}</p>
       <h3>{record.title}</h3>
-      <p>{record.topic}</p>
+      <p className="memory-description">{record.summary}</p>
     </div>
-    <div className="memory-tags">
+    <div className="memory-detail-related">
+      <span>{t('relatedMemories')}</span><strong>{relatedCount}</strong><small>{t('semanticHelp')}</small>
+    </div>
+    {(record.tags.length > 0 || record.pinned) && <div className="memory-tags">
       {record.tags.map(tag => <span key={tag}>{tag}</span>)}
       {record.pinned && <span><Pin size={12} />{t('pinned')}</span>}
-      <span>{t(record.status)}</span><span>{t('revision', { revision: record.revision })}</span>
+    </div>}
+    <div className="memory-detail-actions record-actions">
+      <button type="button" className="memory-button memory-detail-action" disabled={disabled} onClick={edit}><Pencil size={15} />{t('edit')}</button>
+      <button type="button" className="memory-button memory-detail-action" disabled={disabled} onClick={archive}>{record.status === 'active' ? <Archive size={15} /> : <ArchiveRestore size={15} />}{t(record.status === 'active' ? 'archive' : 'unarchive')}</button>
+      <button type="button" className="memory-button memory-detail-action danger" disabled={disabled} onClick={remove}><Trash2 size={15} />{t('forget')}</button>
     </div>
-    <p className="memory-description">{record.summary}</p>
+    {children}
     <pre className="memory-content">{record.content}</pre>
     <dl className="memory-detail-meta">
+      <dt>{t('topic')}</dt><dd>{record.topic}</dd>
+      <dt>{t('scope')}</dt><dd>{t(hit.scope)}</dd>
+      <dt>{t('status')}</dt><dd>{t(record.status)} · <span>{t('revision', { revision: record.revision })}</span></dd>
+      {record.updated_at && <><dt>{t('updatedAt')}</dt><dd>{displayDate(record.updated_at, locale)}</dd></>}
       {record.source && <><dt>{t('source')}</dt><dd>{t(record.source.kind)} · {record.source.agent}
         {record.source.description && <p>{record.source.description}</p>}{record.source.uri && <p>{record.source.uri}</p>}</dd></>}
       {record.occurred_at && <><dt>{t('occurred')}</dt><dd>{displayDate(record.occurred_at, locale)}</dd></>}
       {record.expires_at && <><dt>{t('expires')}</dt><dd>{displayDate(record.expires_at, locale)}</dd></>}
     </dl>
-    <div className="memory-detail-actions">
-      <button type="button" className="memory-button danger" disabled={disabled} onClick={remove}><Trash2 size={15} />{t('forget')}</button>
-      <button type="button" className="memory-button" disabled={disabled} onClick={archive}>{record.status === 'active' ? <Archive size={15} /> : <ArchiveRestore size={15} />}{t(record.status === 'active' ? 'archive' : 'unarchive')}</button>
-      <button type="button" className="memory-button main" disabled={disabled} onClick={edit}><Pencil size={15} />{t('edit')}</button>
-    </div>
   </>;
 }
 
-export default function Records({ api, project, projects, t, locale, onChange }) {
+export default function Records({ api, project, projects, t, locale, onChange, notify }) {
   const [scope, setScope] = useState(project ? project.path : '');
   const [memoryProjects, setMemoryProjects] = useState([]);
   const [queryInput, setQueryInput] = useState('');
   const query = useQuery(queryInput);
   const [category, setCategory] = useState('');
-  const [status, setStatus] = useState('active');
-  const [includeGlobal, setIncludeGlobal] = useState(false);
-  const [includeExpired, setIncludeExpired] = useState(false);
-  const [view, setView] = useState('map');
   const [refresh, setRefresh] = useState(0);
   const [page, setPage] = useState(null);
-  const [pageError, setPageError] = useState('');
+  const lastSearchWarning = useRef('');
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(null);
   const [record, setRecord] = useState(null);
   const [editor, setEditor] = useState(null);
   const [confirming, setConfirming] = useState(false);
   const [detailError, setDetailError] = useState('');
-  const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
   const [pending, setPending] = useState(null);
   const [revision, setRevision] = useState(0);
   const [relinking, setRelinking] = useState(false);
-  const [relinkError, setRelinkError] = useState('');
+
+  const reportDetailError = useCallback(error => {
+    setDetailError(error);
+    notify(t(error), true);
+  }, [notify, t]);
 
   useEffect(() => window.flycode.onMemoryChanged?.(() => {
     setRefresh(value => value + 1);
@@ -165,21 +167,24 @@ export default function Records({ api, project, projects, t, locale, onChange })
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setPageError('');
-    const filters = { status, include_expired: includeExpired, ...(query.trim() && { queries: [query.trim()] }),
-      ...(projectPath && { include_global: includeGlobal }) };
+    const filters = query.trim() ? { queries: [query.trim()] } : {};
     const request = memoryId && api.universeForProject
       ? api.universeForProject(memoryId, filters)
       : api.universe({ ...scopeInput(projectPath ? { path: projectPath } : null), ...filters });
     request.then(result => result.outcome === 'partial' && result.data ? { ...result.data, partial: true } : resultData(result)).then(result => {
-      if (active) setPage(result);
+      if (!active) return;
+      setPage(result);
+      const warning = result.partial ? 'partialRecords' : result.truncated ? 'truncated' : result.unregistered ? 'unregistered' : '';
+      const key = warning && JSON.stringify([projectPath, query, warning]);
+      if (key && key !== lastSearchWarning.current) notify(t(warning));
+      lastSearchWarning.current = key;
     }).catch(error => {
       if (!active) return;
       setPage(null);
-      setPageError(error.message);
+      notify(t(error.message), true);
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [api, projectPath, memoryId, query, status, includeGlobal, includeExpired, refresh]);
+  }, [api, projectPath, memoryId, query, refresh, notify, t]);
 
   useEffect(() => {
     if (!selected) return undefined;
@@ -190,16 +195,17 @@ export default function Records({ api, project, projects, t, locale, onChange })
     }).catch(error => {
       if (!active) return;
       setRecord(null);
-      setDetailError(error.message);
+      reportDetailError(error.message);
     });
     return () => { active = false; };
-  }, [api, projectPath, memoryId, selected, revision]);
+  }, [api, projectPath, memoryId, selected, revision, reportDetailError]);
 
   const choose = useCallback(hit => {
     if (saving || pending || (selected && memoryNodeId(hit) === memoryNodeId(selected))) return;
     setRecord(null);
     setEditor(null);
     setConfirming(false);
+    setCategory(hit.type);
     setSelected(hit);
   }, [selected, saving, pending]);
 
@@ -219,7 +225,6 @@ export default function Records({ api, project, projects, t, locale, onChange })
 
   async function mutate(command) {
     setSaving(true);
-    setNotice('');
     setDetailError('');
     let result;
     try {
@@ -237,19 +242,18 @@ export default function Records({ api, project, projects, t, locale, onChange })
     setSaving(false);
     if (result?.outcome === 'unknown' || (command.method === 'forget' && result?.outcome === 'partial')) {
       setPending(command);
-      setDetailError(result.outcome === 'unknown' ? 'requestUnknown' : 'requestPartial');
+      reportDetailError(result.outcome === 'unknown' ? 'requestUnknown' : 'requestPartial');
       return;
     }
     setPending(null);
     if (result?.outcome !== 'success' && result?.outcome !== 'already_deleted') {
-      setDetailError(result?.outcome === 'conflict' ? 'conflictNotice' : result?.error_code || result?.outcome || 'unavailable');
+      reportDetailError(result?.outcome === 'conflict' ? 'conflictNotice' : result?.error_code || result?.outcome || 'unavailable');
       return;
     }
     setEditor(null);
     setConfirming(false);
     if (command.method === 'store') {
-      setCategory('');
-      setStatus('active');
+      setCategory(command.input.type);
       setQueryInput('');
       setRecord(null);
       setSelected({ id: result.data?.id ?? result.id, scope: command.input.scope, type: command.input.type, projectId: command.project?.memoryId });
@@ -264,7 +268,7 @@ export default function Records({ api, project, projects, t, locale, onChange })
       }
     }
     setRefresh(value => value + 1);
-    setNotice(command.notice);
+    notify(t(command.notice));
     onChange?.();
   }
 
@@ -274,10 +278,10 @@ export default function Records({ api, project, projects, t, locale, onChange })
       const old = editor === 'edit' ? record : null;
       const { draft, reason } = readEditor(form, old, t);
       const command = mutationInput(activeProject, old, draft, reason, crypto.randomUUID());
-      if (old && !Object.keys(command.input.changes).length) return setDetailError('unchanged');
+      if (old && !Object.keys(command.input.changes).length) return reportDetailError('unchanged');
       void mutate({ ...command, hit: old ? selected : null, project: activeProject, notice: 'updated' });
     } catch (error) {
-      setDetailError(error.message);
+      reportDetailError(error.message);
     }
   }
 
@@ -294,7 +298,6 @@ export default function Records({ api, project, projects, t, locale, onChange })
 
   async function relink() {
     setRelinking(true);
-    setRelinkError('');
     try {
       const result = await api.relinkProject(memoryId);
       if (!result) return;
@@ -306,82 +309,57 @@ export default function Records({ api, project, projects, t, locale, onChange })
       setScope(linked.project_path);
       clearDetail();
       setRefresh(value => value + 1);
-      setNotice('relinked');
+      notify(t('relinked'));
       onChange?.();
     } catch (error) {
-      setRelinkError(error.message);
+      notify(t(error.message), true);
     } finally {
       setRelinking(false);
     }
   }
 
   const hits = page?.results ?? emptyHits;
-  const filtered = category ? hits.filter(hit => hit.type === category) : hits;
-  const focused = selected && (hits.find(hit => hit.id === selected.id && hit.scope === selected.scope) || selected);
+  const focused = selected && (hits.find(hit => hit.id === selected.id && hit.scope === selected.scope &&
+    (!selected.projectId || hit.projectId === selected.projectId)) || selected);
   return <div className="memory-records">
     <div className="memory-record-toolbar">
       <label className="memory-select"><span>{t('scope')}</span><select value={scope} disabled={saving || relinking || !!pending} onChange={event => {
-        setScope(event.target.value); setPage(null); setCategory(''); setNotice(''); setRelinkError(''); clearDetail();
+        setScope(event.target.value); setPage(null); setCategory(''); clearDetail();
       }}><option value="">{t('global')}</option>{availableProjects.map(item => <option key={item.path} title={item.path} value={item.path}>
         {item.name}{item.pathStatus && item.pathStatus !== 'available' ? ` · ${t('pathMissing')}` : ''}</option>)}</select></label>
       {api.relinkProject && memoryId && (!activeProject.inWorkspace || activeProject.pathStatus !== 'available') && <button type="button"
         className="memory-button icon" aria-label={t('relink')} title={t('relink')} disabled={saving || relinking || !!pending} onClick={relink}><FolderInput size={16} /></button>}
       <label className="memory-search"><Search size={16} /><input aria-label={t('search')} placeholder={t('searchHelp')} value={queryInput} maxLength={240} onChange={event => setQueryInput(event.target.value)} /></label>
-      <label className="memory-visually-hidden" htmlFor="memory-status">{t('status')}</label>
-      <select id="memory-status" value={status} onChange={event => setStatus(event.target.value)}><option value="active">{t('active')}</option><option value="archived">{t('archived')}</option></select>
       <button type="button" className="memory-button icon" title={t('refresh')} aria-label={t('refresh')} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={16} /></button>
       <button type="button" className="memory-button main" disabled={saving || !!pending} onClick={() => { clearDetail(); setEditor('new'); }}><Plus size={16} />{t('add')}</button>
     </div>
-    <div className="memory-filter-row">
-      <div className="memory-view-tabs" role="group" aria-label={t('records')}>
-        <button type="button" aria-pressed={view === 'map'} onClick={() => setView('map')}><Orbit size={14} />{t('map')}</button>
-        <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}><List size={15} />{t('list')}</button>
-      </div>
-      {scope && <label className="memory-check"><input type="checkbox" checked={includeGlobal} onChange={event => setIncludeGlobal(event.target.checked)} />{t('includeGlobal')}</label>}
-      <label className="memory-check"><input type="checkbox" checked={includeExpired} onChange={event => setIncludeExpired(event.target.checked)} />{t('includeExpired')}</label>
-    </div>
-    <ErrorMessage error={pageError || relinkError} t={t} />
-    {(notice || page?.truncated || page?.unregistered || page?.partial) && <div className="memory-record-notice" role="status">
-      {notice ? t(notice) : t(page.partial ? 'partialRecords' : page.truncated ? 'truncated' : 'unregistered')}</div>}
-    <div className={`memory-record-layout ${view === 'list' ? 'list-only' : ''} ${selected || editor ? 'with-detail' : ''}`} aria-busy={loading}>
-      {view === 'map' && <Suspense fallback={<div className="memory-map-loading" role="status">{t('loading')}</div>}>
-        <StarMap hits={hits} category={category} selected={focused} onCategory={selectCategory} onSelect={choose} t={t} />
-      </Suspense>}
-      <section className="memory-record-list" aria-label={t('records')}>
-        <div className="memory-list-head"><strong>{t('recordsCount', { count: filtered.length })}</strong>
-          <select aria-label={t('type')} value={category} onChange={event => selectCategory(event.target.value)}>
-            <option value="">{t('allTypes')}</option>{memoryTypes.map(type => <option value={type} key={type}>{t(type)}</option>)}
-          </select></div>
-        <div className="memory-list-scroll">
-          {!filtered.length && <p className="memory-empty">{t(loading ? 'loading' : 'noMemories')}</p>}
-          {filtered.map(hit => <button type="button" className="memory-record-row" aria-current={selected?.id === hit.id && selected?.scope === hit.scope ? 'true' : undefined}
-            key={memoryNodeId(hit)} onClick={() => choose(hit)}>
-            <span className="memory-type-dot" style={{ background: memoryColors[hit.type] }} />
-            <span><strong>{hit.title}</strong><small>{t(hit.type)} · {t(hit.scope)}{hit.topic ? ` · ${hit.topic}` : ''}</small>{hit.summary && <p>{hit.summary}</p>}</span>
-            {hit.pinned && <Pin size={13} aria-label={t('pinned')} />}
-          </button>)}
-        </div>
-      </section>
-      {(selected || editor) && <aside className="memory-detail" aria-label={t('detail')}>
-        <header><h2>{t(editor === 'new' ? 'add' : editor === 'edit' ? 'edit' : 'detail')}</h2>
-          <button type="button" className="memory-button icon" title={t('closeDetail')} aria-label={t('closeDetail')} disabled={saving || !!pending} onClick={clearDetail}><X size={16} /></button></header>
-        <div className="memory-detail-scroll" aria-busy={saving}>
-          <ErrorMessage error={detailError} t={t} />
-          {pending && <button type="button" className="memory-button" disabled={saving} onClick={() => mutate(pending)}><RefreshCw size={15} />{t('retryRequest')}</button>}
-          {detailError === 'conflictNotice' && <button type="button" className="memory-button" onClick={() => {
-            setEditor(null); setRecord(null); setConfirming(false); setRevision(value => value + 1);
-          }}>{t('reloadRecord')}</button>}
-          {editor ? <RecordEditor key={editor === 'new' ? 'new' : `${record?.id}:${record?.revision}`} t={t} record={editor === 'edit' ? record : null}
-            save={save} busy={saving || !!pending || detailError === 'conflictNotice'} cancel={() => editor === 'edit' ? (setEditor(null), setDetailError('')) : clearDetail()} />
-            : record ? <RecordDetail record={record} hit={selected} t={t} locale={locale} disabled={saving || !!pending || confirming || detailError === 'conflictNotice'}
-              edit={() => setEditor('edit')} archive={archive} remove={() => setConfirming(true)} />
-              : !detailError && <p className="memory-empty">{t('loading')}</p>}
-          {confirming && !pending && <div className="memory-delete-confirm" role="group" aria-label={t('confirmDelete')}>
-            <p>{t('forgetWarning')}</p><button type="button" className="memory-button" disabled={saving} onClick={() => setConfirming(false)}>{t('cancel')}</button>
-            <button type="button" className="memory-button danger" disabled={saving || detailError === 'conflictNotice'} onClick={forget}>{t('confirmDelete')}</button>
-          </div>}
-        </div>
-      </aside>}
+    <div className="memory-record-layout" aria-busy={loading}>
+      <Suspense fallback={<div className="memory-map-loading" role="status">{t('loading')}</div>}>
+        <StarMap hits={hits} category={category} selected={focused} onCategory={selectCategory} onSelect={choose} t={t}
+          scopeLabel={activeProject?.name ?? t('global')} loading={loading} disabled={saving || !!pending} locale={locale}>
+          {relatedCount => (selected || editor) && <aside className="memory-detail" aria-label={t('detail')}
+            style={{ '--map-active': memoryColors[record?.type ?? selected?.type] }}>
+            <header><h2 className="memory-panel-caption">{t(editor === 'new' ? 'add' : editor === 'edit' ? 'edit' : 'detail')}</h2>
+              <button type="button" className="memory-button icon" title={t('closeDetail')} aria-label={t('closeDetail')} disabled={saving || !!pending} onClick={clearDetail}><X size={16} /></button></header>
+            <ScrollArea className="memory-detail-scroll"><div className="memory-detail-content" aria-busy={saving}>
+              {pending && <button type="button" className="memory-button" disabled={saving} onClick={() => mutate(pending)}><RefreshCw size={15} />{t('retryRequest')}</button>}
+              {detailError === 'conflictNotice' && <button type="button" className="memory-button" onClick={() => {
+                setEditor(null); setRecord(null); setConfirming(false); setRevision(value => value + 1);
+              }}>{t('reloadRecord')}</button>}
+              {editor ? <RecordEditor key={editor === 'new' ? 'new' : `${record?.id}:${record?.revision}`} t={t} record={editor === 'edit' ? record : null}
+                save={save} busy={saving || !!pending || detailError === 'conflictNotice'} cancel={() => editor === 'edit' ? (setEditor(null), setDetailError('')) : clearDetail()} />
+                : record ? <RecordDetail record={record} hit={selected} relatedCount={relatedCount} t={t} locale={locale} disabled={saving || !!pending || confirming || detailError === 'conflictNotice'}
+                  edit={() => setEditor('edit')} archive={archive} remove={() => setConfirming(true)}>
+                  {confirming && !pending && <div className="memory-delete-confirm" role="group" aria-label={t('confirmDelete')}>
+                    <p>{t('forgetWarning')}</p><button type="button" className="memory-button" disabled={saving} onClick={() => setConfirming(false)}>{t('cancel')}</button>
+                    <button type="button" className="memory-button danger" disabled={saving || detailError === 'conflictNotice'} onClick={forget}>{t('confirmDelete')}</button>
+                  </div>}
+                </RecordDetail>
+                  : !detailError && <p className="memory-empty">{t('loading')}</p>}
+            </div></ScrollArea>
+          </aside>}
+        </StarMap>
+      </Suspense>
     </div>
   </div>;
 }

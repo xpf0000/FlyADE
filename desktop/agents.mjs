@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
+import { isWindowsScript, systemPowerShell, windowsEnvironment, windowsPathEntries, windowsScriptCommand } from './windows.mjs';
 
 const exec = promisify(execFile);
 export const agents = [
@@ -30,6 +31,7 @@ const nestedSessionVariables = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_
 function interactiveEnv(env) {
   const clean = { ...env, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
   for (const name of nestedSessionVariables) delete clean[name];
+  if (process.platform === 'win32') return clean;
   const locale = clean.LC_ALL || clean.LC_CTYPE || clean.LANG || '';
   const macFallback = process.platform === 'darwin' && /^(C|POSIX)[._-]/i.test(locale);
   if (macFallback || !/utf-?8/i.test(locale)) {
@@ -46,11 +48,17 @@ function interactiveEnv(env) {
 }
 
 export async function loginEnvironment() {
+  if (process.platform === 'win32') {
+    const env = await windowsEnvironment();
+    delete env.NO_COLOR;
+    env.CLICOLOR ??= '1';
+    return interactiveEnv(env);
+  }
   const inherited = interactiveEnv(process.env);
   // Read the login shell's preference independently of the GUI launcher's terminal settings.
   delete inherited.NO_COLOR;
   const shell = inherited.SHELL || '/bin/zsh';
-  if (process.platform !== 'win32' && isAbsolute(shell)) {
+  if (isAbsolute(shell)) {
     try {
       const marker = '__FLYCODE_ENV__';
       const { stdout } = await exec(shell, ['-ilc', `printf '\\0${marker}\\0'; /usr/bin/env -0`], {
@@ -80,17 +88,32 @@ export async function loginEnvironment() {
   return interactiveEnv(inherited);
 }
 
+export function shellCommand(env) {
+  if (process.platform === 'win32') return { file: systemPowerShell(), args: ['-NoLogo'] };
+  return { file: isAbsolute(env.SHELL ?? '') ? env.SHELL : '/bin/zsh', args: ['-l'] };
+}
+
 export function executable(command, env) {
-  for (const folder of (env.PATH ?? '').split(delimiter).filter(isAbsolute)) {
-    const candidate = join(folder, command);
-    try {
-      accessSync(candidate, constants.X_OK);
-      if (statSync(candidate).isFile()) return candidate;
-    } catch {
-      // Continue through the login shell's search path.
+  const windows = process.platform === 'win32';
+  const folders = windows ? windowsPathEntries(env.PATH ?? env.Path) : (env.PATH ?? '').split(delimiter);
+  const suffixes = windows ? (env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';')
+    .map(value => value.trim().toLowerCase()).filter(value => /^\.(?:com|exe|bat|cmd)$/.test(value)) : [''];
+  for (const folder of folders.filter(isAbsolute)) {
+    for (const suffix of suffixes) {
+      const candidate = join(folder, command + suffix);
+      try {
+        accessSync(candidate, constants.X_OK);
+        if (statSync(candidate).isFile()) return candidate;
+      } catch {
+        // Continue through the login shell's search path.
+      }
     }
   }
   return null;
+}
+
+export function agentLaunch(file, args, env) {
+  return isWindowsScript(file) ? windowsScriptCommand(file, args, env) : { file, args, env };
 }
 
 export async function detectAgents(env) {
@@ -98,9 +121,14 @@ export async function detectAgents(env) {
     const path = executable(agent.command, env);
     if (!path) return { ...agent, available: false };
     try {
-      const { stdout } = await exec(path, ['--version'], { env, cwd: homedir(), timeout: 3000, maxBuffer: 32768 });
+      const launch = agentLaunch(path, ['--version'], env);
+      const viaScript = typeof launch.args === 'string';
+      const { stdout } = await exec(launch.file, viaScript ? [launch.args] : launch.args, {
+        env: launch.env, cwd: homedir(), timeout: process.platform === 'win32' ? 10000 : 3000, maxBuffer: 32768,
+        windowsHide: true, windowsVerbatimArguments: viaScript,
+      });
       const version = stdout.trim().split(/\r?\n/)[0].slice(0, 120);
-      return { ...agent, available: true, version, path };
+      return { ...agent, ...(viaScript ? { initialPrompt: 'draft' } : {}), available: true, version, path };
     } catch {
       return { ...agent, available: false, problem: '找到可执行文件，但启动检测失败' };
     }

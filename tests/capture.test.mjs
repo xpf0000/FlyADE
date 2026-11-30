@@ -30,6 +30,7 @@ function desktop(options = {}) {
     toPNG: () => png,
   };
   const service = createScreenCapture({
+    platform: 'linux',
     desktopCapturer: {
       getSources: async request => {
         assert.deepEqual(request, { types: ['screen'], thumbnailSize: { width: 2000, height: 1500 } });
@@ -57,8 +58,10 @@ test('captures the display under the cursor and saves the selector’s PNG priva
   const { service } = desktop();
   const file = await service(dataPath);
   assert.equal(dirname(dirname(file)), join(dataPath, 'captures'));
-  assert.equal((await stat(dirname(file))).mode & 0o777, 0o700);
-  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') {
+    assert.equal((await stat(dirname(file))).mode & 0o777, 0o700);
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+  }
   assert.deepEqual(await readFile(file), png);
   assert.notEqual(await service(dataPath), file);
 });
@@ -107,7 +110,9 @@ test('invalid PNG exports fail before writing and capture permission failures ar
   assert.deepEqual(await readdir(dataPath), []);
 });
 
-test('terminal file drops round-trip special paths without emitting terminal controls', () => {
+test('POSIX terminal file drops round-trip special paths without emitting terminal controls', {
+  skip: process.platform === 'win32',
+}, () => {
   const paths = [
     '/tmp/a directory',
     "/tmp/含 'quotes' and \\backslash.png",
@@ -152,46 +157,24 @@ test('Windows uses FlyEnv’s native add-on to capture the primary desktop', asy
   assert.equal(handle, 114);
 });
 
-test('window capture uses the add-on only with IDs shown in the selector', async t => {
+test('window capture uses the bounds and image of the window found by the native hit test', async t => {
   const dataPath = await profile(t);
   const options = {
     platform: 'darwin',
     windowManager: {
-      getWindows: () => [{ id: 51, getName: () => 'Example Window', getBounds: () => ({ x: -900, y: 80, width: 200, height: 320 }) }],
+      getWindowAtPoint: (x, y, selector) => {
+        assert.deepEqual([x, y, selector], [-850, 100, 17]);
+        return { id: 51, getName: () => 'Example Window', getBounds: () => ({ x: -900, y: 80, width: 200, height: 320 }) };
+      },
       captureWindow: id => { assert.equal(id, 51); return png.toString('base64'); },
     },
   };
-  const { service } = desktop({ ...options, selectRegion: async ({ windows, getWindow }) => {
-    assert.equal(windows[0].name, 'Example Window');
-    assert.deepEqual(windows[0].region, { x: 200, y: 40, width: 400, height: 640 });
+  const { service } = desktop({ ...options, selectRegion: async ({ getWindowAtPoint, getWindow }) => {
+    assert.equal(getWindow(51), null);
+    const hit = getWindowAtPoint({ x: -850, y: 100 }, 'window:17:0');
+    assert.deepEqual(hit, { id: 51, name: 'Example Window', region: { x: 200, y: 40, width: 400, height: 640 } });
     assert.equal(getWindow(101), null);
-    return getWindow(windows[0].id);
+    return getWindow(hit.id);
   } });
   assert.ok(await service(dataPath));
-});
-
-test('window-only mode falls back to Electron window sources without exposing the hidden workbench', async t => {
-  const dataPath = await profile(t);
-  const { image } = desktop();
-  const { service } = desktop({
-    platform: 'linux',
-    desktopCapturer: { getSources: async ({ types }) => {
-      assert.deepEqual(types, ['window']);
-      return [
-        { id: 'window:41:0', name: 'FlyCode', thumbnail: image },
-        { id: 'window:42:0', name: 'Editor', thumbnail: image },
-        { id: 'screen:43:0', name: 'Display', thumbnail: image },
-      ];
-    } },
-    selectRegion: async ({ mode, choices, display, getWindow }) => {
-      assert.equal(mode, 'window');
-      assert.equal(display, null);
-      assert.deepEqual(choices.map(item => item.name), ['Editor']);
-      assert.equal(getWindow(41), null);
-      assert.equal(getWindow(43), null);
-      return getWindow(choices[0].id);
-    },
-  });
-  const path = await service(dataPath, { mode: 'window', excludeWindowId: 'window:41:1' });
-  assert.deepEqual(await readFile(path), png);
 });

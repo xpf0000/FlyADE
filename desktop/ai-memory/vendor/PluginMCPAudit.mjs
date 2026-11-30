@@ -36,7 +36,7 @@ const withoutContent = (value)=>{
         ]));
 };
 const requestFields = {
-    flyenv_memory_search: [
+    flycode_memory_search: [
         'scope',
         'project_path',
         'queries',
@@ -49,13 +49,13 @@ const requestFields = {
         'limit',
         'cursor'
     ],
-    flyenv_memory_get: [
+    flycode_memory_get: [
         'scope',
         'project_path',
         'id',
         'revision'
     ],
-    flyenv_memory_store: [
+    flycode_memory_store: [
         'scope',
         'project_path',
         'type',
@@ -71,7 +71,7 @@ const requestFields = {
         'request_id',
         'create_project'
     ],
-    flyenv_memory_update: [
+    flycode_memory_update: [
         'scope',
         'project_path',
         'id',
@@ -80,7 +80,7 @@ const requestFields = {
         'reason',
         'changes'
     ],
-    flyenv_memory_forget: [
+    flycode_memory_forget: [
         'scope',
         'project_path',
         'id',
@@ -93,7 +93,7 @@ const requestSnapshot = (tool, args)=>{
             key,
             withoutContent(args[key])
         ]));
-    if (tool === 'flyenv_memory_search' && args?.cursor !== undefined) snapshot.cursor_provided = true;
+    if (tool === 'flycode_memory_search' && args?.cursor !== undefined) snapshot.cursor_provided = true;
     return snapshot;
 };
 const responseSnapshot = (tool, result)=>{
@@ -116,7 +116,7 @@ const responseSnapshot = (tool, result)=>{
             isError: result.isError === true
         } : {}
     });
-    if (tool === 'flyenv_memory_search' && snapshot.data?.next_cursor !== undefined) {
+    if (tool === 'flycode_memory_search' && snapshot.data?.next_cursor !== undefined) {
         snapshot.data.has_next_cursor = true;
         delete snapshot.data.next_cursor;
     }

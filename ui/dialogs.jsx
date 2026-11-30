@@ -1,14 +1,12 @@
 import { t } from './i18n.mjs';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { ArrowRight, Check, ChevronDown, Copy, FolderOpen, Pin, Terminal, X, Zap } from 'lucide-react';
+import { useModalToastHost } from './toast.jsx';
 
 export function Modal({ title, subtitle, children, close, className = '' }) {
   const dialog = useRef(null);
   const titleId = useId();
-  useEffect(() => {
-    dialog.current.showModal();
-    return () => dialog.current?.close();
-  }, []);
+  useModalToastHost(dialog);
   return <dialog ref={dialog} className={`modal ${className}`} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); close(); }}
     onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <div className="modal-inner">

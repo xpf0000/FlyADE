@@ -2,7 +2,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { MemoryAuditStorage, sanitizeAudit } from './audit.mjs';
-import { clientSnippet, CLIENTS, configureMemoryClient } from './clients.mjs';
+import { clientSnippet, CLIENTS, configureMemoryClient, isMemoryClientConfigured } from './clients.mjs';
 import { LegacyMemory, migrateLegacyNotes } from './legacy.mjs';
 import { MemoryMcp } from './mcp.mjs';
 import { validateInput } from './vendor/core/validation.mjs';
@@ -12,15 +12,16 @@ import { MemoryRulesInstaller } from './vendor/fork/rules-installer.mjs';
 import { PluginMCPAudit } from './vendor/PluginMCPAudit.mjs';
 
 const failed = error_code => ({ outcome: 'failed', error_code });
-const toolName = method => `flyenv_memory_${method}`;
+const toolName = method => `flycode_memory_${method}`;
 const isMutation = method => ['store', 'update', 'forget'].includes(method);
 
 class MemoryService {
-  constructor(workspace, auditStorage, { home, env, onChange, confirmForget }) {
+  constructor(workspace, auditStorage, { home, env, onChange, onServiceChange, confirmForget }) {
     this.workspace = workspace;
     this.home = home;
     this.env = env;
     this.onChange = onChange;
+    this.onServiceChange = onServiceChange;
     this.confirmForget = confirmForget;
     this.rulesInstaller = new MemoryRulesInstaller(home, env);
     this.legacy = new LegacyMemory(this);
@@ -109,9 +110,44 @@ class MemoryService {
 
   serviceStatus() { return this.mcp.status(); }
 
-  startService() { return this.mcp.start(); }
+  async startService() {
+    const status = await this.mcp.start();
+    this.onServiceChange?.(status);
+    return status;
+  }
 
-  stopService() { return this.mcp.stop(); }
+  async stopService() {
+    const status = await this.mcp.stop();
+    this.onServiceChange?.(status);
+    return status;
+  }
+
+  async configuredClients() {
+    if (!this.serviceStatus().url) return [];
+    const { url, token } = this.mcp.connection();
+    const clients = Object.keys(CLIENTS);
+    const configured = await Promise.all(clients.map(client => isMemoryClientConfigured(client, url, token, this.home, this.env)));
+    return clients.filter((_, index) => configured[index]);
+  }
+
+  quickSetup(clients, locale) {
+    this.setupOperation ??= this.#quickSetup(clients, locale).finally(() => { this.setupOperation = null; });
+    return this.setupOperation;
+  }
+
+  async #quickSetup(clients, locale) {
+    const supported = [...new Set(clients)].filter(client => Object.hasOwn(CLIENTS, client));
+    if (!supported.length) return failed('memory_no_agents');
+    const status = await this.startService();
+    if (!status.running) return failed(status.error_code ?? 'memory_mcp_start_failed');
+    const results = [];
+    for (const client of supported) {
+      const config = await this.configureClient(client);
+      const rules = config.outcome === 'success' ? await this.installRules(client, locale) : null;
+      results.push({ client, connected: config.outcome === 'success', error_code: config.error_code ?? rules?.error_code });
+    }
+    return { outcome: 'success', data: results };
+  }
 
   configSnippet(client) {
     const { url, token } = this.mcp.connection();
@@ -130,7 +166,9 @@ class MemoryService {
     const status = await this.startService();
     if (!status.running) return failed(status.error_code ?? 'memory_mcp_start_failed');
     const { url, token } = this.mcp.connection();
-    return configureMemoryClient(client, url, token, this.home, this.env);
+    const result = await configureMemoryClient(client, url, token, this.home, this.env);
+    this.onServiceChange?.(this.serviceStatus());
+    return result;
   }
 
   rules(locale) {
@@ -170,6 +208,7 @@ export async function createMemoryService(dataDirectory, {
   home = homedir(),
   env = process.env,
   onChange,
+  onServiceChange,
   confirmForget,
 } = {}) {
   await mkdir(dataDirectory, { recursive: true, mode: 0o700 });
@@ -180,7 +219,7 @@ export async function createMemoryService(dataDirectory, {
     await mkdir(root, { recursive: true, mode: 0o700 });
     await migrateLegacyNotes(workspace, legacyDb, join(dataDirectory, 'ai-memory-legacy-v1'));
     auditStorage = await MemoryAuditStorage.open(join(dataDirectory, 'ai-memory-audit.sqlite')).catch(() => undefined);
-    const memory = new MemoryService(workspace, auditStorage, { home, env, onChange, confirmForget });
+    const memory = new MemoryService(workspace, auditStorage, { home, env, onChange, onServiceChange, confirmForget });
     memory.mcp = await MemoryMcp.open(join(dataDirectory, 'ai-memory-mcp.json'), (method, input) => memory.callMcp(method, input));
     return memory;
   } catch (error) {

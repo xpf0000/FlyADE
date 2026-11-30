@@ -4,17 +4,21 @@ import { createRoot } from 'react-dom/client';
 import {
   ArrowRight, ArrowUpRight, Bell, BookOpen, Camera, ChevronRight, CircleAlert, CircleDot,
   Clock3, Code2, Command, Folder, FolderOpen, FolderPlus, GitBranch, History, MoreHorizontal, PanelRight,
-  Pin, Plus, RefreshCw, Settings2, Sparkles, Terminal, X, Zap,
+  Pin, Plus, Power, RefreshCw, Settings2, Sparkles, Terminal, X, Zap,
 } from 'lucide-react';
 import { ImportDialog, LaunchDialog, Modal, NoteDialog, PreviewDialog, ProjectDialog, SimpleDialog } from './dialogs.jsx';
 import { TerminalDeck } from './terminal.jsx';
 import { HistoryDialog } from './history.jsx';
 import { FilesWorkbench } from './files.jsx';
-import { CaptureOptions, Settings } from './settings.jsx';
+import { Settings } from './settings.jsx';
+import ScrollArea from './scroll-area.jsx';
+import { ToastProvider, useToast } from './toast.jsx';
 import { defaultPreferences } from '../desktop/preference-defaults.mjs';
+import appIcon from '../assets/flycode-app.png';
 import './style.css';
 
 const api = window.flycode;
+const mac = navigator.platform.startsWith('Mac');
 const systemAppearance = matchMedia('(prefers-color-scheme: dark)');
 const resolveTheme = mode => mode === 'system' ? (systemAppearance.matches ? 'dark' : 'light') : mode;
 const MemoryCenter = lazy(() => import('./ai-memory/index.jsx'));
@@ -23,6 +27,14 @@ const agentDefaults = [
   { id: 'claude', label: 'Claude Code', available: false },
 ];
 const empty = { projects: [], sessions: [], terminals: [], agents: [] };
+const memoryAgentIds = ['codex', 'claude', 'kimi', 'opencode', 'copilot'];
+const memoryErrors = {
+  memory_mcp_start_failed: '无法启动 MCP 服务。', memory_mcp_port_in_use: 'MCP 端口已被占用。',
+  memory_mcp_stop_failed: '未能保存 MCP 的停止状态。', memory_no_agents: '未检测到可配置的 Agent。',
+  client_config_conflict: '已有不同的 MCP 配置', client_config_unavailable: '无法写入 MCP 配置',
+  rules_unavailable: '无法安装记忆规则', rules_invalid: '记忆规则格式无效', rules_too_large: '记忆规则文件过大',
+};
+const memoryError = code => t(memoryErrors[code] ?? 'AI 记忆操作失败。');
 
 function Glyph({ name, size = 18 }) {
   if (name === 'claude') return <span className="agent-rays" aria-hidden="true" style={{ fontSize: size + 4 }}>✳</span>;
@@ -34,7 +46,7 @@ function Glyph({ name, size = 18 }) {
 }
 
 function Logo() {
-  return <span className="logo-mark" aria-hidden="true"><i /><i /><i /></span>;
+  return <img className="logo-mark" src={appIcon} alt="" />;
 }
 
 function IconButton({ label, children, className = '', ...props }) {
@@ -198,7 +210,7 @@ function ProjectHome({ project, agents, sessions, terminals, launch, shell, edit
     <section className="launch-surface">
       <div className="launch-top">
         <div className="launch-title"><span className="mini-terminal"><Terminal size={19} /></span><div><h2>{t("开始工作")}</h2><p>{running ? t("此项目已有 Agent 会话在运行。") : t("选一个 Agent，或直接打开本地终端。")}</p></div></div>
-        <button className="button primary" onClick={() => launch()} disabled={!project.available}><Plus size={16} /> {t("启动会话")} <kbd>⌘K</kbd></button>
+        <button className="button primary" onClick={() => launch()} disabled={!project.available}><Plus size={16} /> {t("启动会话")} <kbd>{mac ? '⌘K' : 'Ctrl+K'}</kbd></button>
       </div>
       <div className="launch-options">
         {agents.map(agent => <button type="button" key={agent.id} disabled={!project.available} onClick={() => launch(agent.id)}>
@@ -225,7 +237,7 @@ function Inspector({ project, notes, mode, setMode, scope, changeScope, attentio
       <button className={mode === 'queue' ? 'selected' : ''} onClick={() => setMode('queue')}><Bell size={15} /> {t("关注")} {attention.length > 0 && <span>{attention.length}</span>}</button>
       <IconButton label={t("关闭侧栏")} className="narrow-close" onClick={close}><X size={17} /></IconButton>
     </div>
-    {mode === 'context' ? <div className="inspector-body">
+    {mode === 'context' ? <div className="inspector-body inspector-context">
       {project && <div className="context-block">
         <div className="panel-title"><span className="panel-icon"><GitBranch size={15} /></span><h3>{t("项目上下文")}</h3></div>
         <p>{t("把项目说明和共享记忆一起交给 Agent。")}</p>
@@ -237,10 +249,10 @@ function Inspector({ project, notes, mode, setMode, scope, changeScope, attentio
           {project && <button type="button" aria-pressed={scope === 'project'} onClick={() => changeScope('project')}>{t("项目")}</button>}
           <button type="button" aria-pressed={scope === 'global'} onClick={() => changeScope('global')}>{t("全局")}</button>
         </div>
-        {list.length ? <div className="note-list">{list.map(note => <button type="button" key={note.id} onClick={() => editNote(note)}>
+        {list.length ? <ScrollArea label={t('共享记忆')}><div className="note-list">{list.map(note => <button type="button" key={note.id} onClick={() => editNote(note)}>
           <span className="note-name"><strong className="truncate">{note.title}</strong>{note.pinned && <Pin size={13} aria-label={t("已固定")} />}</span>
           <small>{note.body}</small>
-        </button>)}</div> : <div className="empty-memory"><p>{scope === 'project' ? t("还没有项目记忆") : t("还没有全局记忆")}</p><small>{t("记下以后还会用到的规则或决定。")}</small></div>}
+        </button>)}</div></ScrollArea> : <div className="empty-memory"><p>{scope === 'project' ? t("还没有项目记忆") : t("还没有全局记忆")}</p><small>{t("记下以后还会用到的规则或决定。")}</small></div>}
       </div>
     </div> : <div className="inspector-body">
       <div className="panel-title"><span className="panel-icon"><Bell size={15} /></span><h3>{t("需要你关注")}</h3></div>
@@ -266,17 +278,19 @@ function AgentsDialog({ agents, close, refresh, help }) {
   </Modal>;
 }
 
-const closedShell = item => item.agent === 'shell' && (item.stopping || item.userStopped);
-
-function App({ initialSettings, settingsError }) {
+function App({ initialSettings }) {
   const [settings, setSettings] = useState(initialSettings);
   const [systemDark, setSystemDark] = useState(systemAppearance.matches);
   const [memoryVersion, refreshMemory] = useState(0);
+  const [memoryService, setMemoryService] = useState(null);
+  const [configuredClients, setConfiguredClients] = useState(null);
+  const [mcpBusy, setMcpBusy] = useState(false);
+  const [setupRetry, setSetupRetry] = useState(false);
   const [data, setData] = useState(empty);
   const [ready, setReady] = useState(false);
   const [active, setActive] = useState(() => initialValue('flycode.project'));
   const [terminalView, setTerminalView] = useState(() => ({ id: initialValue('flycode.terminal'), split: null }));
-  const { id: terminalId, split } = terminalView;
+  const { id: terminalId, split, output } = terminalView;
   const [panel, showPanel] = useState(false);
   const [mode, setMode] = useState('context');
   const [requestedScope, changeScope] = useState('project');
@@ -284,7 +298,7 @@ function App({ initialSettings, settingsError }) {
   const [context, setContext] = useState(null);
   const [modal, setModal] = useState(null);
   const [menu, setMenu] = useState(null);
-  const [notice, setNotice] = useState(settingsError ? { text: settingsError, error: true } : null);
+  const showNotice = useToast();
   const [filesOpen, setFilesOpen] = useState(() => Boolean(initialValue('flycode.files-open')));
   const [workspaceKey, setWorkspaceKey] = useState(0);
   const [drafts, setDrafts] = useState({});
@@ -310,7 +324,48 @@ function App({ initialSettings, settingsError }) {
   }
 
   function run(work) {
-    return Promise.resolve().then(work).catch(error => setNotice({ text: error.message, error: true }));
+    return Promise.resolve().then(work).catch(error => showNotice(error.message, true));
+  }
+
+  useEffect(() => {
+    if (!api?.memory) return;
+    let active = true;
+    let received = false;
+    let revision = 0;
+    function update(status) {
+      const request = ++revision;
+      setMemoryService(status);
+      api.memory.configuredClients().then(clients => {
+        if (active && request === revision) setConfiguredClients(clients);
+      }).catch(() => {});
+    }
+    const unsubscribe = api.memory.onServiceChanged(status => { received = true; update(status); });
+    api.memory.serviceStatus().then(status => { if (active && !received) update(status); }).catch(() => {});
+    return () => { active = false; unsubscribe(); };
+  }, []);
+
+  async function changeMemoryService(setup = false) {
+    if (mcpBusy) return;
+    setMcpBusy(true);
+    try {
+      if (setup) {
+        const result = await api.memory.quickSetup();
+        if (result.outcome !== 'success') throw new Error(memoryError(result.error_code));
+        const errors = result.data.filter(row => row.error_code);
+        const connected = result.data.filter(row => row.connected).map(row => agents.find(agent => agent.id === row.client)?.label ?? row.client);
+        setSetupRetry(Boolean(errors.length));
+        const messages = errors.map(row => `${agents.find(agent => agent.id === row.client)?.label ?? row.client} · ${memoryError(row.error_code)}`);
+        if (connected.length) messages.unshift(t('已连接 {0}。请打开新的 Agent 会话。', connected.join('、')));
+        showNotice(messages.join('\n'), Boolean(errors.length));
+      } else {
+        const status = await (memoryService.running ? api.memory.stopService() : api.memory.startService());
+        if (status.error_code) throw new Error(memoryError(status.error_code));
+      }
+    } catch (error) {
+      showNotice(error.message, true);
+    } finally {
+      setMcpBusy(false);
+    }
   }
 
   useEffect(() => {
@@ -324,7 +379,7 @@ function App({ initialSettings, settingsError }) {
       setReady(true);
     }).catch(error => {
       if (!mounted) return;
-      setNotice({ text: error.message, error: true });
+      showNotice(error.message, true);
       setReady(true);
     });
     return () => { mounted = false; unsubscribe(); };
@@ -332,14 +387,17 @@ function App({ initialSettings, settingsError }) {
 
   const project = data.projects.find(item => item.id === active);
   const agents = data.agents.length ? data.agents : agentDefaults;
+  const canQuickSetup = configuredClients && (setupRetry || agents.some(agent => agent.available && memoryAgentIds.includes(agent.id) && !configuredClients.includes(agent.id)));
+  const mcpLabel = t(memoryService?.running ? 'MCP 运行中' : memoryService ? 'MCP 已停止' : 'MCP 正在读取');
   const activeId = project?.id;
-  const terminals = data.terminals.filter(item => !closedShell(item));
+  const terminals = data.terminals.filter(item => item.running ? !item.stopping
+    : output?.id === item.id && output.startedAt === item.startedAt);
   const running = terminals.filter(item => item.running);
   const requestedTerminal = data.terminals.find(item => item.id === terminalId);
-  const closingSelection = requestedTerminal && closedShell(requestedTerminal);
+  const closingSelection = requestedTerminal && !terminals.includes(requestedTerminal);
   const splitTerminal = split && terminals.find(item => item.id !== terminalId && split.includes(item.id));
   const selectedTerminal = closingSelection
-    ? splitTerminal ?? running.find(item => item.projectId === requestedTerminal.projectId)
+    ? splitTerminal ?? running.find(item => item.projectId === requestedTerminal.projectId) ?? running[0]
     : requestedTerminal;
   const secondary = closingSelection ? null : splitTerminal;
   const primaryDraft = selectedTerminal?.draftPending ? selectedTerminal.id : null;
@@ -356,8 +414,8 @@ function App({ initialSettings, settingsError }) {
   }, [shortcutTerminalId]);
 
   useEffect(() => api?.onCaptureResult(result => {
-    if (result.error) setNotice({ text: result.error, error: true });
-    else if (!result.terminalId) setNotice({ text: t('截图已保存至 {0}', result.path) });
+    if (result.error) showNotice(result.error, true);
+    else if (!result.terminalId) showNotice(t('截图已保存至 {0}', result.path));
   }), []);
 
   useEffect(() => api?.onMemoryChanged(() => refreshMemory(value => value + 1)), []);
@@ -367,7 +425,9 @@ function App({ initialSettings, settingsError }) {
       if (selectedTerminal) showTerminal(selectedTerminal);
       else hideTerminal();
     }
-    if (split && !secondary) setTerminalView(view => ({ ...view, split: null }));
+    if (split && !secondary) setTerminalView(view => ({
+      ...view, split: null, output: view.output?.id === view.id ? view.output : null,
+    }));
   }, [closingSelection, selectedTerminal, secondary, split]);
 
   useEffect(() => {
@@ -375,7 +435,7 @@ function App({ initialSettings, settingsError }) {
     const ids = [primaryDraft, secondaryDraft].filter(Boolean);
     Promise.all(ids.map(async id => [id, await api.terminalDraft(id)]))
       .then(items => { if (current) setDrafts(Object.fromEntries(items)); })
-      .catch(error => { if (current) setNotice({ text: error.message, error: true }); });
+      .catch(error => { if (current) showNotice(error.message, true); });
     return () => { current = false; };
   }, [primaryDraft, secondaryDraft]);
 
@@ -383,7 +443,7 @@ function App({ initialSettings, settingsError }) {
     if (!ready || !api) return;
     let current = true;
     api.notes(activeId).then(value => { if (current) setMemory({ ...value, projectId: activeId }); })
-      .catch(error => { if (current) setNotice({ text: error.message, error: true }); });
+      .catch(error => { if (current) showNotice(error.message, true); });
     return () => { current = false; };
   }, [activeId, ready, memoryVersion]);
 
@@ -392,15 +452,9 @@ function App({ initialSettings, settingsError }) {
     let current = true;
     setContext(null);
     api.context(project.id).then(value => { if (current) setContext(value); })
-      .catch(error => { if (current) setNotice({ text: error.message, error: true }); });
+      .catch(error => { if (current) showNotice(error.message, true); });
     return () => { current = false; };
   }, [modal, activeId, settings.language, memoryVersion]);
-
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(null), 4500);
-    return () => clearTimeout(timer);
-  }, [notice]);
 
   function closeModal() { setModal(null); }
 
@@ -433,12 +487,15 @@ function App({ initialSettings, settingsError }) {
       storeSelection('flycode.project', item.projectId);
       changeScope('project');
     }
-    setTerminalView(view => ({
-      id: item.id,
-      split: view.split && !view.split.includes(item.id)
+    setTerminalView(view => {
+      const panes = view.split && !view.split.includes(item.id)
         ? view.split.map(id => id === view.id ? item.id : id)
-        : view.split,
-    }));
+        : view.split;
+      const retainedOutput = item.running === false && item.agent !== 'shell'
+        ? { id: item.id, startedAt: item.startedAt }
+        : panes?.includes(view.output?.id) ? view.output : null;
+      return { id: item.id, split: panes, output: retainedOutput };
+    });
     storeSelection('flycode.terminal', item.id);
     setMenu(null);
   }
@@ -454,7 +511,7 @@ function App({ initialSettings, settingsError }) {
     const working = running.find(item => item.projectId === project.id && item.agent !== 'shell');
     if (working) {
       showTerminal(working);
-      setNotice({ text: t("已回到此项目正在运行的 Agent。") });
+      showNotice(t("已回到此项目正在运行的 Agent。"));
       return;
     }
     setModal({ kind: 'launch', preferred });
@@ -462,7 +519,6 @@ function App({ initialSettings, settingsError }) {
 
   useEffect(() => {
     function shortcuts(event) {
-      const mac = navigator.platform.startsWith('Mac');
       const primary = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
       if (modal || !primary || event.altKey || event.shiftKey) return;
       if (event.key === ',') {
@@ -537,7 +593,6 @@ function App({ initialSettings, settingsError }) {
   const launchModal = modal?.kind === 'launch' || modal?.kind === 'handoff';
   const variants = terminals.filter(item => item.running || item.id === selectedTerminal?.id || item.id === secondary?.id);
   const currentModal = modal?.kind;
-  const showNotice = (text, error = false) => setNotice({ text, error });
 
   if (!api) return <div className="unsupported"><Logo /><h1>{t("请在 FlyCode 桌面应用中打开")}</h1><p>{t("本地项目、原生会话和终端由桌面应用提供。")}</p></div>;
   return <div className="app-frame" onClick={event => {
@@ -547,11 +602,17 @@ function App({ initialSettings, settingsError }) {
       <div className="brand"><Logo /><strong>FlyCode</strong></div>
       <div className="breadcrumb"><span>{t("工作台")}</span>{project && <><ChevronRight size={13} /><strong className="truncate">{project.name}</strong></>}</div>
       <div className="top-actions">
-        <IconButton label={t('截图')} onClick={() => setModal({ kind: 'capture' })}><Camera size={16} /></IconButton>
-        <IconButton label={t('AI 记忆')} onClick={() => setModal({ kind: 'memory-center' })}><BookOpen size={16} /></IconButton>
+        <IconButton label={t('截图')} onClick={() => run(() => api.captureDesktop({
+          terminalId: selectedTerminal?.running ? selectedTerminal.id : null,
+        }))}><Camera size={16} /></IconButton>
+        <button type="button" className="queue-button" aria-label={t('AI 记忆')} onClick={() => setModal({ kind: 'memory-center' })}>
+          <BookOpen size={16} /><span>{t('AI 记忆')}</span>
+        </button>
+        {canQuickSetup && <button type="button" className="queue-button memory-quick-setup" disabled={mcpBusy}
+          title={t('启动 MCP 并为已检测到的 Agent 配置记忆工具和规则')} onClick={() => changeMemoryService(true)}><Zap size={15} />{t('一键启用 AI 记忆')}</button>}
         <IconButton label={t('设置')} onClick={() => setModal({ kind: 'settings' })}><Settings2 size={16} /></IconButton>
         {project && <button type="button" className="queue-button files-toggle" aria-pressed={filesOpen}
-          title={t("项目文件（⌘E）")} aria-label={t("项目文件")} onClick={() => toggleFiles()}>
+          title={t(mac ? "项目文件（⌘E）" : "项目文件（Ctrl+E）")} aria-label={t("项目文件")} onClick={() => toggleFiles()}>
           <FolderOpen size={16} /><span>{t("项目文件")}</span>
         </button>}
         <button type="button" className="queue-button" onClick={() => { setMode('queue'); showPanel(true); }}>
@@ -566,24 +627,26 @@ function App({ initialSettings, settingsError }) {
       <main className="main-area">
         <FilesWorkbench project={project} open={filesOpen && !!project} theme={appearance} onClose={() => toggleFiles(false)}
           terminalActive={!!selectedTerminal} workspaceKey={workspaceKey}>
-        {!ready ? <div className="loading">{t("正在打开 FlyCode…")}</div>
-          : selectedTerminal ? <TerminalDeck terminal={selectedTerminal} other={secondary} variants={variants} theme={terminalAppearance}
+          {!ready ? <div className="loading">{t("正在打开 FlyCode…")}</div>
+            : !selectedTerminal && (project ? <ProjectHome project={project} agents={agents} sessions={sessions} terminals={data.terminals} launch={beginLaunch}
+              shell={() => run(() => start({ agent: 'shell' }))} edit={() => setModal({ kind: 'project', project })}
+              reveal={() => run(() => api.revealProject(project.id))} select={chooseSession} menu={setMenu} activeMenu={menu}
+              action={action} openHistory={() => setModal({ kind: 'history' })} />
+              : <Onboarding add={() => setModal({ kind: 'project' })} openFolder={openFolder} projects={data.projects} change={chooseProject} showAgents={() => setModal({ kind: 'agents' })} />)}
+          {ready && <TerminalDeck terminal={selectedTerminal} other={secondary} variants={variants} theme={terminalAppearance}
             firstPaneId={split?.[0]} labelFor={labelFor} choose={showTerminal}
             setSplit={() => {
               const next = variants.find(item => item.id !== selectedTerminal.id);
-              setTerminalView(view => ({ ...view, split: secondary || !next ? null : [selectedTerminal.id, next.id] }));
+              setTerminalView(view => secondary || !next
+                ? { ...view, split: null, output: view.output?.id === view.id ? view.output : null }
+                : { ...view, split: [selectedTerminal.id, next.id] });
             }}
             back={hideTerminal} stop={item => run(() => api.stop(item.id))}
             draftFor={id => drafts[id]}
             onDraftApplied={id => run(() => api.draftApplied(id))}
             notice={showNotice}
             attentionFor={id => data.sessions.find(session => session.id === id)?.attention}
-            markAttention={item => { const session = data.sessions.find(entry => entry.id === item.id); if (session) action('attention', session); }} />
-          : project ? <ProjectHome project={project} agents={agents} sessions={sessions} terminals={data.terminals} launch={beginLaunch}
-            shell={() => run(() => start({ agent: 'shell' }))} edit={() => setModal({ kind: 'project', project })}
-            reveal={() => run(() => api.revealProject(project.id))} select={chooseSession} menu={setMenu} activeMenu={menu}
-            action={action} openHistory={() => setModal({ kind: 'history' })} />
-          : <Onboarding add={() => setModal({ kind: 'project' })} openFolder={openFolder} projects={data.projects} change={chooseProject} showAgents={() => setModal({ kind: 'agents' })} />}
+            markAttention={item => { const session = data.sessions.find(entry => entry.id === item.id); if (session) action('attention', session); }} />}
         </FilesWorkbench>
       </main>
       <div className={panel ? 'inspector-wrap panel-open' : 'inspector-wrap'}>
@@ -593,19 +656,18 @@ function App({ initialSettings, settingsError }) {
       </div>
     </div>
     <footer className="app-footer">
-      <span><i className="status-dot green" /> {t("本地工作区")}</span>
+      <span className="footer-left"><span><i className="status-dot green" /> {t("本地工作区")}</span>
+        <button type="button" className="mcp-status" disabled={!memoryService || mcpBusy} aria-busy={mcpBusy}
+          aria-label={`${mcpLabel} · ${t(memoryService?.running ? '停止 MCP' : '启动 MCP')}`}
+          title={memoryService?.error_code ? memoryError(memoryService.error_code) : t(memoryService?.running ? '停止 MCP' : '启动 MCP')}
+          onClick={() => changeMemoryService()}><Power size={12} className={memoryService?.running ? 'online' : ''} />{mcpLabel}</button></span>
       <span className="footer-right">{running.length > 0 && <span><CircleDot size={13} /> {running.length} {t("个终端运行中")}</span>}<span><Command size={12} /> {t("O 添加项目")}</span></span>
     </footer>
-    {notice && <div className={notice.error ? 'toast error' : 'toast'} role={notice.error ? 'alert' : 'status'}>{notice.text}
-      <IconButton label={t("关闭提示")} onClick={() => setNotice(null)}><X size={15} /></IconButton></div>}
     {currentModal === 'settings' && <Settings settings={settings} save={saveSettings} close={closeModal}
       openFolder={api.openCaptureFolder} clearFolder={api.clearCaptureFolder} suspendShortcut={api.suspendCaptureShortcut} />}
-    {currentModal === 'capture' && <CaptureOptions close={closeModal} run={options => {
-      closeModal();
-      void run(() => api.captureDesktop({ ...options, terminalId: selectedTerminal?.running ? selectedTerminal.id : null }));
-    }} />}
     {currentModal === 'memory-center' && <Suspense fallback={<Modal title={t('AI 记忆')} close={closeModal}><p>{t('正在读取…')}</p></Modal>}>
       <MemoryCenter project={project} projects={data.projects} close={closeModal} language={settings.language}
+        service={memoryService} setService={setMemoryService}
         onChange={() => refreshMemory(value => value + 1)} />
     </Suspense>}
     {currentModal === 'project' && <ProjectDialog project={modal.project} chosen={api.chooseProject} close={closeModal} save={async input => {
@@ -655,7 +717,7 @@ async function bootRenderer() {
   await setLanguage(settings.language);
   document.documentElement.dataset.theme = resolveTheme(settings.theme);
   document.documentElement.dataset.terminalTheme = resolveTheme(settings.terminalTheme);
-  createRoot(document.getElementById('root')).render(<App initialSettings={settings} settingsError={error} />);
+  createRoot(document.getElementById('root')).render(<ToastProvider initialError={error}><App initialSettings={settings} /></ToastProvider>);
 }
 
 void bootRenderer();
