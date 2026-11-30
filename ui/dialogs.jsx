@@ -1,0 +1,173 @@
+import { t } from './i18n.mjs';
+import { useEffect, useId, useRef, useState } from 'react';
+import { ArrowRight, Check, ChevronDown, Copy, FolderOpen, Pin, Terminal, X, Zap } from 'lucide-react';
+
+export function Modal({ title, subtitle, children, close, className = '' }) {
+  const dialog = useRef(null);
+  const titleId = useId();
+  useEffect(() => {
+    dialog.current.showModal();
+    return () => dialog.current?.close();
+  }, []);
+  return <dialog ref={dialog} className={`modal ${className}`} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); close(); }}
+    onClick={event => { if (event.target === event.currentTarget) close(); }}>
+    <div className="modal-inner">
+      <header className="modal-header">
+        <div><h2 id={titleId}>{title}</h2>{subtitle && <p>{subtitle}</p>}</div>
+        <button type="button" className="icon-button" onClick={close} aria-label={t("关闭")}><X size={19} /></button>
+      </header>
+      {children}
+    </div>
+  </dialog>;
+}
+
+function Form({ children, submit, close, label, disabled, danger, remove }) {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function onSubmit(event) {
+    event.preventDefault();
+    if (busy) return;
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setError('');
+    try { await submit(form); }
+    catch (error) { setError(error.message); }
+    finally { setBusy(false); }
+  }
+  return <form className="modal-form" onSubmit={onSubmit}>
+    {children}
+    {error && <p className="form-error" role="alert">{error}</p>}
+    <div className="modal-actions">
+      {remove && <button type="button" className="text-button danger-text" onClick={remove}>{t("删除记忆")}</button>}
+      <button type="button" className="button quiet" onClick={close}>{t("取消")}</button>
+      <button type="submit" className={danger ? 'button danger' : 'button primary'} disabled={busy || disabled}>{busy ? t("处理中…") : label}</button>
+    </div>
+  </form>;
+}
+
+export function ProjectDialog({ project, close, chosen, save }) {
+  const [path, setPath] = useState(project?.path ?? '');
+  const [error, setError] = useState('');
+  return <Modal title={project ? t("项目设置") : t("添加项目")} subtitle={project ? null : t("选择一个本地文件夹，FlyCode 会记住它的位置。")} close={close}>
+    <Form close={close} label={project ? t("保存项目") : t("添加到工作台")} disabled={!path.trim()} submit={data => save({
+      id: project?.id, path, name: data.get('name'), description: data.get('description'),
+      version: data.get('version'), kind: data.get('kind'),
+    })}>
+      <label>{t("项目路径")}<div className="input-row"><input aria-label={t("项目路径")} value={path} onChange={event => setPath(event.target.value)}
+        placeholder="/Users/…/my-project" required autoFocus spellCheck="false" />
+        <button type="button" className="button secondary" onClick={async () => {
+          try { const value = await chosen(); if (value) setPath(value); }
+          catch (error) { setError(error.message); }
+        }}><FolderOpen size={16} /> {t("选择文件夹")}</button></div></label>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <label>{t("项目名称")}<input name="name" defaultValue={project?.name} placeholder={t("默认使用文件夹名称")} maxLength={70} /></label>
+      <label>{t("项目说明")} <small>{t("可选")}</small><textarea name="description" defaultValue={project?.description} placeholder={t("项目负责什么，哪些约定值得 Agent 先知道？")} rows={3} maxLength={2400} /></label>
+      <div className="form-grid">
+        <label>{t("类型")} <small>{t("可选")}</small><select name="kind" defaultValue={project?.kind ?? ''}>
+          {['', '业务系统', '框架', '后端服务', '小程序', '工具', '其他'].map(kind => <option key={kind} value={kind}>{t(kind || "选择类型")}</option>)}</select></label>
+        <label>{t("版本")} <small>{t("可选")}</small><input name="version" defaultValue={project?.version} placeholder={t("例如 V2")} maxLength={30} /></label>
+      </div>
+    </Form>
+  </Modal>;
+}
+
+export function LaunchDialog({ project, agents, initialAgent, handoff, context, close, start, help }) {
+  const choices = agents.filter(agent => agent.id !== handoff?.agent);
+  const [agentId, setAgent] = useState(initialAgent ?? choices.find(agent => agent.available)?.id ?? choices[0]?.id);
+  const initial = handoff ? t("继续下面的工作。先检查交接里提到的文件和当前状态，再决定下一步。\n\n") : '';
+  const [prompt, setPrompt] = useState(initial);
+  const [outcome, setOutcome] = useState('');
+  const [next, setNext] = useState('');
+  const [includeContext, setIncludeContext] = useState(true);
+  const [expanded, setExpanded] = useState(false);
+  const [yolo, setYolo] = useState(false);
+  const selected = choices.find(agent => agent.id === agentId);
+  const hasPrompt = !!handoff || !!prompt.trim();
+  const usesDraft = hasPrompt && selected?.initialPrompt === 'draft';
+  return <Modal title={handoff ? t("交接给另一位 Agent") : t("启动 Agent")} subtitle={project.name} close={close}>
+    <Form label={usesDraft ? t("启动并准备草稿") : hasPrompt ? t("启动并发送") : t("启动会话")} close={close}
+      disabled={!selected?.available || (handoff && (!outcome.trim() || !next.trim()))}
+      submit={data => start({
+        agent: agentId, title: data.get('title'), includeContext, yolo: yolo && !!selected?.yolo,
+        prompt: handoff
+          ? t("{0}\n\n上一会话：{1}\n已完成和相关文件：{2}\n下一步和注意事项：{3}", prompt.trim(), handoff.title, outcome.trim(), next.trim())
+          : prompt,
+      })}>
+      <fieldset className="agent-options"><legend>{t("选择 Agent")}</legend>
+        {choices.map(agent => <label key={agent.id} className={agentId === agent.id ? 'agent-option checked' : 'agent-option'}>
+          <input type="radio" name="agent" value={agent.id} checked={agentId === agent.id}
+            onChange={() => { setAgent(agent.id); setYolo(false); }} /><Terminal size={17} />
+          <strong>{agent.label}</strong><span>{agent.available ? t("已检测到") : t("未检测到")}</span>
+        </label>)}
+      </fieldset>
+      {selected && !selected.available && <div className="form-callout">
+        <span>{t(selected.problem || "请先在本机安装并登录此 CLI。")}</span>
+        <button type="button" className="text-button" onClick={() => help(selected.id)}>{t("安装说明")} <ArrowRight size={14} /></button>
+      </div>}
+      {selected?.yolo && <div className={yolo ? 'launch-mode selected' : 'launch-mode'}>
+        <label className="check-label"><input type="checkbox" checked={yolo} onChange={event => setYolo(event.target.checked)} />
+          <Zap size={15} /> {t("YOLO 模式")}</label>
+        <span>{yolo ? t("本次会话将减少或跳过工具与命令确认。") : t("仅在本次会话中启用。")}</span>
+      </div>}
+      <label>{t("会话名称")} <small>{t("可选")}</small><input name="title" defaultValue={handoff ? t("接续：{0}", handoff.title) : ''} maxLength={85} placeholder={t("方便以后找回这项工作")} /></label>
+      {handoff ? <>
+        <label>{t("已完成和相关文件")}<textarea value={outcome} onChange={event => setOutcome(event.target.value)} required rows={2} maxLength={3600} /></label>
+        <label>{t("下一步和注意事项")}<textarea value={next} onChange={event => setNext(event.target.value)} required rows={2} maxLength={3600} /></label>
+      </> : <label>{t("第一条消息")} <small>{t("可选")}</small><textarea value={prompt} onChange={event => setPrompt(event.target.value)} rows={4}
+        maxLength={10000} placeholder={t("这次想做什么？也可以稍后在终端里输入。")} /></label>}
+      <div className="context-control">
+        <label className="check-label"><input type="checkbox" checked={includeContext} onChange={event => setIncludeContext(event.target.checked)} />{usesDraft ? t("将项目上下文加入草稿") : t("随首条消息发送项目上下文")}</label>
+        <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {t("预览")} <ChevronDown size={14} /></button>
+      </div>
+      {usesDraft && <p className="mode-description">{t("打开后可在终端粘贴任务草稿，并检查和发送。")}</p>}
+      {expanded && <pre className="context-preview">{context?.text ?? t("正在读取项目上下文…")}</pre>}
+    </Form>
+  </Modal>;
+}
+
+export function NoteDialog({ scope, project, note, close, save, remove }) {
+  return <Modal title={note ? t("编辑共享记忆") : t("添加共享记忆")} subtitle={scope === 'global' ? t("全局 · 可用于所有项目") : t("项目 · {0}", project.name)} close={close}>
+    <Form label={t("保存记忆")} close={close} remove={remove} submit={data => save({
+      scope, projectId: project?.id, id: note?.id, title: data.get('title'), body: data.get('body'), pinned: data.has('pinned'),
+    })}>
+      <label>{t("记忆标题")}<input name="title" required autoFocus defaultValue={note?.title} maxLength={90} placeholder={t("例如 测试环境的启动方式")} /></label>
+      <label>{t("记忆内容")}<textarea name="body" required defaultValue={note?.body} rows={6} maxLength={1800}
+        placeholder={t("写下可以复用的规则、决策或操作步骤。")} /></label>
+      <label className="check-label"><input type="checkbox" name="pinned" defaultChecked={note?.pinned} /><Pin size={15} /> {t("优先放入上下文")}</label>
+    </Form>
+  </Modal>;
+}
+
+export function ImportDialog({ session, agents, close, save }) {
+  return <Modal title={t("关联原生会话")} subtitle={t("输入 Agent 自己的会话 ID，之后可从项目里直接续接。")} close={close}>
+    <Form label={t("保存关联")} close={close} submit={data => save({
+      id: session?.id, agent: session?.agent ?? data.get('agent'), nativeId: String(data.get('nativeId')).trim(), title: data.get('title'),
+    })}>
+      {!session && <label>Agent<select name="agent">{agents.map(agent => <option key={agent.id} value={agent.id}>{agent.label}</option>)}</select></label>}
+      {!session && <label>{t("会话名称")} <small>{t("可选")}</small><input name="title" maxLength={85} /></label>}
+      <label>{t("原生会话 ID")}<input name="nativeId" defaultValue={session?.nativeId ?? ''} required autoFocus maxLength={128}
+        placeholder={t("粘贴 Agent 提供的会话 ID")} spellCheck="false" /></label>
+    </Form>
+  </Modal>;
+}
+
+export function PreviewDialog({ context, project, close, copy }) {
+  const [copied, setCopied] = useState(false);
+  return <Modal title={t("项目上下文")} subtitle={project.name} close={close}>
+    <pre className="context-preview standalone">{context?.text ?? t("正在读取…")}</pre>
+    <div className="modal-actions">
+      <button type="button" className="button primary" disabled={!context} onClick={async () => {
+        await copy(context.text); setCopied(true);
+      }}>{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? t("已复制") : t("复制上下文")}</button>
+    </div>
+  </Modal>;
+}
+
+export function SimpleDialog({ title, subtitle, action, close, session, save, danger }) {
+  return <Modal title={title} subtitle={subtitle} close={close}>
+    <Form label={action} danger={danger} submit={save} close={close}>
+      {session && <label>{t("会话名称")}<input name="title" defaultValue={session.title} required autoFocus maxLength={85} /></label>}
+    </Form>
+  </Modal>;
+}

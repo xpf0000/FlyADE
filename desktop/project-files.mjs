@@ -1,0 +1,305 @@
+import { createHash } from 'node:crypto';
+import { constants, lstatSync, mkdirSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
+import { access, cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+
+const maxTextBytes = 2 * 1024 * 1024;
+const maxBatchEntries = 128;
+const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+const utf8 = new TextDecoder('utf-8', { fatal: true });
+const collator = new Intl.Collator(undefined, { numeric: true });
+
+function validName(name) {
+  if (process.platform === 'win32' && typeof name === 'string'
+    && (/[\\:<>"|?*]|[ .]$/.test(name) || /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name))) return false;
+  return typeof name === 'string' && name.length > 0 && name !== '.' && name !== '..'
+    && !name.includes('/') && !name.includes('\0');
+}
+
+function segments(path, allowRoot) {
+  if (allowRoot && path === '') return [];
+  if (typeof path !== 'string' || !path.split('/').every(validName)) throw new Error('请选择项目内的相对路径。');
+  return path.split('/');
+}
+
+function joined(parent, name) {
+  if (!validName(name)) throw new Error('请输入有效的文件或文件夹名称。');
+  return parent ? `${parent}/${name}` : name;
+}
+
+function type(stat) {
+  if (stat.isDirectory()) return 'directory';
+  if (stat.isFile()) return 'file';
+  return stat.isSymbolicLink() ? 'symlink' : 'other';
+}
+
+function within(path, folder) {
+  const ref = relative(folder, path);
+  return ref === '' || !(ref === '..' || ref.startsWith(`..${sep}`) || isAbsolute(ref));
+}
+
+function fingerprint(stat) {
+  return `${stat.dev}/${stat.ino}/${stat.size}/${stat.mtimeNs}/${stat.ctimeNs}`;
+}
+
+function revisionFor(info, data) {
+  const version = `${info.dev}/${info.ino}/${info.size}/${info.mtimeNs}`;
+  return createHash('sha256').update(version).update(data).digest('hex');
+}
+
+function errorFor(error) {
+  if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return new Error('找不到此文件或文件夹，请刷新文件树。');
+  if (error.code === 'EEXIST' || error.code === 'ENOTEMPTY') return new Error('目标位置已存在同名文件或文件夹。');
+  if (error.code === 'EACCES' || error.code === 'EPERM') return new Error('没有权限访问或修改此文件。');
+  if (error.code === 'ELOOP') return new Error('项目文件操作无法跟随符号链接。');
+  if (error.code === 'EXDEV') return new Error('文件位于不同磁盘，可先复制，再处理原文件。');
+  return error;
+}
+
+async function metadata(path) {
+  const info = await lstat(path, { bigint: true });
+  return { path, info, kind: type(info) };
+}
+
+function assertUsable(item) {
+  if (item.kind === 'symlink') throw new Error('项目文件操作无法跟随符号链接。');
+  if (item.kind === 'other') throw new Error('无法访问此类型的文件。');
+  return item;
+}
+
+async function readText(item) {
+  if (item.kind !== 'file') throw new Error('请选择一个文件。');
+  const fd = await open(item.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await fd.stat({ bigint: true });
+    if (!info.isFile()) throw new Error('请选择一个文件。');
+    if (info.size > BigInt(maxTextBytes)) return { kind: 'binary', reason: 'large' };
+    const chunks = [];
+    let remaining = maxTextBytes + 1;
+    while (remaining > 0) {
+      const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, remaining));
+      const { bytesRead } = await fd.read(chunk, 0, chunk.length);
+      if (!bytesRead) break;
+      chunks.push(chunk.subarray(0, bytesRead));
+      remaining -= bytesRead;
+    }
+    if (!remaining) return { kind: 'binary', reason: 'large' };
+    const data = Buffer.concat(chunks);
+    const stat = fingerprint(info);
+    if (stat !== fingerprint(await fd.stat({ bigint: true }))) throw new Error('文件正在被修改，请重新打开。');
+    if (data.includes(0)) return { kind: 'binary', reason: 'encoding' };
+    try {
+      const text = utf8.decode(data);
+      const revision = revisionFor(info, data);
+      return { kind: 'text', text, revision, stat, mode: Number(info.mode) & 0o777, hasBom: data.subarray(0, 3).equals(bom) };
+    } catch {
+      return { kind: 'binary', reason: 'encoding' };
+    }
+  } finally {
+    await fd.close();
+  }
+}
+
+function available(path) {
+  try { lstatSync(path); }
+  catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  throw new Error('目标位置已存在同名文件或文件夹。');
+}
+
+// Reserve the destination before rename so a concurrent create never becomes an overwrite.
+function moveNew(item, target) {
+  if (item.kind === 'directory') mkdirSync(target);
+  else writeFileSync(target, '', { flag: 'wx' });
+  try { renameSync(item.path, target); }
+  catch (error) {
+    if (item.kind === 'directory') rmdirSync(target);
+    else rmSync(target);
+    throw error;
+  }
+}
+
+export function createProjectFiles({ getProjectRoot, trashItem, revealItem }) {
+  let pendingMutation = Promise.resolve();
+  const action = fn => async input => {
+    try { return await fn(input); } catch (error) { throw errorFor(error); }
+  };
+  const mutate = fn => action(input => {
+    const result = pendingMutation.then(() => fn(input));
+    pendingMutation = result.catch(() => {});
+    return result;
+  });
+
+  async function locate(projectId, path, { allowRoot = false, allowSpecial = false } = {}) {
+    const names = segments(path, allowRoot);
+    if (typeof projectId !== 'string' || !projectId) throw new Error('找不到此项目。');
+    const root = await getProjectRoot(projectId);
+    if (!root || !isAbsolute(root)) throw new Error('找不到此项目。');
+    if (relative(root, await realpath(root)) !== '') throw new Error('项目位置已更改，请在项目设置中重新选择。');
+    let current = assertUsable(await metadata(root));
+    if (current.kind !== 'directory') throw new Error('项目文件夹不可用。');
+    for (const [index, name] of names.entries()) {
+      if (current.kind !== 'directory') throw new Error('请选择项目内的文件夹。');
+      current = await metadata(join(current.path, name));
+      if (!allowSpecial || index < names.length - 1) assertUsable(current);
+    }
+    return current;
+  }
+
+  async function directory(projectId, path) {
+    const item = await locate(projectId, path, { allowRoot: true });
+    if (item.kind !== 'directory') throw new Error('请选择一个目标文件夹。');
+    return item;
+  }
+
+  async function transferItems(projectId, destination, sources, move) {
+    const folder = await directory(projectId, destination);
+    const entries = sources.map(item => {
+      const name = basename(item.path);
+      const path = joined(destination, name);
+      if (within(folder.path, item.path)) throw new Error('文件夹无法复制或移动到自身或其子目录。');
+      return { item: assertUsable(item), name, path, target: join(folder.path, name) };
+    });
+    const targets = new Set();
+    for (const { target } of entries) {
+      if (targets.has(target)) throw new Error('目标位置已存在同名文件或文件夹。');
+      targets.add(target);
+      available(target);
+    }
+    if (!entries.length) return { paths: [] };
+
+    const stage = move ? null : await mkdtemp(join(folder.path, '.flycode-copy-'));
+    const completed = [];
+    try {
+      if (stage) {
+        for (const { item, name } of entries) {
+          await cp(item.path, join(stage, name), {
+            recursive: true, force: false, errorOnExist: true, mode: constants.COPYFILE_EXCL,
+            filter: async source => Boolean(assertUsable(await metadata(source))),
+          });
+        }
+      }
+      for (const { item, name, target } of entries) {
+        moveNew(stage ? { ...item, path: join(stage, name) } : item, target);
+        completed.push({ item, target });
+      }
+    } catch (error) {
+      for (const { item, target } of completed.reverse()) {
+        if (stage) rmSync(target, { recursive: true, force: true });
+        else moveNew({ ...item, path: target }, item.path);
+      }
+      throw error;
+    } finally {
+      if (stage) await rm(stage, { recursive: true, force: true });
+    }
+    return { paths: entries.map(entry => entry.path) };
+  }
+
+  return {
+    list: action(async ({ projectId, path, showHidden }) => {
+      const folder = await directory(projectId, path);
+      const entries = await readdir(folder.path, { withFileTypes: true });
+      return entries.filter(entry => validName(entry.name) && (showHidden === true || !entry.name.startsWith('.')))
+        .map(entry => ({ name: entry.name, path: joined(path, entry.name), kind: type(entry) }))
+        .sort((left, right) => Number(right.kind === 'directory') - Number(left.kind === 'directory')
+          || collator.compare(left.name, right.name));
+    }),
+    read: action(async ({ projectId, path }) => {
+      const result = await readText(await locate(projectId, path));
+      if (result.kind !== 'text') return result;
+      return { kind: result.kind, text: result.text, revision: result.revision };
+    }),
+    save: mutate(async ({ projectId, path, text, revision }) => {
+      if (typeof text !== 'string' || text.includes('\0') || Buffer.byteLength(text) > maxTextBytes) {
+        throw new Error('只能保存不超过 2 MiB 的 UTF-8 文本。');
+      }
+      const item = await locate(projectId, path);
+      const current = await readText(item);
+      if (current.kind !== 'text') throw new Error('此文件无法在编辑器中修改。');
+      if (current.revision !== revision) throw new Error('此文件已在外部修改。请先备份未保存的内容，再重新读取。');
+      if (current.text === text) return { revision };
+      const data = current.hasBom ? Buffer.concat([bom, Buffer.from(text)]) : Buffer.from(text);
+      if (data.length > maxTextBytes) throw new Error('只能保存不超过 2 MiB 的 UTF-8 文本。');
+      await access(item.path, constants.W_OK);
+      const stage = await mkdtemp(join(dirname(item.path), '.flycode-save-'));
+      try {
+        const temporary = join(stage, 'content');
+        const fd = await open(temporary, 'wx', current.mode);
+        try { await fd.writeFile(data); await fd.chmod(current.mode); await fd.sync(); }
+        finally { await fd.close(); }
+        await locate(projectId, path);
+        if (fingerprint(lstatSync(item.path, { bigint: true })) !== current.stat) {
+          throw new Error('此文件已在外部修改。请先备份未保存的内容，再重新读取。');
+        }
+        renameSync(temporary, item.path);
+        return { revision: revisionFor(lstatSync(item.path, { bigint: true }), data) };
+      } finally {
+        await rm(stage, { recursive: true, force: true });
+      }
+    }),
+    create: mutate(async ({ projectId, parent, name, kind }) => {
+      const path = joined(parent, name);
+      const folder = await directory(projectId, parent);
+      const target = join(folder.path, name);
+      if (kind === 'directory') await mkdir(target);
+      else if (kind === 'file') await writeFile(target, '', { flag: 'wx' });
+      else throw new Error('请选择文件或文件夹。');
+      return { path };
+    }),
+    rename: mutate(async ({ projectId, path, name }) => {
+      const item = await locate(projectId, path, { allowSpecial: true });
+      const newPath = joined(path.split('/').slice(0, -1).join('/'), name);
+      if (newPath === path) return { path };
+      const folder = dirname(item.path);
+      const target = join(folder, name);
+      const actualNames = await readdir(folder);
+      const existing = await lstat(target, { bigint: true }).catch(error => {
+        if (error.code === 'ENOENT') return undefined;
+        throw error;
+      });
+      if (existing && existing.ino === item.info.ino && existing.dev === item.info.dev && !actualNames.includes(name)) {
+        // Case-only and normalization-only renames on a case-insensitive volume.
+        const stage = await mkdtemp(join(folder, '.flycode-rename-'));
+        const temporary = join(stage, 'entry');
+        renameSync(item.path, temporary);
+        try { moveNew({ ...item, path: temporary }, target); }
+        catch (error) { moveNew({ ...item, path: temporary }, item.path); throw error; }
+        finally { await rmdir(stage); }
+      } else {
+        moveNew(item, target);
+      }
+      return { path: newPath };
+    }),
+    transfer: mutate(async ({ projectId, destination, operation, sources }) => {
+      if (!['copy', 'move'].includes(operation) || !Array.isArray(sources) || !sources.length || sources.length > maxBatchEntries) {
+        throw new Error('请选择要复制或移动的文件。');
+      }
+      if (operation === 'move' && sources.some(source => source.projectId !== projectId)) {
+        throw new Error('跨项目操作可使用复制。');
+      }
+      const items = await Promise.all(sources.map(source => locate(source.projectId, source.path)));
+      if (operation === 'move' && items.some((item, index) => items.some((other, i) => i !== index && within(item.path, other.path)))) {
+        throw new Error('请单独选择要移动的文件夹。');
+      }
+      return transferItems(projectId, destination, items, operation === 'move');
+    }),
+    importFiles: mutate(async ({ projectId, destination, paths }) => {
+      if (!Array.isArray(paths) || paths.length > maxBatchEntries || paths.some(path => typeof path !== 'string' || !isAbsolute(path))) {
+        throw new Error('请选择要导入的本机文件。');
+      }
+      const items = await Promise.all([...new Set(paths)].map(async path => {
+        return metadata(join(await realpath(dirname(path)), basename(path)));
+      }));
+      return transferItems(projectId, destination, items, false);
+    }),
+    trash: mutate(async ({ projectId, path, confirmed }) => {
+      if (confirmed !== true) throw new Error('请确认是否移到废纸篓。');
+      const item = await locate(projectId, path, { allowSpecial: true });
+      await trashItem(item.path);
+    }),
+    reveal: action(async ({ projectId, path }) => {
+      const item = await locate(projectId, path, { allowRoot: true });
+      return revealItem(item.path);
+    }),
+    resolve: action(async ({ projectId, path }) => (await locate(projectId, path, { allowRoot: true })).path),
+  };
+}

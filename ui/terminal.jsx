@@ -1,0 +1,308 @@
+import { t } from './i18n.mjs';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Terminal } from '@xterm/xterm';
+import { FitAddon } from '@xterm/addon-fit';
+import { WebLinksAddon } from '@xterm/addon-web-links';
+import { ArrowLeft, Bell, Camera, ClipboardPaste, Columns2, FileInput, LoaderCircle, Square, Terminal as TerminalIcon } from 'lucide-react';
+import { terminalDraftText, terminalPathText } from './terminal-input.mjs';
+import { activateWebgl, terminalFont } from './terminal-renderer.mjs';
+import '@fontsource/jetbrains-mono/latin-400.css';
+import '@fontsource/jetbrains-mono/latin-700.css';
+import './terminal-fonts.css';
+import '@xterm/xterm/css/xterm.css';
+import './terminal-pane.css';
+
+const projectFileType = 'application/x-flycode-file';
+const terminalThemes = {
+  dark: {
+    background: '#1e211f', foreground: '#eeece5', cursor: '#e99573', cursorAccent: '#1e211f',
+    selectionBackground: '#554b41', black: '#363b37', brightBlack: '#88928a',
+    red: '#ed907d', green: '#abce96', yellow: '#dfc98f', blue: '#99bdf0',
+    magenta: '#d5abda', cyan: '#91cccc', white: '#eeece5',
+    brightRed: '#ffad9d', brightGreen: '#c8e8ae', brightYellow: '#f5dc9f', brightBlue: '#b8d4ff',
+    brightMagenta: '#edbdf0', brightCyan: '#b0e5e0', brightWhite: '#ffffff',
+  },
+  light: {
+    background: '#fffcf6', foreground: '#2f352d', cursor: '#973f26', cursorAccent: '#fffcf6',
+    selectionBackground: '#e4dbca', black: '#343b34', brightBlack: '#626c63',
+    red: '#a1382c', green: '#346441', yellow: '#775515', blue: '#2e5595',
+    magenta: '#764388', cyan: '#206774', white: '#343b34',
+    brightRed: '#9a473a', brightGreen: '#446c37', brightYellow: '#7d5b21', brightBlue: '#3a5990',
+    brightMagenta: '#834b87', brightCyan: '#287277', brightWhite: '#20261f',
+  },
+};
+const primaryFontReady = Promise.allSettled([
+  document.fonts.load('400 13px "JetBrains Mono"', '0'),
+  document.fonts.load('700 13px "JetBrains Mono"', '0'),
+]);
+let cjkFontReady;
+function loadCjkFont() {
+  cjkFontReady ??= document.fonts.load('400 13px "FlyCode Terminal CJK"', '中文').catch(() => []);
+  return cjkFontReady;
+}
+
+function hasFilePaths(transfer) {
+  return transfer?.types.includes('Files') || transfer?.types.includes(projectFileType);
+}
+
+function TerminalPane({ item, active, label, select, attention, markAttention, stop, draft, onDraftApplied, capture, capturing, notice, theme }) {
+  const { id } = item;
+  const api = window.flycode;
+  const element = useRef(null);
+  const terminal = useRef(null);
+  const available = useRef(false);
+  const colors = useRef(null);
+  colors.current = terminalThemes[theme];
+  const [ready, setReady] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const canInput = item.running && !item.stopping;
+  const interactive = canInput && ready;
+  useLayoutEffect(() => {
+    available.current = interactive;
+    return () => { available.current = false; };
+  }, [interactive]);
+
+  useEffect(() => {
+    const openLink = (_event, uri) => {
+      void api.openTerminalLink(uri).catch(error => notice(error.message, true));
+    };
+    const term = new Terminal({
+      fontFamily: terminalFont,
+      fontSize: 13,
+      lineHeight: 1.2,
+      letterSpacing: 0,
+      allowTransparency: false,
+      cursorBlink: true,
+      cursorStyle: 'bar',
+      scrollback: 5000,
+      minimumContrastRatio: 4.5,
+      linkHandler: { activate: openLink },
+      theme: colors.current,
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.loadAddon(new WebLinksAddon(openLink));
+    let disposed = false;
+    let attached = false;
+    let historyEnd = 0;
+    const queued = [];
+    // Disable clipboard control sequences. Clipboard shortcuts still work through the app.
+    const oscClipboard = term.parser.registerOscHandler(52, () => true);
+    const input = term.onData(data => { if (attached) api.write(id, data); });
+    const resize = term.onResize(({ cols, rows }) => api.resize(id, cols, rows));
+    const onChunk = chunk => {
+      if (chunk.seq <= historyEnd) return;
+      historyEnd = chunk.seq;
+      term.write(chunk.data);
+    };
+    const detach = api.onData(chunk => {
+      if (chunk.id !== id) return;
+      if (attached) onChunk(chunk);
+      else queued.push(chunk);
+    });
+    const fitTerminal = () => {
+      const host = element.current;
+      if (disposed || !host || host.clientWidth <= 40 || host.clientHeight <= 40) return false;
+      fit.fit();
+      return true;
+    };
+    const observer = new ResizeObserver(fitTerminal);
+    const render = primaryFontReady.then(() => {
+      if (disposed) return;
+      term.options.theme = colors.current;
+      term.open(element.current);
+      terminal.current = term;
+      fitTerminal();
+      observer.observe(element.current);
+      void import('@xterm/addon-webgl').then(({ WebglAddon }) => {
+        if (!disposed) activateWebgl(term, WebglAddon, fitTerminal);
+      }).catch(() => {});
+      void loadCjkFont().then(fonts => {
+        if (disposed || !fonts.length) return;
+        // Glyphs drawn during font load may already be in xterm's texture atlas.
+        term.clearTextureAtlas();
+        fitTerminal();
+        term.refresh(0, term.rows - 1);
+      });
+    });
+    Promise.all([render, api.attach(id)]).then(([, state]) => {
+      if (disposed) return;
+      if (!state) throw new Error(t("终端已关闭。"));
+      if (fitTerminal()) api.resize(id, term.cols, term.rows);
+      for (const chunk of state.chunks) onChunk(chunk);
+      for (const chunk of queued) onChunk(chunk);
+      queued.length = 0;
+      attached = true;
+      term.write('', () => {
+        if (disposed) return;
+        fitTerminal();
+        setReady(true);
+      });
+    }).catch(() => { if (!disposed) term.writeln(t("无法连接终端，请返回工作台重试。")); });
+    return () => {
+      disposed = true;
+      terminal.current = null;
+      detach();
+      observer.disconnect();
+      input.dispose();
+      resize.dispose();
+      oscClipboard.dispose();
+      term.dispose();
+    };
+  }, [api, id]);
+
+  useEffect(() => {
+    if (terminal.current) terminal.current.options.theme = colors.current;
+  }, [theme]);
+
+  function focus() {
+    if (!document.querySelector('dialog[open]')) terminal.current?.focus();
+  }
+
+  useEffect(() => { if (active && ready) focus(); }, [active, ready]);
+
+  function paste(text) {
+    if (!terminal.current || !available.current) return false;
+    if (text.length > 500_000) throw new Error(t("插入的内容过长，请分批粘贴。"));
+    if (!text) return false;
+    terminal.current.paste(text);
+    focus();
+    return true;
+  }
+
+  function useScreenshot(path) {
+    if (paste(`${terminalPathText([path])} `)) notice(t("截图路径已插入终端。"));
+    else notice(t("截图已保存至 {0}", path));
+  }
+
+  useEffect(() => api.onCaptureResult(result => {
+    if (result.terminalId === id && result.path) useScreenshot(result.path);
+  }), [api, id, notice]);
+
+  function fileDrag(event) {
+    if (!hasFilePaths(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = interactive ? 'copy' : 'none';
+    setDragging(interactive);
+  }
+
+  async function insertFiles(event) {
+    if (!hasFilePaths(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDragging(false);
+    if (!interactive) return;
+    try {
+      const reference = event.dataTransfer.getData(projectFileType);
+      const paths = reference
+        ? [await api.files.resolve(JSON.parse(reference))]
+        : api.files.dropPaths(Array.from(event.dataTransfer.files));
+      if (!paths.length || paths.some(path => typeof path !== 'string' || !path)) {
+        throw new Error(t("无法读取拖入文件的路径。"));
+      }
+      if (!paste(`${terminalPathText(paths)} `)) throw new Error(t("终端已关闭，无法插入文件路径。"));
+    } catch (error) {
+      notice(error.message, true);
+    }
+  }
+
+  async function insertScreenshot() {
+    try {
+      const path = await capture(id);
+      if (!path) {
+        focus();
+        return;
+      }
+      useScreenshot(path);
+    } catch (error) {
+      notice(error.message, true);
+    }
+  }
+
+  function insertDraft() {
+    try {
+      const bracketed = Boolean(terminal.current?.modes.bracketedPasteMode);
+      if (paste(terminalDraftText(draft, bracketed))) {
+        onDraftApplied(id);
+        if (!bracketed && /[\r\n]/.test(draft)) notice(t("任务草稿已粘贴，换行已转换为空格。"));
+      }
+    } catch (error) {
+      notice(error.message, true);
+    }
+  }
+
+  return <section className="terminal-pane">
+    <div className="terminal-pane-header">
+      <TerminalIcon size={15} /><strong title={label}>{label}</strong>
+      {item.yolo && <span className="terminal-mode" title={t("YOLO 模式")}>YOLO</span>}
+      <span className="terminal-result">{item.stopping ? t("正在结束") : item.running ? t("已连接") : item.userStopped ? t("已结束") : t("已退出 · {0}", item.exitCode ?? t('未知'))}</span>
+      <div className="terminal-pane-actions">
+        {canInput && draft && <button type="button" className="stop-button terminal-draft" onClick={insertDraft}
+          disabled={!interactive} title={t("粘贴任务草稿")} aria-label={t("粘贴任务草稿")}>
+          <ClipboardPaste size={14} /><span>{t("粘贴任务草稿")}</span>
+        </button>}
+        {canInput && <button type="button" className="stop-button terminal-capture" onClick={insertScreenshot}
+          disabled={!interactive || Boolean(capturing)} aria-busy={capturing === id}
+          title={capturing ? t("正在选择截图区域，Esc 取消") : t("选择区域并插入截图路径")} aria-label={t("截图到终端")}>
+          {capturing === id ? <LoaderCircle size={14} className="terminal-capture-spinner" /> : <Camera size={14} />}<span>{t("截图")}</span>
+        </button>}
+        {item.agent !== 'shell' && <button type="button" className="stop-button terminal-bell" aria-pressed={attention || false}
+          title={attention ? t("取消等我") : t("标为等我")} aria-label={attention ? t("取消等我") : t("标为等我")} onClick={() => markAttention(item)}>
+          <Bell size={13} />
+        </button>}
+        {canInput && <button type="button" className="stop-button terminal-stop" onClick={() => stop(item)} title={t("结束终端")} aria-label={t("结束")}>
+          <Square size={12} /><span>{t("结束")}</span>
+        </button>}
+      </div>
+    </div>
+    <div className="terminal-surface" onFocus={active ? undefined : select} onDragEnter={fileDrag} onDragOver={fileDrag} onDrop={insertFiles}
+      onDragLeave={event => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false);
+      }}>
+      <div className="xterm-host" aria-label={label} ref={element} />
+      {interactive && dragging && <div className="terminal-drop-target"><FileInput size={19} />{t("放开以插入文件路径")}</div>}
+    </div>
+  </section>;
+}
+
+export function TerminalDeck({
+  terminal, other, firstPaneId, variants, labelFor, choose, setSplit, back, stop, attentionFor, markAttention, theme,
+  draftFor = () => null, onDraftApplied = () => {}, notice = () => {},
+}) {
+  const captureLock = useRef(false);
+  const [capturing, setCapturing] = useState(null);
+  const panes = other ? (other.id === firstPaneId ? [other, terminal] : [terminal, other]) : [terminal];
+  async function capture(id) {
+    if (captureLock.current) return null;
+    captureLock.current = true;
+    setCapturing(id);
+    try {
+      return await window.flycode.capture({ terminalId: id });
+    } finally {
+      captureLock.current = false;
+      setCapturing(null);
+    }
+  }
+
+  return <div className="terminal-deck">
+    <div className="terminal-tabs">
+      <button type="button" className="icon-button deck-back" onClick={back} title={t("返回工作台")} aria-label={t("返回工作台")}><ArrowLeft size={17} /></button>
+      <div className="terminal-tab-list" aria-label={t("打开的终端")}>
+        {variants.map(item => <button type="button" key={item.id} aria-current={item.id === terminal.id ? 'true' : undefined}
+          className={item.id === terminal.id ? 'selected' : ''} onClick={() => choose(item)}>
+          <TerminalIcon size={15} /><span>{labelFor(item)}</span>{item.running && <i className="status-dot green" />}
+        </button>)}
+      </div>
+      <button type="button" className={other ? 'icon-button selected' : 'icon-button'} title={other ? t("关闭分屏") : t("分屏查看")}
+        aria-label={other ? t("关闭分屏") : t("分屏查看")} disabled={!other && variants.length < 2} onClick={setSplit}><Columns2 size={16} /></button>
+    </div>
+    <div className={other ? 'terminal-panes split' : 'terminal-panes'}>
+      {panes.map(item =>
+        <TerminalPane key={`${item.id}:${item.startedAt}`} item={item} active={item.id === terminal.id} label={labelFor(item)} select={() => choose(item)}
+          attention={attentionFor(item.id)} markAttention={markAttention} stop={stop} draft={draftFor(item.id)}
+          onDraftApplied={onDraftApplied} capture={capture} capturing={capturing} notice={notice} theme={theme} />)}
+    </div>
+    <div className="terminal-foot">{t("Ctrl+C 中断进程")} <span>{t("⌘K 启动新会话")}</span></div>
+  </div>;
+}

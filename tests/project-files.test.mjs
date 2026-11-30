@@ -1,0 +1,152 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { createProjectFiles } from '../desktop/project-files.mjs';
+
+async function fixture(t) {
+  const temp = await realpath(await mkdtemp(join(tmpdir(), 'flycode-files-')));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const root = join(temp, '项目 with spaces');
+  const other = join(temp, 'other');
+  await Promise.all([mkdir(root), mkdir(other)]);
+  const trashed = [];
+  const api = createProjectFiles({
+    getProjectRoot: id => ({ project: root, other })[id],
+    trashItem: async path => { trashed.push(path); await rename(path, join(temp, 'trash')); },
+    revealItem: path => path,
+  });
+  const input = (path = '') => ({ projectId: 'project', path });
+  return { root, other, api, input, trashed };
+}
+
+test('lists project-relative children, directories first, with optional hidden entries', async t => {
+  const { root, api, input } = await fixture(t);
+  await mkdir(join(root, 'notes'));
+  await writeFile(join(root, '.env'), 'SECRET=value');
+  await writeFile(join(root, 'README.md'), '# Hello');
+  await writeFile(join(root, 'notes', '任务.md'), '# 任务');
+  assert.deepEqual(await api.list(input()), [
+    { name: 'notes', path: 'notes', kind: 'directory' }, { name: 'README.md', path: 'README.md', kind: 'file' },
+  ]);
+  assert.ok((await api.list({ ...input(), showHidden: true })).some(item => item.path === '.env'));
+  assert.equal((await api.list(input('notes')))[0].path, 'notes/任务.md');
+});
+
+test('edits UTF-8 text, preserves BOM and CRLF, and refuses stale saves', async t => {
+  const { root, api, input } = await fixture(t);
+  const file = join(root, '任务.md');
+  await writeFile(file, '\uFEFF# 原文\r\n');
+  const reference = input('任务.md');
+  const opened = await api.read(reference);
+  assert.equal(opened.kind, 'text');
+  assert.equal(opened.text, '# 原文\r\n');
+  const saved = await api.save({ ...reference, revision: opened.revision, text: '# 更新\r\n' });
+  assert.equal(await readFile(file, 'utf8'), '\uFEFF# 更新\r\n');
+  await writeFile(file, '外部修改');
+  await assert.rejects(api.save({ ...reference, revision: saved.revision, text: '不能覆盖' }), /已在外部修改/);
+  assert.equal(await readFile(file, 'utf8'), '外部修改');
+});
+
+test('distinguishes binary, skips large files and rejects tampered revisions', async t => {
+  const { root, api, input } = await fixture(t);
+  await writeFile(join(root, 'image.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0]));
+  await writeFile(join(root, 'readme.md'), 'a'.repeat(2 * 1024 * 1024 + 1));
+  assert.equal((await api.read(input('image.png'))).kind, 'binary');
+  assert.equal((await api.read(input('readme.md'))).reason, 'large');
+  await assert.rejects(api.save({ ...input('image.png'), text: 'edited', revision: 'invalid' }), /编辑/);
+  assert.deepEqual(await readFile(join(root, 'image.png')), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0]));
+});
+
+test('rejects traversal and linked path components even for authorized projects', async t => {
+  const { root, other, api, input } = await fixture(t);
+  await writeFile(join(other, 'private.md'), 'private');
+  await symlink(other, join(root, 'link'), 'dir');
+  assert.equal((await api.list(input()))[0].kind, 'symlink');
+  for (const invalid of ['../other/private.md', join(other, 'private.md'), 'link/private.md']) {
+    await assert.rejects(api.read(input(invalid)), /项目|符号链接/);
+  }
+  await assert.rejects(api.resolve(input('link')), /符号链接/);
+  await assert.rejects(api.create({ projectId: 'project', parent: 'link', name: 'new.md', kind: 'file' }), /符号链接/);
+  assert.deepEqual(await readdir(other), ['private.md']);
+});
+
+test('creates, renames and trashes a file with native trash confirmation', async t => {
+  const { root, api, input, trashed } = await fixture(t);
+  assert.deepEqual(await api.create({ projectId: 'project', parent: '', name: 'notes', kind: 'directory' }), { path: 'notes' });
+  await api.create({ projectId: 'project', parent: 'notes', name: '计划.md', kind: 'file' });
+  await assert.rejects(api.create({ projectId: 'project', parent: 'notes', name: '计划.md', kind: 'file' }), /已存在/);
+  assert.deepEqual(await api.rename({ ...input('notes/计划.md'), name: '任务.md' }), { path: 'notes/任务.md' });
+  assert.equal(await api.resolve(input('notes/任务.md')), await api.reveal(input('notes/任务.md')));
+  await assert.rejects(api.trash(input('notes/任务.md')), /确认/);
+  await api.trash({ ...input('notes/任务.md'), confirmed: true });
+  assert.equal(trashed.length, 1);
+  assert.equal(await stat(join(root, 'notes')).then(item => item.isDirectory()), true);
+});
+
+test('copies and moves project files without overwriting a same-name destination', async t => {
+  const { root, api, input } = await fixture(t);
+  await mkdir(join(root, 'notes'));
+  await mkdir(join(root, 'backup'));
+  await writeFile(join(root, 'notes', 'one.md'), 'one');
+  await writeFile(join(root, 'notes', 'two.md'), 'two');
+  const copy = { projectId: 'project', destination: 'backup', operation: 'copy', sources: [input('notes/one.md')] };
+  assert.deepEqual(await api.transfer(copy), { paths: ['backup/one.md'] });
+  await assert.rejects(api.transfer({ ...copy, sources: [input('notes/two.md'), input('notes/one.md')] }), /已存在/);
+  assert.deepEqual(await readdir(join(root, 'backup')), ['one.md']);
+  assert.deepEqual(await api.transfer({ ...copy, operation: 'move', sources: [input('notes/two.md')] }), { paths: ['backup/two.md'] });
+  assert.equal(await readFile(join(root, 'backup', 'two.md'), 'utf8'), 'two');
+  assert.deepEqual(await readdir(join(root, 'notes')), ['one.md']);
+  await assert.rejects(api.transfer({ ...copy, destination: 'notes', sources: [input('notes')] }), /子目录|自身/);
+});
+
+test('imports trusted native files and rejects folder trees with symlinks', async t => {
+  const { root, other, api } = await fixture(t);
+  await mkdir(join(other, 'assets'));
+  await writeFile(join(other, '图.png'), 'asset');
+  await symlink(join(other, '图.png'), join(other, 'assets', 'alias.png'));
+  const args = { projectId: 'project', destination: '' };
+  await assert.rejects(api.importFiles({ ...args, paths: [join(other, '图.png'), join(other, 'assets')] }), /符号链接/);
+  assert.deepEqual(await readdir(root), []);
+  assert.deepEqual(await api.importFiles({ ...args, paths: [join(other, '图.png')] }), { paths: ['图.png'] });
+  assert.equal(await readFile(join(root, '图.png'), 'utf8'), 'asset');
+});
+
+
+test('an open revision remains valid after renaming its project file', async t => {
+  const { root, api, input } = await fixture(t);
+  await writeFile(join(root, 'initial.md'), 'original');
+  const { revision } = await api.read(input('initial.md'));
+  await api.rename({ ...input('initial.md'), name: 'renamed.md' });
+  await api.save({ ...input('renamed.md'), revision, text: 'draft' });
+  assert.equal(await readFile(join(root, 'renamed.md'), 'utf8'), 'draft');
+});
+
+test('moves and renames a folder without losing its open files', async t => {
+  const { root, api, input } = await fixture(t);
+  await mkdir(join(root, 'drafts'));
+  await mkdir(join(root, 'archive'));
+  await writeFile(join(root, 'drafts', 'one.md'), 'one');
+  const { revision } = await api.read(input('drafts/one.md'));
+  await api.rename({ ...input('drafts'), name: 'notes' });
+  assert.deepEqual(await api.transfer({ projectId: 'project', destination: 'archive', operation: 'move', sources: [input('notes')] }),
+    { paths: ['archive/notes'] });
+  await api.save({ ...input('archive/notes/one.md'), revision, text: 'edited' });
+  assert.equal(await readFile(join(root, 'archive', 'notes', 'one.md'), 'utf8'), 'edited');
+  assert.deepEqual(await readdir(root), ['archive']);
+});
+
+test('keeps simultaneous edits from overwriting a newly saved revision', async t => {
+  const { root, api, input } = await fixture(t);
+  await writeFile(join(root, 'notes.md'), 'original');
+  const file = input('notes.md');
+  const { revision } = await api.read(file);
+  const [first, second] = await Promise.allSettled([
+    api.save({ ...file, revision, text: 'saved' }),
+    api.save({ ...file, revision, text: 'stale' }),
+  ]);
+  assert.equal(first.status, 'fulfilled');
+  assert.equal(second.status, 'rejected');
+  assert.equal(await readFile(join(root, 'notes.md'), 'utf8'), 'saved');
+});

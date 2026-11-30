@@ -1,0 +1,627 @@
+import { t } from './i18n.mjs';
+import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Eye, EyeOff, ExternalLink, File, FileCode2,
+  FilePlus2, FileSymlink, Files, Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, RefreshCw, Save,
+  Scissors, Terminal, Trash2, X } from 'lucide-react';
+import { Modal } from './dialogs.jsx';
+import './files.css';
+
+const FileEditor = lazy(() => import('./file-editor.jsx'));
+const dragType = 'application/x-flycode-file';
+const emptyDocs = new Map();
+const rootEntry = { name: '', path: '', kind: 'directory' };
+const parentOf = path => path.split('/').slice(0, -1).join('/');
+const nameOf = path => path.split('/').at(-1);
+const childOf = (folder, name) => folder ? `${folder}/${name}` : name;
+const inPath = (path, ancestor) => path === ancestor || path.startsWith(`${ancestor}/`);
+const isDirty = doc => doc?.kind === 'text' && doc.text !== doc.original;
+const transferable = entry => ['file', 'directory'].includes(entry?.kind);
+const fromFinder = event => Array.from(event.dataTransfer.types).includes('Files');
+const fromProject = event => Array.from(event.dataTransfer.types).includes(dragType);
+
+function Tool({ label, children, ...attrs }) {
+  return <button type="button" className="files-tool" title={label} aria-label={label} {...attrs}>{children}</button>;
+}
+
+function EntryIcon({ entry, expanded }) {
+  if (entry.kind === 'directory') return expanded ? <FolderOpen size={15} /> : <Folder size={15} />;
+  if (entry.kind === 'symlink') return <FileSymlink size={15} />;
+  return /\.(?:[cm]?[jt]sx?|rs|vue|py|go|rb|php|json|html|s?css|sh|ya?ml)$/i.test(entry.name)
+    ? <FileCode2 size={15} /> : <File size={15} />;
+}
+
+function FileActionDialog({ dialog, dirtyCount, close, submit }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const create = dialog.kind === 'create';
+  const rename = dialog.kind === 'rename';
+  const trash = dialog.kind === 'trash';
+  const reload = dialog.kind === 'reload';
+  const needsName = create || rename;
+  const title = create ? (dialog.type === 'directory' ? t("新建文件夹") : t("新建文件"))
+    : rename ? t("重命名") : trash ? t("移到废纸篓") : reload ? t("重新读取文件") : t("关闭文件");
+  const note = create ? t("位置：{0}", dialog.parent || t("项目根目录"))
+    : trash ? t("「{0}」将移到系统废纸篓。", nameOf(dialog.path)) : t("文件：{0}", dialog.path);
+  const confirm = trash ? t("移到废纸篓") : needsName ? (create ? t("创建") : t("重命名")) : t("放弃修改");
+  return <Modal title={title} subtitle={note} close={() => { if (!busy) close(); }}>
+    <form className="modal-form" onSubmit={async event => {
+      event.preventDefault();
+      if (busy) return;
+      const name = new FormData(event.currentTarget).get('name');
+      setError('');
+      setBusy(true);
+      try { await submit(name); }
+      catch (reason) { setError(reason.message); setBusy(false); }
+    }}>
+      {needsName && <label>{t("名称")}<input name="name" autoFocus required spellCheck={false}
+        aria-label={t("名称")} placeholder={create && dialog.type === 'file' ? t("例如 task.md") : undefined}
+        defaultValue={rename ? nameOf(dialog.path) : ''}
+        onFocus={event => {
+          const value = event.target.value;
+          const extension = value.lastIndexOf('.');
+          event.target.setSelectionRange(0, rename && dialog.type === 'file' && extension > 0 ? extension : value.length);
+        }} /></label>}
+      {trash && dirtyCount > 0 && <p className="files-dialog-warning">{t("其中有")} {dirtyCount} {t("个文件包含未保存的修改，继续将放弃这些修改。")}</p>}
+      {!trash && !needsName && <p className="files-dialog-warning">{t("继续将放弃这个文件中未保存的修改。")}</p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="modal-actions">
+        <button type="button" className="button quiet" autoFocus={!needsName} onClick={close} disabled={busy}>{t("取消")}</button>
+        <button type="submit" className={`button ${needsName ? 'primary' : 'danger'}`} disabled={busy}>{busy ? t("处理中…") : confirm}</button>
+      </div>
+    </form>
+  </Modal>;
+}
+
+function FileMenu({ actions, x, y, close, restoreFocus }) {
+  const menu = useRef(null);
+  const [position, setPosition] = useState({ left: x, top: y });
+  useEffect(() => {
+    const { width, height } = menu.current.getBoundingClientRect();
+    setPosition({ left: Math.max(4, Math.min(x, window.innerWidth - width - 5)), top: Math.max(4, Math.min(y, window.innerHeight - height - 5)) });
+    menu.current.querySelector('button')?.focus();
+    function outside(event) { if (!menu.current?.contains(event.target)) close(); }
+    function resize() { close(); }
+    document.addEventListener('pointerdown', outside, true);
+    window.addEventListener('resize', resize);
+    return () => { document.removeEventListener('pointerdown', outside, true); window.removeEventListener('resize', resize); };
+  }, [x, y, close]);
+  return <div className="files-menu" role="menu" aria-label={t("文件操作")} style={position} ref={menu}
+    onKeyDown={event => {
+      if (event.key === 'Escape' || event.key === 'Tab') {
+        event.preventDefault(); close(); restoreFocus();
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const buttons = [...menu.current.querySelectorAll('button:not(:disabled)')];
+        const direction = event.key === 'ArrowDown' ? 1 : -1;
+        const index = buttons.indexOf(document.activeElement);
+        buttons[(index + direction + buttons.length) % buttons.length]?.focus();
+      }
+    }}>
+    {actions.map(({ label, icon: Icon, run, disabled, danger }) => <button key={label} type="button" role="menuitem"
+      className={danger ? 'files-menu-danger' : undefined} disabled={disabled} onClick={() => { close(); run(); }}>
+      <Icon size={14} /><span>{label}</span>
+    </button>)}
+  </div>;
+}
+
+function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, theme, children, clipboard, setClipboard, docs, changeDocs }) {
+  const api = window.flycode?.files;
+  const projectId = project?.id;
+  const available = Boolean(projectId && api && project.available !== false);
+  const tree = useRef(null);
+  const activeTab = useRef(null);
+  const treeId = useId();
+  const request = useRef(0);
+  const saving = useRef(new Set());
+  const reads = useRef(new Map());
+  const [branches, setBranches] = useState(new Map());
+  const [expanded, setExpanded] = useState(new Set(['']));
+  const [showHidden, setShowHidden] = useState(false);
+  const [selected, setSelected] = useState('');
+  const [activePath, setActivePath] = useState(null);
+  const [editorShown, setEditorShown] = useState(false);
+  const [status, setStatus] = useState(null);
+  const [menu, setMenu] = useState(null);
+  const [dialog, setDialog] = useState(null);
+  const [dropTarget, setDropTarget] = useState(null);
+  const [savingPath, setSavingPath] = useState(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const openEditor = open && editorShown;
+  const activeDoc = docs.get(activePath);
+  const entryId = path => `${treeId}-${encodeURIComponent(path)}`;
+  const input = path => ({ projectId, path });
+  const report = (message, error = false) => setStatus({ message, error });
+
+  const refresh = useCallback(async folders => {
+    if (!available) return;
+    const token = ++request.current;
+    const results = await Promise.all([...folders].map(async path => {
+      try { return [path, { entries: await api.list({ projectId, path, showHidden }) }]; }
+      catch (reason) { return [path, { entries: [], error: reason.message }]; }
+    }));
+    if (token === request.current) setBranches(new Map(results));
+  }, [api, projectId, available, showHidden]);
+
+  useEffect(() => {
+    if (!open || !available) return;
+    void refresh(expanded);
+    const refreshOnFocus = () => void refresh(expanded);
+    window.addEventListener('focus', refreshOnFocus);
+    return () => { window.removeEventListener('focus', refreshOnFocus); };
+  }, [open, available, expanded, refresh]);
+
+  useEffect(() => { setEditorShown(false); }, [workspaceKey]);
+  useEffect(() => {
+    if (openEditor) activeTab.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [openEditor, activePath]);
+
+  const visible = [];
+  function collect(folder, level) {
+    if (!expanded.has(folder)) return;
+    for (const entry of branches.get(folder)?.entries ?? []) {
+      visible.push({ ...entry, level });
+      if (entry.kind === 'directory') collect(entry.path, level + 1);
+    }
+  }
+  collect('', 1);
+  const selection = visible.find(entry => entry.path === selected) ?? rootEntry;
+  const destinationOf = entry => entry.kind === 'directory' ? entry.path : parentOf(entry.path);
+
+  function expandPath(path) {
+    setExpanded(previous => {
+      const next = new Set(previous);
+      for (let current = path; current; current = parentOf(current)) next.add(current);
+      return next;
+    });
+    if (path.split('/').some(part => part.startsWith('.'))) setShowHidden(true);
+  }
+
+  function toggleFolder(path) {
+    setExpanded(previous => {
+      const next = new Set(previous);
+      if (!next.delete(path)) next.add(path);
+      return next;
+    });
+  }
+
+  function setDoc(path, update) {
+    changeDocs(previous => {
+      const value = update(previous.get(path));
+      if (value === previous.get(path)) return previous;
+      const next = new Map(previous);
+      if (value) next.set(path, value);
+      else next.delete(path);
+      return next;
+    });
+  }
+
+  async function readFile(path) {
+    const token = Symbol(path);
+    reads.current.set(path, token);
+    setDoc(path, () => ({ kind: 'loading' }));
+    let value;
+    try {
+      const result = await api.read(input(path));
+      value = { ...result, original: result.text, editorKey: String(performance.now()) };
+    } catch (reason) {
+      value = { kind: 'error', message: reason.message };
+    }
+    if (reads.current.get(path) === token) {
+      reads.current.delete(path);
+      setDoc(path, current => current?.kind === 'loading' ? value : current);
+    }
+  }
+
+  function openFile(path) {
+    setActivePath(path);
+    setEditorShown(true);
+    const doc = docs.get(path);
+    if (doc?.kind !== 'loading' && !isDirty(doc) && !saving.current.has(path)) void readFile(path);
+  }
+
+  function activate(entry) {
+    setSelected(entry.path);
+    if (entry.kind === 'directory' && entry.path) toggleFolder(entry.path);
+    if (entry.kind === 'file') openFile(entry.path);
+    if (entry.kind === 'symlink') report(t("符号链接可重命名或移到废纸篓。"));
+    if (entry.kind === 'other') report(t("此文件类型无法在编辑器中打开。"));
+  }
+
+  async function saveFile(path) {
+    const doc = docs.get(path);
+    if (!available || !isDirty(doc) || saving.current.has(path)) return;
+    saving.current.add(path);
+    setSavingPath(path);
+    setDoc(path, current => current ? { ...current, saveError: null } : current);
+    try {
+      const { revision } = await api.save({ ...input(path), text: doc.text, revision: doc.revision });
+      setDoc(path, current => current?.revision === doc.revision ? { ...current, original: doc.text, revision } : current);
+    } catch (reason) {
+      setDoc(path, current => current ? { ...current, saveError: reason.message } : current);
+    } finally {
+      saving.current.delete(path);
+      setSavingPath(current => current === path ? null : current);
+    }
+  }
+
+  function closeFile(path) {
+    reads.current.delete(path);
+    setDoc(path, () => null);
+    if (activePath !== path) return;
+    const next = [...docs.keys()].find(name => name !== path);
+    setActivePath(next ?? null);
+    if (!next) setEditorShown(false);
+  }
+
+  function moveDocuments(from, to) {
+    for (const path of reads.current.keys()) if (inPath(path, from)) reads.current.delete(path);
+    changeDocs(previous => {
+      const next = new Map(previous);
+      for (const [path, doc] of previous) {
+        if (!inPath(path, from)) continue;
+        const target = to && doc.kind !== 'loading' ? `${to}${path.slice(from.length)}` : null;
+        if (target && target !== path && previous.has(target)) continue;
+        next.delete(path);
+        if (target) next.set(target, doc);
+      }
+      return next;
+    });
+    if (activePath && inPath(activePath, from)) {
+      const next = to && docs.get(activePath)?.kind !== 'loading' ? `${to}${activePath.slice(from.length)}` : null;
+      setActivePath(next);
+      if (!next) setEditorShown(false);
+    }
+    setExpanded(previous => new Set([...previous].flatMap(path => {
+      if (!inPath(path, from)) return [path];
+      return to ? [`${to}${path.slice(from.length)}`] : [];
+    })));
+    if (clipboard?.projectId === projectId && inPath(clipboard.path, from)) {
+      setClipboard(to ? { ...clipboard, path: `${to}${clipboard.path.slice(from.length)}` } : null);
+    }
+  }
+
+  function checkSaving(path) {
+    if ([...saving.current].some(item => inPath(item, path))) throw new Error(t("文件正在保存，请稍后再试。"));
+  }
+
+  function checkDestination(from, to) {
+    if (from !== to && [...docs.keys()].some(path => inPath(path, to) && !inPath(path, from))) {
+      throw new Error(t("目标位置有已打开的文件。请先保存或备份其修改，再关闭相应的标签页。"));
+    }
+  }
+
+  async function run(operation) {
+    try { await operation(); }
+    catch (reason) { report(reason.message, true); }
+  }
+
+  function copy(entry, operation) {
+    if (!entry.path || !transferable(entry)) return;
+    setClipboard({ ...input(entry.path), operation });
+    report(operation === 'move' ? t("已剪切 {0}", entry.name) : t("已复制 {0}", entry.name));
+  }
+
+  async function transfer(source, destination, operation) {
+    if (operation === 'move') {
+      checkSaving(source.path);
+      checkDestination(source.path, childOf(destination, nameOf(source.path)));
+    }
+    const { paths } = await api.transfer({ projectId, destination, operation, sources: [{ projectId: source.projectId, path: source.path }] });
+    if (operation === 'move' && source.projectId === projectId) moveDocuments(source.path, paths[0]);
+    expandPath(destination);
+    setSelected(paths[0]);
+    if (nameOf(paths[0]).startsWith('.')) setShowHidden(true);
+    report(operation === 'move' ? t("已移动 {0}", nameOf(paths[0])) : t("已复制 {0}", nameOf(paths[0])));
+  }
+
+  async function paste(directory, native = false) {
+    if (!native && clipboard && (clipboard.operation === 'copy' || clipboard.projectId === projectId)) {
+      await transfer(clipboard, directory, clipboard.operation);
+      if (clipboard.operation === 'move') setClipboard(null);
+      return;
+    }
+    const { paths } = await api.clipboard({ projectId, destination: directory });
+    if (!paths.length) { report(t("系统剪贴板中没有可导入的文件。")); return; }
+    expandPath(directory);
+    setSelected(paths[0]);
+    if (paths.some(path => nameOf(path).startsWith('.'))) setShowHidden(true);
+    report(t("已导入 {0} 项", paths.length));
+  }
+
+  async function handleDrop(event, destination) {
+    if (!fromFinder(event) && !fromProject(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setDropTarget(null);
+    if (fromProject(event)) {
+      const data = event.dataTransfer.getData(dragType);
+      await run(async () => {
+        const source = JSON.parse(data);
+        if (source.projectId === projectId && parentOf(source.path) === destination) return;
+        await transfer(source, destination, source.projectId === projectId ? 'move' : 'copy');
+      });
+    } else {
+      const files = Array.from(event.dataTransfer.files);
+      await run(async () => {
+        const { paths } = await api.importDrop({ projectId, destination }, files);
+        if (!paths.length) { report(t("没有可导入的本机文件。")); return; }
+        expandPath(destination);
+        setSelected(paths[0]);
+        if (paths.some(path => nameOf(path).startsWith('.'))) setShowHidden(true);
+        report(t("已导入 {0} 项", paths.length));
+      });
+    }
+  }
+
+  function dragHandlers(destination) {
+    return {
+      onDragOver: event => {
+        if (!fromFinder(event) && !fromProject(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = fromProject(event) ? 'move' : 'copy';
+        if (dropTarget !== destination) setDropTarget(destination);
+      },
+      onDrop: event => void handleDrop(event, destination),
+    };
+  }
+
+  function showMenu(event, entry, anchor = false) {
+    event.preventDefault();
+    event.stopPropagation();
+    setSelected(entry.path);
+    setStatus(null);
+    const rect = anchor ? event.currentTarget.getBoundingClientRect() : null;
+    setMenu({ entry, x: rect ? rect.left : event.clientX, y: rect ? rect.bottom : event.clientY });
+  }
+
+  async function handleDialog(name) {
+    if (dialog.kind === 'create') {
+      const result = await api.create({ projectId, parent: dialog.parent, name, kind: dialog.type });
+      setSelected(result.path);
+      expandPath(dialog.type === 'directory' ? result.path : dialog.parent);
+      if (name.startsWith('.')) setShowHidden(true);
+      if (dialog.type === 'file') openFile(result.path);
+      report(t("已创建 {0}", name));
+    } else if (dialog.kind === 'rename') {
+      checkSaving(dialog.path);
+      checkDestination(dialog.path, childOf(parentOf(dialog.path), name));
+      const result = await api.rename({ ...input(dialog.path), name });
+      if (result.path !== dialog.path) moveDocuments(dialog.path, result.path);
+      expandPath(parentOf(result.path));
+      if (name.startsWith('.')) setShowHidden(true);
+      setSelected(result.path);
+      report(t("已重命名为 {0}", name));
+    } else if (dialog.kind === 'trash') {
+      checkSaving(dialog.path);
+      await api.trash({ ...input(dialog.path), confirmed: true });
+      moveDocuments(dialog.path, null);
+      setSelected(parentOf(dialog.path));
+      report(t("已移到废纸篓：{0}", nameOf(dialog.path)));
+    } else if (dialog.kind === 'reload') {
+      checkSaving(dialog.path);
+      await readFile(dialog.path);
+    } else {
+      checkSaving(dialog.path);
+      closeFile(dialog.path);
+    }
+    setDialog(null);
+  }
+
+  function menuItems(entry) {
+    const folder = destinationOf(entry);
+    const list = [
+      { label: t("新建文件"), icon: FilePlus2, run: () => setDialog({ kind: 'create', parent: folder, type: 'file' }) },
+      { label: t("新建文件夹"), icon: FolderPlus, run: () => setDialog({ kind: 'create', parent: folder, type: 'directory' }) },
+      { label: t("粘贴"), icon: ClipboardPaste, run: () => run(() => paste(folder)) },
+      { label: t("从系统剪贴板导入"), icon: ClipboardPaste, run: () => run(() => paste(folder, true)) },
+    ];
+    if (entry.path && transferable(entry)) list.unshift(
+      { label: t("复制"), icon: Copy, run: () => copy(entry, 'copy') },
+      { label: t("剪切"), icon: Scissors, run: () => copy(entry, 'move') },
+      ...(api.writeClipboard ? [{ label: t("复制到系统剪贴板"), icon: Copy, run: () => run(async () => {
+        await api.writeClipboard({ projectId, paths: [entry.path] });
+        report(t("已复制 {0} 到系统剪贴板", entry.name));
+      }) }] : []),
+    );
+    if (transferable(entry)) list.push({ label: t("在 Finder 中显示"), icon: FolderOpen, run: () => run(() => api.reveal(input(entry.path))) });
+    if (entry.path) list.push(
+      { label: t("重命名"), icon: Pencil, run: () => setDialog({ kind: 'rename', path: entry.path, type: entry.kind }) },
+      { label: t("移到废纸篓…"), icon: Trash2, danger: true, run: () => setDialog({ kind: 'trash', path: entry.path }) },
+    );
+    return list;
+  }
+
+  function handleTreeKey(event) {
+    if (event.target.closest('input, textarea, [contenteditable]')) return;
+    const command = event.metaKey || event.ctrlKey;
+    let navigate;
+    const index = visible.findIndex(entry => entry.path === selection.path);
+    if (command && ['c', 'x', 'v'].includes(event.key.toLowerCase())) {
+      event.preventDefault();
+      const key = event.key.toLowerCase();
+      if (key === 'v') void run(() => paste(destinationOf(selection), event.shiftKey));
+      else copy(selection, key === 'x' ? 'move' : 'copy');
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault(); activate(selection);
+    } else if (event.key === 'F2' && selection.path) {
+      event.preventDefault(); setDialog({ kind: 'rename', path: selection.path, type: selection.kind });
+    } else if ((event.key === 'Delete' || (event.metaKey && event.key === 'Backspace')) && selection.path) {
+      event.preventDefault(); setDialog({ kind: 'trash', path: selection.path });
+    } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+      showMenu(event, selection, true);
+    } else if (event.key === 'ArrowDown') navigate = visible[index + 1];
+    else if (event.key === 'ArrowUp') navigate = visible[index - 1] ?? rootEntry;
+    else if (event.key === 'Home') navigate = rootEntry;
+    else if (event.key === 'End') navigate = visible.at(-1) ?? rootEntry;
+    else if (event.key === 'ArrowRight' && selection.path && selection.kind === 'directory') {
+      if (expanded.has(selection.path)) {
+        if (visible[index + 1]?.level > selection.level) navigate = visible[index + 1];
+      } else toggleFolder(selection.path);
+    } else if (event.key === 'ArrowLeft' && selection.path) {
+      if (selection.kind === 'directory' && expanded.has(selection.path)) toggleFolder(selection.path);
+      else navigate = visible.find(entry => entry.path === parentOf(selection.path)) ?? rootEntry;
+    } else return;
+    if (event.key.startsWith('Arrow') || navigate) event.preventDefault();
+    if (navigate) {
+      setSelected(navigate.path);
+      document.getElementById(entryId(navigate.path))?.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function treeRows(folder, level) {
+    const branch = branches.get(folder);
+    if (!branch) return <div className="files-tree-message" style={{ '--level': level }}>{t("正在读取…")}</div>;
+    if (branch.error) return <div className="files-tree-message files-error" style={{ '--level': level }}>{branch.error}</div>;
+    if (!branch.entries.length) return <div className="files-tree-message" style={{ '--level': level }}>{folder ? t("空文件夹") : t("没有可显示的文件")}</div>;
+    return branch.entries.map(entry => {
+      const isFolder = entry.kind === 'directory';
+      const isExpanded = isFolder && expanded.has(entry.path);
+      const canDrag = transferable(entry);
+      const cut = clipboard?.operation === 'move' && clipboard.projectId === projectId && clipboard.path === entry.path;
+      return <div role="none" key={entry.path}>
+        <button type="button" className="files-row" role="treeitem" tabIndex={-1} id={entryId(entry.path)}
+          aria-level={level + 1} aria-expanded={isFolder ? isExpanded : undefined} aria-selected={selection.path === entry.path}
+          data-active={activePath === entry.path && openEditor || undefined} data-cut={cut || undefined}
+          data-drop={isFolder && dropTarget === entry.path || undefined} data-kind={entry.kind} style={{ '--level': level }}
+          title={entry.path} draggable={canDrag} onClick={() => { tree.current?.focus(); activate(entry); }}
+          onContextMenu={event => showMenu(event, entry)} {...dragHandlers(destinationOf(entry))}
+          onDragStart={event => {
+            event.dataTransfer.setData(dragType, JSON.stringify(input(entry.path)));
+            event.dataTransfer.effectAllowed = 'copyMove';
+          }} onDragEnd={() => setDropTarget(null)}>
+          <span className="files-chevron">{isFolder && (isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />)}</span>
+          <EntryIcon entry={entry} expanded={isExpanded} /><span className="truncate">{entry.name}</span>
+        </button>
+        {isExpanded && <div role="group">{treeRows(entry.path, level + 1)}</div>}
+      </div>;
+    });
+  }
+
+  return <div className={`files-workbench${open && projectId ? ' files-workbench-open' : ''}`}>
+    {open && projectId && <aside className="files-sidebar" aria-label={t("项目文件")} onDragLeave={event => {
+      if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropTarget(null);
+    }}>
+      <header className="files-sidebar-head">
+        <strong>{t("项目文件")}</strong>
+        <div className="files-actions">
+          <Tool label={t("新建文件")} disabled={!available} onClick={() => setDialog({ kind: 'create', parent: destinationOf(selection), type: 'file' })}><FilePlus2 size={15} /></Tool>
+          <Tool label={t("新建文件夹")} disabled={!available} onClick={() => setDialog({ kind: 'create', parent: destinationOf(selection), type: 'directory' })}><FolderPlus size={15} /></Tool>
+          {!openEditor && docs.size > 0 && <Tool label={t("已打开的文件")} onClick={() => {
+            setActivePath(activePath ?? docs.keys().next().value); setEditorShown(true);
+          }}><Files size={15} /></Tool>}
+          <Tool label={t("关闭文件栏")} onClick={onClose}><X size={16} /></Tool>
+        </div>
+      </header>
+      <div className="files-sidebar-tools">
+        <button type="button" className="files-root-label" title={t("选择项目根目录")} onClick={() => { setSelected(''); tree.current?.focus(); }}><Folder size={14} /><span className="truncate">{project.name}</span></button>
+        <Tool label={showHidden ? t("隐藏点文件") : t("显示隐藏文件")} aria-pressed={showHidden} disabled={!available} onClick={() => setShowHidden(!showHidden)}>
+          {showHidden ? <Eye size={15} /> : <EyeOff size={15} />}
+        </Tool>
+        <Tool label={t("刷新文件树")} disabled={!available} onClick={() => { setStatus(null); void refresh(expanded); }}><RefreshCw size={14} /></Tool>
+        <Tool label={t("文件操作")} aria-haspopup="menu" aria-expanded={Boolean(menu)} disabled={!available} onClick={event => showMenu(event, selection, true)}><MoreHorizontal size={16} /></Tool>
+      </div>
+      {available ? <div className="files-tree" role="tree" aria-label={t("项目文件树")} tabIndex={0} ref={tree}
+        aria-activedescendant={entryId(selection.path)} onKeyDown={handleTreeKey} {...dragHandlers('')}
+        onContextMenu={event => showMenu(event, rootEntry)}>
+        <button type="button" className="files-row files-tree-root" role="treeitem" tabIndex={-1} aria-selected={selection.path === ''}
+          aria-level={1} aria-expanded="true" id={entryId('')} data-drop={dropTarget === '' || undefined}
+          onClick={() => { setSelected(''); tree.current?.focus(); }}><FolderOpen size={14} />{t("项目根目录")}</button>
+        <div role="group">{treeRows('', 1)}</div>
+      </div> : <div className="files-tree-message">{t("项目文件夹不可用。")}{docs.size > 0 && t("已打开的草稿仍可复制或关闭。")}</div>}
+      {status && <div className={`files-status${status.error ? ' files-error' : ''}`} role={status.error ? 'alert' : 'status'}>
+        <span>{status.message}</span><Tool label={t("关闭提示")} onClick={() => setStatus(null)}><X size={13} /></Tool>
+      </div>}
+    </aside>}
+    <div className="files-main">
+      <div className="files-main-content" hidden={openEditor}>{children}</div>
+      {openEditor && <section className="files-documents" aria-label={t("文件编辑器")}>
+        <header className="files-editor-head">
+          <button type="button" className="files-workspace-button" onClick={() => setEditorShown(false)}>
+            {terminalActive ? <Terminal size={15} /> : <ChevronRight size={15} className="files-go-back" />}
+            <span>{terminalActive ? t("返回终端") : t("返回项目")}</span>
+          </button>
+          {activePath && <span className="files-path truncate" title={activePath}>{activePath}</span>}
+          {activeDoc?.kind === 'text' && <div className="files-editor-actions">
+            <Tool label={t("从磁盘重新读取")} disabled={!available || savingPath === activePath} onClick={() => {
+              if (isDirty(activeDoc)) setDialog({ kind: 'reload', path: activePath });
+              else void readFile(activePath);
+            }}><RefreshCw size={15} /></Tool>
+            <button type="button" className="files-save" disabled={!available || !isDirty(activeDoc) || savingPath === activePath} onClick={() => void saveFile(activePath)}><Save size={14} />{t("保存")}</button>
+          </div>}
+        </header>
+        {!!docs.size && <div className="files-tabs" aria-label={t("已打开的文件")}>
+          {[...docs].map(([path, doc]) => <div className="files-tab" data-current={activePath === path || undefined} key={path}
+            ref={activePath === path ? activeTab : null}>
+            <button type="button" title={path} aria-current={activePath === path ? 'page' : undefined} onClick={() => { setActivePath(path); setSelected(path); }}>
+              <File size={14} /><span className="truncate">{nameOf(path)}</span>{isDirty(doc) && <i title={t("未保存")} aria-label={t("未保存")} />}
+            </button>
+            <Tool label={t("关闭 {0}", nameOf(path))} disabled={savingPath === path} onClick={() => {
+              if (isDirty(doc)) setDialog({ kind: 'close', path }); else closeFile(path);
+            }}><X size={13} /></Tool>
+          </div>)}
+        </div>}
+        <div className="files-editor-content">
+          {activeDoc?.saveError && <div className="files-save-error" role="alert">{activeDoc.saveError}</div>}
+          {activeDoc?.kind === 'text' && <Suspense fallback={<div className="files-editor-empty">{t("正在打开编辑器…")}</div>}>
+            <FileEditor key={`${activePath}:${activeDoc.editorKey}`} projectId={projectId} path={activePath} text={activeDoc.text} theme={theme}
+              onChange={text => setDoc(activePath, current => current?.kind === 'text' ? { ...current, text } : current)}
+              onSave={() => void saveFile(activePath)} />
+          </Suspense>}
+          {activeDoc?.kind === 'loading' && <div className="files-editor-empty" role="status">{t("正在读取文件…")}</div>}
+          {activeDoc?.kind === 'binary' && <div className="files-editor-empty">
+            <File size={29} /><strong>{activeDoc.reason === 'large' ? t("此文件超过 2 MiB") : t("此文件无法作为 UTF-8 文本编辑")}</strong>
+            <div className="files-binary-actions">
+              {api.open && <button type="button" className="button secondary" disabled={!available} onClick={() => run(() => api.open(input(activePath)))}><ExternalLink size={15} />{t("用默认应用打开")}</button>}
+              <button type="button" className="button quiet" disabled={!available} onClick={() => run(() => api.reveal(input(activePath)))}><FolderOpen size={15} />{t("在 Finder 中显示")}</button>
+            </div>
+          </div>}
+          {activeDoc?.kind === 'error' && <div className="files-editor-empty"><p role="alert">{activeDoc.message}</p>
+            <button type="button" className="button secondary" disabled={!available} onClick={() => void readFile(activePath)}>{t("重试")}</button>
+          </div>}
+          {!activeDoc && <div className="files-editor-empty">{t("从文件树打开一个文件。")}</div>}
+        </div>
+      </section>}
+    </div>
+    {menu && open && available && <FileMenu {...menu} actions={menuItems(menu.entry)} close={closeMenu} restoreFocus={() => tree.current?.focus()} />}
+    {dialog && open && (available || dialog.kind === 'close') && <FileActionDialog dialog={dialog} dirtyCount={[...docs].filter(([path, doc]) => inPath(path, dialog.path) && isDirty(doc)).length}
+      close={() => setDialog(null)} submit={handleDialog} />}
+  </div>;
+}
+
+export function FilesWorkbench(props) {
+  const { project } = props;
+  const scope = project ? `${project.id}:${project.path}` : '';
+  const [allDocs, setAllDocs] = useState(new Map());
+  const [clipboard, setClipboard] = useState(null);
+  const lastDirtyReport = useRef('');
+  useEffect(() => {
+    const counts = new Map();
+    let total = 0;
+    for (const [scope, docs] of allDocs) {
+      const count = [...docs.values()].filter(isDirty).length;
+      if (!count) continue;
+      const id = scope.split(':', 1)[0];
+      counts.set(id, (counts.get(id) ?? 0) + count);
+      total += count;
+    }
+    const dirty = { total, projects: [...counts].map(([id, count]) => ({ id, count })) };
+    const signature = JSON.stringify(dirty);
+    if (signature !== lastDirtyReport.current) {
+      lastDirtyReport.current = signature;
+      window.flycode?.files?.trackDirty?.(dirty);
+    }
+  }, [allDocs]);
+  function changeDocs(update) {
+    setAllDocs(previous => {
+      const current = previous.get(scope) ?? emptyDocs;
+      const docs = update(current);
+      if (current === docs) return previous;
+      const next = new Map(previous);
+      if (docs.size) next.set(scope, docs);
+      else next.delete(scope);
+      return next;
+    });
+  }
+  return <ProjectFiles {...props} key={scope} docs={allDocs.get(scope) ?? emptyDocs} changeDocs={changeDocs} clipboard={clipboard} setClipboard={setClipboard} />;
+}

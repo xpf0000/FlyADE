@@ -1,0 +1,102 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+const invoke = channel => async input => {
+  const result = await ipcRenderer.invoke(channel, input);
+  if (result.error) throw new Error(result.error);
+  return result.value;
+};
+
+const subscribe = (channel, callback) => {
+  const listener = (_event, payload) => callback(payload);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+};
+
+function dropPaths(items) {
+  if (!Array.isArray(items)) return [];
+  return items.flatMap(file => {
+    try {
+      const path = webUtils.getPathForFile(file);
+      return path ? [path] : [];
+    } catch { return []; }
+  });
+}
+
+contextBridge.exposeInMainWorld('flycode', {
+  settings: invoke('settings:get'),
+  updateSettings: invoke('settings:update'),
+  captureTarget: invoke('capture:target'),
+  suspendCaptureShortcut: invoke('capture:suspend-shortcut'),
+  captureDesktop: invoke('capture:start'),
+  openCaptureFolder: invoke('capture:folder'),
+  clearCaptureFolder: invoke('capture:clear'),
+  onCaptureResult: callback => subscribe('capture:result', callback),
+  workspace: invoke('workspace:get'),
+  onWorkspace: callback => subscribe('workspace:changed', callback),
+  openProject: invoke('projects:open'),
+  chooseProject: invoke('projects:choose'),
+  saveProject: invoke('projects:save'),
+  revealProject: invoke('projects:reveal'),
+  refreshAgents: invoke('agents:refresh'),
+  agentHelp: invoke('agents:help'),
+  start: invoke('session:start'),
+  importSession: invoke('session:import'),
+  nativeHistory: invoke('session:history'),
+  resumeHistory: invoke('session:resume-history'),
+  editSession: invoke('session:edit'),
+  removeSession: invoke('session:remove'),
+  stop: invoke('terminal:stop'),
+  attach: invoke('terminal:attach'),
+  terminalDraft: invoke('terminal:draft'),
+  draftApplied: invoke('terminal:draft-applied'),
+  openTerminalLink: invoke('terminal:open-link'),
+  capture: invoke('terminal:capture'),
+  files: {
+    trackDirty: count => ipcRenderer.send('files:dirty-count', count),
+    list: invoke('files:list'),
+    read: invoke('files:read'),
+    save: invoke('files:save'),
+    create: invoke('files:create'),
+    rename: invoke('files:rename'),
+    transfer: invoke('files:transfer'),
+    trash: invoke('files:trash'),
+    reveal: invoke('files:reveal'),
+    resolve: invoke('files:resolve'),
+    open: invoke('files:open'),
+    clipboard: invoke('files:clipboard'),
+    writeClipboard: invoke('files:write-clipboard'),
+    importDrop: (input, items) => invoke('files:import')({ ...input, paths: dropPaths(items) }),
+    dropPaths,
+  },
+  onData: callback => subscribe('terminal:data', callback),
+  write: (id, data) => ipcRenderer.send('terminal:write', { id, data }),
+  resize: (id, cols, rows) => ipcRenderer.send('terminal:size', { id, cols, rows }),
+  notes: invoke('memory:list'),
+  saveNote: invoke('memory:save'),
+  removeNote: invoke('memory:remove'),
+  onMemoryChanged: callback => subscribe('memory:changed', callback),
+  memory: {
+    universe: invoke('memory:universe'),
+    universeForProject: (projectId, filters) => invoke('memory:project-universe')({ projectId, filters }),
+    callForProject: (projectId, method, input) => invoke('memory:project-call')({ projectId, method, input }),
+    listProjects: invoke('memory:projects'),
+    relinkProject: invoke('memory:relink-project'),
+    search: invoke('memory:search'),
+    get: invoke('memory:get'),
+    store: invoke('memory:store'),
+    update: invoke('memory:update'),
+    forget: invoke('memory:forget'),
+    calls: invoke('memory:calls'),
+    serviceStatus: invoke('memory:service-status'),
+    startService: invoke('memory:start-service'),
+    stopService: invoke('memory:stop-service'),
+    configureClient: invoke('memory:configure-client'),
+    configSnippet: invoke('memory:config-snippet'),
+    rules: invoke('memory:rules'),
+    installRules: (client, locale, projectPath) => invoke('memory:install-rules')({ client, locale, projectPath }),
+    backup: invoke('memory:backup'),
+    restoreBackup: invoke('memory:restore'),
+  },
+  context: invoke('context:get'),
+  copy: invoke('util:copy'),
+});

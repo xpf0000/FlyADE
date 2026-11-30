@@ -1,0 +1,74 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { Workspace } from '../desktop/workspace.mjs';
+import { agentCommand, findCodexSession } from '../desktop/agents.mjs';
+
+test('projects, notes and native session metadata survive reopening', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'flycode-test-'));
+  try {
+    const root = mkdirSync(join(dir, '项目 with spaces'), { recursive: true });
+    const other = mkdirSync(join(dir, 'other'), { recursive: true });
+    symlinkSync(root, join(dir, 'alias'));
+    const file = join(dir, 'workspace.sqlite');
+    let db = new Workspace(file);
+    const project = db.saveProject({ path: root, name: '项目', version: 'V2', description: '入口是 app' });
+    const second = db.saveProject({ path: other, name: 'Other', description: '详细的其他项目说明' });
+    assert.throws(() => db.saveProject({ path: join(dir, 'alias') }), /已经添加/);
+    db.saveNote({ scope: 'project', projectId: project.id, title: '约定', body: '项目内部' });
+    db.saveNote({ scope: 'project', projectId: second.id, title: '隔离', body: '其他项目隐私' });
+    db.saveNote({ scope: 'global', title: '偏好', body: '全局约定' });
+    const session = db.createSession(project.id, 'codex', '我的任务');
+    db.updateSession(session.id, { nativeId: '12345678-1234-4234-8234-123456789abc', attention: 1, userStopped: true });
+    db.close();
+
+    db = new Workspace(file);
+    const context = db.context(project.id).text;
+    assert.match(context, /入口是 app/);
+    assert.match(context, /项目内部/);
+    assert.match(context, /全局约定/);
+    assert.doesNotMatch(context, /其他项目隐私|详细的其他项目说明/);
+    assert.match(context, /Other/);
+    assert.equal(db.session(session.id).attention, true);
+    assert.equal(db.session(session.id).userStopped, true);
+    assert.equal(db.session(session.id).nativeId, '12345678-1234-4234-8234-123456789abc');
+    db.close();
+  } finally {
+    rmSync(dir, { force: true, recursive: true });
+  }
+});
+
+test('agent launch and resume use explicit arguments and preserve prompt text', () => {
+  const id = '12345678-1234-4234-8234-123456789abc';
+  const prompt = '-text; $(example)\n中文';
+  assert.deepEqual(agentCommand('codex', { prompt }).args, ['--no-alt-screen', '--', prompt]);
+  assert.deepEqual(agentCommand('codex', { nativeId: id }).args, ['resume', '--no-alt-screen', id]);
+  assert.deepEqual(agentCommand('claude', { newId: id, prompt }).args, ['--session-id', id, '--', prompt]);
+  assert.deepEqual(agentCommand('claude', { nativeId: id }).args, ['--resume', id]);
+  assert.throws(() => agentCommand('codex', { nativeId: '--last' }), /会话 ID/);
+});
+
+test('Codex records can only be associated with the launching project and time', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'flycode-codex-'));
+  try {
+    const date = new Date();
+    const folder = join(home, 'sessions', String(date.getFullYear()), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0'));
+    mkdirSync(folder, { recursive: true });
+    const expected = '12345678-1234-4234-8234-123456789abc';
+    const records = [
+      { id: expected, cwd: '/project', originator: 'FlyCode', timestamp: date.toISOString() },
+      { id: 'aa345678-1234-4234-8234-123456789abc', cwd: '/project', originator: 'codex-tui', timestamp: date.toISOString() },
+      { id: 'bb345678-1234-4234-8234-123456789abc', cwd: '/other', originator: 'FlyCode', timestamp: date.toISOString() },
+      { id: 'cc345678-1234-4234-8234-123456789abc', cwd: '/project', originator: 'FlyCode', timestamp: new Date(+date - 2_000).toISOString() },
+    ];
+    for (const payload of records) {
+      writeFileSync(join(folder, `rollout-${payload.id}.jsonl`), JSON.stringify({ type: 'session_meta', payload }) + '\n');
+    }
+    assert.equal(await findCodexSession(home, '/project', +date), expected);
+    assert.equal(await findCodexSession(home, '/missing', +date), null);
+  } finally {
+    rmSync(home, { force: true, recursive: true });
+  }
+});
