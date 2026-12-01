@@ -202,7 +202,7 @@ try {
   dialog = page.getByRole('dialog', { name: 'Settings' });
   await dialog.waitFor();
   const restored = await page.evaluate(() => window.flycode.settings());
-  assert.deepEqual(restored, { language: 'en', theme: 'dark', terminalTheme: 'dark', shortcut: 'Control+Alt+Shift+8' });
+  assert.deepEqual(restored, { language: 'en', theme: 'dark', terminalTheme: 'dark', shortcut: 'Control+Alt+Shift+8', attentionSound: true });
   assert.equal(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+Shift+8')), true);
   const clear = dialog.getByRole('button', { name: 'Clear shortcut', exact: true });
   await clear.click();

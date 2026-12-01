@@ -198,7 +198,7 @@ class MemoryService {
 
   legacyRemove(id, projectPath) { return this.legacy.remove(id, projectPath); }
 
-  contextNotes(projectPath, scopeLabel) { return this.legacy.contextNotes(projectPath, scopeLabel); }
+  contextNotes(projectPath, selection) { return this.legacy.contextNotes(projectPath, selection); }
 
   close() {
     this.closing ??= (async () => {

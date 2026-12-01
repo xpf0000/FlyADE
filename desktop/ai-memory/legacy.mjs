@@ -105,7 +105,7 @@ export class LegacyMemory {
     if (path) refs.unshift({ scope: projectScope(path), project });
     const jobs = await Promise.all(refs.map(async ref => {
       const results = await this.#preview(ref.project, ref.scope);
-      return results.map(hit => ({ ...ref, id: hit.id, hit }));
+      return results.map(hit => ({ ...ref, id: hit.id }));
     }));
     return jobs.flat();
   }
@@ -121,18 +121,14 @@ export class LegacyMemory {
     return notes;
   }
 
-  async contextNotes(path, scopeLabel = scope => scope === 'global' ? '全局' : '项目') {
-    const jobs = (await this.#jobs(path)).sort((a, b) => Number(b.hit.pinned) - Number(a.hit.pinned));
+  async contextNotes(path, { projectMemoryIds = [], globalMemoryIds = [] } = {}) {
+    const selected = { project: new Set(projectMemoryIds), global: new Set(globalMemoryIds) };
+    if (!selected.project.size && !selected.global.size) return [];
     const notes = [];
-    let remaining = 4200;
-    for (const job of jobs) {
-      if (remaining <= 0) break;
+    for (const job of await this.#jobs(path)) {
+      if (!selected[job.scope.scope].has(job.id)) continue;
       const note = await this.#read(job);
-      if (!note) continue;
-      const block = `- [${scopeLabel(note.scope)}] ${note.title}\n  ${note.body}`;
-      if (block.length > remaining) continue;
-      remaining -= block.length;
-      notes.push(note);
+      if (note) notes.push(note);
     }
     return notes;
   }

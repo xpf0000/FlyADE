@@ -58,6 +58,10 @@ test('SQLite notes migrate with original IDs and dates, including unavailable pr
   assert.deepEqual((await memory.legacyList(project.path)).project.map(({ projectId, ...record }) => record), [
     { id: note.id, scope: 'project', title: note.title, body: note.body, pinned: true, updatedAt: note.updatedAt },
   ]);
+  const global = await memory.call('store', draft());
+  assert.deepEqual(await memory.contextNotes(project.path, {}), []);
+  assert.deepEqual((await memory.contextNotes(project.path, { projectMemoryIds: [note.id, global.data.id] })).map(record => record.id), [note.id]);
+  assert.deepEqual((await memory.contextNotes(project.path, { globalMemoryIds: [global.data.id, note.id] })).map(record => record.id), [global.data.id]);
   await memory.legacyRemove(note.id, project.path);
   await memory.close();
   const restarted = await open({ legacyDb: db });

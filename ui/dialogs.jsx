@@ -93,7 +93,29 @@ export function WorktreeOption({ required, change }) {
   </div>;
 }
 
-export function LaunchDialog({ project, agents, initialAgent, handoff, context, close, start, help, install, activeInstall, checkingInstall, openInstallation, worktreeRequired }) {
+function ContextPreview({ context, options, standalone = false }) {
+  const { projects, notes, selection, toggle } = options;
+  const groups = [
+    { key: 'relatedProjectIds', label: '关联项目', items: projects.map(({ id, name, path }) => ({ id, title: name, path })) },
+    { key: 'projectMemoryIds', label: '项目记忆', items: notes.project },
+    { key: 'globalMemoryIds', label: '全局记忆', items: notes.global },
+  ];
+  return <div className={`context-content${standalone ? ' standalone' : ''}`}>
+    {groups.filter(group => group.items.length).map(({ key, label, items }) => <fieldset className="context-choices" key={key}>
+      <legend>{t(label)}</legend>
+      <div className="context-choice-items">
+        {items.map(item => <label className="check-label" key={item.id}>
+          <input type="checkbox" checked={selection[key].includes(item.id)} onChange={() => toggle(key, item.id)} />
+          <span>{item.title}{item.path && <small>{item.path}</small>}</span>
+        </label>)}
+      </div>
+    </fieldset>)}
+    <pre className="context-preview" aria-busy={!context}>{context?.text ?? t("正在读取项目上下文…")}</pre>
+    {!!context?.omittedNotes.length && <p className="context-skipped" role="status">{t("超出上下文长度的记忆已跳过（{0}）。", context.omittedNotes.join('、'))}</p>}
+  </div>;
+}
+
+export function LaunchDialog({ project, agents, initialAgent, handoff, context, contextOptions, close, start, help, install, activeInstall, checkingInstall, openInstallation, worktreeRequired }) {
   const choices = agents.filter(agent => agent.id !== handoff?.agent);
   const [agentId, setAgent] = useState(initialAgent ?? choices.find(agent => agent.available)?.id ?? choices[0]?.id);
   const initial = handoff ? t("继续下面的工作。先检查交接里提到的文件和当前状态，再决定下一步。\n\n") : '';
@@ -146,10 +168,10 @@ export function LaunchDialog({ project, agents, initialAgent, handoff, context, 
       <div className="context-control">
         <label className="check-label"><input type="checkbox" checked={includeContext} onChange={event => setIncludeContext(event.target.checked)} />{usesDraft ? t("将项目上下文加入草稿") : t("随首条消息发送项目上下文")}</label>
         <button type="button" className="text-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-          {t("预览")} <ChevronDown size={14} /></button>
+          {t("选择并预览")} <ChevronDown size={14} /></button>
       </div>
       {usesDraft && <p className="mode-description">{t("打开后可在终端粘贴任务草稿，并检查和发送。")}</p>}
-      {expanded && <pre className="context-preview">{context?.text ?? t("正在读取项目上下文…")}</pre>}
+      {expanded && <ContextPreview context={context} options={contextOptions} />}
     </Form>
   </Modal>;
 }
@@ -162,7 +184,7 @@ export function NoteDialog({ scope, project, note, close, save, remove }) {
       <label>{t("记忆标题")}<input name="title" required autoFocus defaultValue={note?.title} maxLength={90} placeholder={t("例如 测试环境的启动方式")} /></label>
       <label>{t("记忆内容")}<textarea name="body" required defaultValue={note?.body} rows={6} maxLength={1800}
         placeholder={t("写下可以复用的规则、决策或操作步骤。")} /></label>
-      <label className="check-label"><input type="checkbox" name="pinned" defaultChecked={note?.pinned} /><Pin size={15} /> {t("优先放入上下文")}</label>
+      <label className="check-label"><input type="checkbox" name="pinned" defaultChecked={note?.pinned} /><Pin size={15} /> {t("置顶记忆")}</label>
     </Form>
   </Modal>;
 }
@@ -180,13 +202,14 @@ export function ImportDialog({ session, agents, close, save }) {
   </Modal>;
 }
 
-export function PreviewDialog({ context, project, close, copy }) {
-  const [copied, setCopied] = useState(false);
+export function PreviewDialog({ context, contextOptions, project, close, copy }) {
+  const [copiedText, setCopiedText] = useState(null);
+  const copied = copiedText === context?.text;
   return <Modal title={t("项目上下文")} subtitle={project.name} close={close}>
-    <pre className="context-preview standalone">{context?.text ?? t("正在读取…")}</pre>
+    <ContextPreview context={context} options={contextOptions} standalone />
     <div className="modal-actions">
       <button type="button" className="button primary" disabled={!context} onClick={async () => {
-        await copy(context.text); setCopied(true);
+        await copy(context.text); setCopiedText(context.text);
       }}>{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? t("已复制") : t("复制上下文")}</button>
     </div>
   </Modal>;

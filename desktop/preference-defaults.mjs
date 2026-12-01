@@ -1,3 +1,3 @@
 export const defaultPreferences = Object.freeze({
-  language: 'zh', theme: 'light', terminalTheme: 'dark', shortcut: '',
+  language: 'zh', theme: 'light', terminalTheme: 'dark', shortcut: '', attentionSound: true,
 });

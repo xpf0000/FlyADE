@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import {
   ArrowRight, ArrowUpRight, Bell, BookOpen, Braces, Camera, ChevronRight, CircleAlert, CircleDot,
   Clock3, Code2, Command, Download, Folder, FolderOpen, FolderPlus, GitBranch, History, Monitor, MoreHorizontal, PanelRight,
-  Pin, Plus, Power, RefreshCw, Settings2, Sparkles, Terminal, X, Zap,
+  Pin, Plus, Power, RefreshCw, Settings2, Sparkles, Terminal, Volume2, VolumeX, X, Zap,
 } from 'lucide-react';
 import { ImportDialog, InstallEnvironmentDialog, LaunchDialog, Modal, NoteDialog, PreviewDialog, ProjectDialog, SimpleDialog, WorktreeOption } from './dialogs.jsx';
 import { HistoryDialog } from './history.jsx';
@@ -29,6 +29,7 @@ const agentDefaults = [
   { id: 'claude', label: 'Claude Code', available: false },
 ];
 const empty = { projects: [], sessions: [], terminals: [], agents: [] };
+const emptyContextSelection = { relatedProjectIds: [], projectMemoryIds: [], globalMemoryIds: [] };
 const memoryAgentIds = ['codex', 'claude', 'kimi', 'opencode', 'copilot', 'antigravity', 'zcode', 'muse', 'pi', 'kiro'];
 const memoryErrors = {
   memory_mcp_start_failed: '无法启动 MCP 服务。', memory_mcp_port_in_use: 'MCP 端口已被占用。',
@@ -252,7 +253,7 @@ function ProjectHome({ project, agents, sessions, terminals, launch, shell, edit
   </div>;
 }
 
-function Inspector({ project, notes, mode, setMode, scope, changeScope, attention, addNote, editNote, preview, open, close }) {
+function Inspector({ project, notes, mode, setMode, scope, changeScope, attention, attentionSound, toggleAttentionSound, addNote, editNote, preview, open, close }) {
   const list = notes[scope] ?? [];
   return <aside className="inspector" aria-label={t("工作台侧栏")}>
     <div className="inspector-tabs">
@@ -263,7 +264,7 @@ function Inspector({ project, notes, mode, setMode, scope, changeScope, attentio
     {mode === 'context' ? <div className="inspector-body inspector-context">
       {project && <div className="context-block">
         <div className="panel-title"><span className="panel-icon"><GitBranch size={15} /></span><h3>{t("项目上下文")}</h3></div>
-        <p>{t("把项目说明和共享记忆一起交给 Agent。")}</p>
+        <p>{t("可为 Agent 选入关联项目和共享记忆。")}</p>
         <button className="button secondary full" onClick={preview}>{t("预览上下文")} <ArrowUpRight size={15} /></button>
       </div>}
       <div className="memory-block">
@@ -278,7 +279,12 @@ function Inspector({ project, notes, mode, setMode, scope, changeScope, attentio
         </button>)}</div></ScrollArea> : <div className="empty-memory"><p>{scope === 'project' ? t("还没有项目记忆") : t("还没有全局记忆")}</p><small>{t("记下以后还会用到的规则或决定。")}</small></div>}
       </div>
     </div> : <div className="inspector-body">
-      <div className="panel-title"><span className="panel-icon"><Bell size={15} /></span><h3>{t("需要你关注")}</h3></div>
+      <div className="panel-title">
+        <span className="panel-icon"><Bell size={15} /></span><h3>{t("需要你关注")}</h3>
+        <IconButton label={t("关注提示音")} aria-pressed={attentionSound} disabled={!api} onClick={toggleAttentionSound}>
+          {attentionSound ? <Volume2 size={16} /> : <VolumeX size={16} />}
+        </IconButton>
+      </div>
       {attention.length ? <div className="attention-list">{attention.map(item => <button type="button" key={item.id} onClick={() => open(item)}>
         <i className="status-dot orange" /><span><strong className="truncate">{item.title}</strong><small>{item.projectName} · {t(item.reason)}</small></span><ArrowRight size={15} />
       </button>)}</div> : <div className="empty-memory"><p>{t("目前没有待处理会话")}</p><small>{t("支持的 Agent 会自动报告审批、回复和本轮完成等动态。你也可以手动标为等我。")}</small></div>}
@@ -341,7 +347,8 @@ function App({ initialSettings }) {
   const [mode, setMode] = useState('context');
   const [requestedScope, changeScope] = useState('project');
   const [memory, setMemory] = useState({ projectId: null, project: [], global: [] });
-  const [context, setContext] = useState(null);
+  const [contextResult, setContextResult] = useState(null);
+  const [contextSelections, setContextSelections] = useState({});
   const [modal, setModal] = useState(null);
   const [checkingInstall, setCheckingInstall] = useState(null);
   const [installProblems, setInstallProblems] = useState(null);
@@ -453,6 +460,9 @@ function App({ initialSettings }) {
   const canQuickSetup = configuredClients && (setupRetry || agents.some(agent => agent.available && memoryAgentIds.includes(agent.id) && !configuredClients.includes(agent.id)));
   const mcpLabel = t(memoryService?.running ? 'MCP 运行中' : memoryService ? 'MCP 已停止' : 'MCP 正在读取');
   const activeId = project?.id;
+  const contextSelection = contextSelections[activeId] ?? emptyContextSelection;
+  const context = contextResult?.modal === modal && contextResult.projectId === activeId && contextResult.selection === contextSelection
+    && contextResult.language === settings.language && contextResult.memoryVersion === memoryVersion ? contextResult.value : null;
   const worktreeRequired = Boolean(project && data.terminals.some(item => item.running && (item.projectId === activeId || (!item.installation && item.cwd === project.path))));
   const installations = data.terminals.filter(item => item.installation);
   const activeInstall = installations.find(item => ['running', 'checking'].includes(item.installation.status));
@@ -518,13 +528,22 @@ function App({ initialSettings }) {
   }, [activeId, painted, memoryVersion]);
 
   useEffect(() => {
-    if (!modal || !['launch', 'handoff', 'preview'].includes(modal.kind) || !project) return;
+    if (!modal || !['launch', 'handoff', 'preview'].includes(modal.kind) || !activeId) return;
     let current = true;
-    setContext(null);
-    api.context(project.id).then(value => { if (current) setContext(value); })
+    api.context(activeId, contextSelection).then(value => {
+      if (current) setContextResult({ value, modal, projectId: activeId, selection: contextSelection, language: settings.language, memoryVersion });
+    })
       .catch(error => { if (current) showNotice(error.message, true); });
     return () => { current = false; };
-  }, [modal, activeId, settings.language, memoryVersion]);
+  }, [modal, activeId, contextSelection, settings.language, memoryVersion]);
+
+  function toggleContextItem(key, id) {
+    setContextSelections(previous => {
+      const selection = previous[activeId] ?? emptyContextSelection;
+      const ids = selection[key];
+      return { ...previous, [activeId]: { ...selection, [key]: ids.includes(id) ? ids.filter(item => item !== id) : [...ids, id] } };
+    });
+  }
 
   function closeModal() { setModal(null); }
 
@@ -636,8 +655,19 @@ function App({ initialSettings }) {
   }, [project, modal, running, filesScope]);
 
   async function start(input) {
-    const id = await api.start({ ...input, projectId: input.projectId ?? activeId });
-    showTerminal({ id, projectId: input.projectId ?? activeId });
+    const projectId = input.projectId ?? activeId;
+    const selection = contextSelections[projectId] ?? emptyContextSelection;
+    const includeContext = input.includeContext && input.prompt?.trim();
+    const id = await api.start({ ...input, projectId, contextSelection: includeContext ? selection : undefined });
+    if (includeContext && selection !== emptyContextSelection) {
+      setContextSelections(previous => {
+        if (previous[projectId] !== selection) return previous;
+        const next = { ...previous };
+        delete next[projectId];
+        return next;
+      });
+    }
+    showTerminal({ id, projectId });
     closeModal();
   }
 
@@ -694,6 +724,10 @@ function App({ initialSettings }) {
   const launchModal = modal?.kind === 'launch' || modal?.kind === 'handoff';
   const variants = terminals.filter(item => item.running || item.id === selectedTerminal?.id || item.id === secondary?.id);
   const currentModal = modal?.kind;
+  const contextOptions = (launchModal || currentModal === 'preview') ? {
+    projects: data.projects.filter(item => item.id !== activeId && item.available),
+    notes, selection: contextSelection, toggle: toggleContextItem,
+  } : null;
   const fileLocation = fileLocations.get(filesScope);
   const filesRoot = fileLocation ? { id: filesScope, name: t(fileLocation.rootLabel ?? fileLocation.label) } : project;
 
@@ -749,7 +783,8 @@ function App({ initialSettings }) {
       </main>
       <div className={panel ? 'inspector-wrap panel-open' : 'inspector-wrap'}>
         <Inspector project={project} notes={notes} mode={mode} setMode={setMode} scope={scope} changeScope={changeScope}
-          attention={attention} addNote={() => setModal({ kind: 'note', scope })} editNote={note => setModal({ kind: 'note', scope, note })}
+          attention={attention} attentionSound={settings.attentionSound} toggleAttentionSound={() => run(() => saveSettings({ attentionSound: !settings.attentionSound }))}
+          addNote={() => setModal({ kind: 'note', scope })} editNote={note => setModal({ kind: 'note', scope, note })}
           preview={() => setModal({ kind: 'preview' })} open={onAttention} close={() => showPanel(false)} />
       </div>
     </div>
@@ -791,7 +826,7 @@ function App({ initialSettings }) {
         closeModal();
       }} />}
     {launchModal && project && <LaunchDialog project={project} agents={agents} initialAgent={modal.preferred ?? (modal.session && agents.find(agent => agent.available && agent.id !== modal.session.agent)?.id)}
-      handoff={modal.session} context={context} close={closeModal} start={start} help={id => run(() => api.agentHelp(id))}
+      handoff={modal.session} context={context} contextOptions={contextOptions} close={closeModal} start={start} help={id => run(() => api.agentHelp(id))}
       install={installAgent} activeInstall={activeInstall} checkingInstall={checkingInstall} openInstallation={openInstallation} worktreeRequired={worktreeRequired} />}
     {currentModal === 'shell' && project && <SimpleDialog title={t('打开终端')} subtitle={project.name} action={t('启动终端')} close={closeModal}
       save={data => start({ agent: 'shell', worktree: worktreeRequired || data.has('worktree') })}>
@@ -814,7 +849,7 @@ function App({ initialSettings }) {
         closeModal();
         showNotice(t("已删除共享记忆。"));
       }} /> }
-    {currentModal === 'preview' && project && <PreviewDialog project={project} context={context} close={closeModal} copy={api.copy} />}
+    {currentModal === 'preview' && project && <PreviewDialog project={project} context={context} contextOptions={contextOptions} close={closeModal} copy={api.copy} />}
     {currentModal === 'import' && <ImportDialog agents={agents} session={modal.session} close={closeModal} save={async input => {
       await api.importSession({ ...input, projectId: modal.session?.projectId ?? activeId });
       closeModal();

@@ -221,7 +221,6 @@
 .memory-operations-tools ul { display: flex; flex-wrap: wrap; list-style: none; gap: 5px; padding: 0; margin: 7px 0 0; }
 .memory-operations-tools li { padding: 4px 6px; background: var(--rail); border-radius: 5px; }
 .memory-backup-receipt { padding: 10px 12px; background: var(--canvas); border: 1px solid var(--line); border-radius: var(--memory-radius); }
-.memory-call-filters { display: flex; justify-content: flex-end; }
 .memory-calls-table { border: 1px solid var(--line); border-radius: var(--memory-radius); overflow: auto; }
 .memory-calls-labels, .memory-call summary {
   display: grid; grid-template-columns: minmax(112px, 1.1fr) minmax(143px, 1.45fr) minmax(64px, 1fr) minmax(61px, .68fr) 65px 45px;

@@ -164,7 +164,6 @@ export function Calls({ api, locale, t, notify }) {
   const [rows, setRows] = useState([]);
   const [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [outcome, setOutcome] = useState('');
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -173,22 +172,16 @@ export function Calls({ api, locale, t, notify }) {
     }).catch(failure => { if (active) notify(t(failure.message || 'unavailable'), true); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [api, refresh, notify, t]);
-  const statuses = [...new Set(rows.map(row => row.outcome))];
-  const filtered = outcome ? rows.filter(row => row.outcome === outcome) : rows;
-
   return <div className="memory-operation">
     <SectionHeading icon={Activity} title={t('activity')} description={t('callsHelp')}>
       <button type="button" className="memory-button" disabled={loading} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={16} />{t('refresh')}</button>
     </SectionHeading>
-    <div className="memory-call-filters"><select aria-label={t('outcome')} value={outcome} onChange={event => setOutcome(event.target.value)}>
-      <option value="">{t('allOutcomes')}</option>{statuses.map(status => <option key={status} value={status}>{t(status)}</option>)}
-    </select></div>
     <div className="memory-calls-table" aria-busy={loading}>
-      {!filtered.length && <p className="memory-empty">{t(loading ? 'loading' : 'noCalls')}</p>}
-      {!!filtered.length && <div className="memory-calls-labels" aria-hidden="true">
+      {!rows.length && <p className="memory-empty">{t(loading ? 'loading' : 'noCalls')}</p>}
+      {!!rows.length && <div className="memory-calls-labels" aria-hidden="true">
         {['time', 'operation', 'client', 'outcome', 'duration', 'hits'].map(key => <span key={key}>{t(key)}</span>)}
       </div>}
-      {filtered.map(row => <details className="memory-call" key={row.call_id}>
+      {rows.map(row => <details className="memory-call" key={row.call_id}>
         <summary><time dateTime={row.time}>{displayDate(row.time, locale)}</time><code title={row.tool}>{row.tool}</code><span>{row.client?.name || '—'}</span>
           <span className={`memory-call-outcome ${row.outcome}`}>{t(row.outcome)}</span><span>{row.duration_ms === undefined ? '—' : `${row.duration_ms} ms`}</span><span>{row.hit_count ?? '—'}</span></summary>
         <div className="memory-call-detail">

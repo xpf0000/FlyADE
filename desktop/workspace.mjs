@@ -30,6 +30,10 @@ function text(value, limit) {
   return typeof value === 'string' ? Array.from(value.trim()).slice(0, limit).join('') : '';
 }
 
+function projectContextDetails(project, t, cwd = project.path) {
+  return [t('工作目录：{0}', cwd), project.kind && t('类型：{0}', t(project.kind)), project.description].filter(Boolean);
+}
+
 export function validNativeId(id) {
   return typeof id === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id);
 }
@@ -208,29 +212,34 @@ export class Workspace {
     this.db.prepare('DELETE FROM notes WHERE id = ?').run(id);
   }
 
-  context(projectId, memoryNotes = [...this.notes(projectId), ...this.notes()], t = defaultTranslation, cwd) {
+  context(projectId, { memoryNotes = [], relatedProjectIds = [] } = {}, t = defaultTranslation, cwd) {
     const project = this.project(projectId);
     const candidates = [...memoryNotes].sort((a, b) => Number(b.pinned) - Number(a.pinned));
     const parts = [
       t('# 当前项目：{0}{1}', project.name, project.version ? ` · ${project.version}` : ''),
-      t('工作目录：{0}', cwd ?? project.path),
-      project.kind ? t('类型：{0}', t(project.kind)) : null,
-      project.description,
-    ].filter(Boolean);
-    const directory = this.projects().filter(item => item.id !== projectId && isAvailable(item.path)).slice(0, 20)
-      .map(item => `- ${item.name}${item.version ? ` · ${item.version}` : ''}${item.kind ? `（${item.kind}）` : ''}`);
-    if (directory.length) parts.push(t('## 本地项目索引\n{0}', directory.join('\n')));
+      ...projectContextDetails(project, t, cwd),
+    ];
+    if (relatedProjectIds.length) {
+      const selected = new Set(relatedProjectIds);
+      const related = this.projects().filter(item => item.id !== projectId && selected.has(item.id) && isAvailable(item.path))
+        .map(item => [`### ${item.name}${item.version ? ` · ${item.version}` : ''}`, ...projectContextDetails(item, t)].join('\n\n'));
+      if (related.length) parts.push(t('## 关联项目\n\n{0}', related.join('\n\n')));
+    }
     const used = [];
     const notes = [];
+    const omittedNotes = [];
     let remaining = 4200;
     for (const note of candidates) {
       const block = `- [${t(note.scope === 'global' ? '全局' : '项目')}] ${note.title}\n  ${note.body}`;
-      if (block.length > remaining) continue;
+      if (block.length > remaining) {
+        omittedNotes.push(note.title);
+        continue;
+      }
       remaining -= block.length;
       used.push({ id: note.id, title: note.title, scope: note.scope });
       notes.push(block);
     }
     if (notes.length) parts.push(t('## 共享记忆\n{0}', notes.join('\n')));
-    return { text: parts.join('\n\n'), notes: used };
+    return { text: parts.join('\n\n'), notes: used, omittedNotes };
   }
 }

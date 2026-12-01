@@ -108,6 +108,6 @@ contextBridge.exposeInMainWorld('flycode', {
     backup: invoke('memory:backup'),
     restoreBackup: invoke('memory:restore'),
   },
-  context: invoke('context:get'),
+  context: (projectId, selection) => invoke('context:get')({ projectId, selection }),
   copy: invoke('util:copy'),
 });

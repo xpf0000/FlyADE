@@ -8,6 +8,7 @@ const valid = {
   theme: value => themes.includes(value),
   terminalTheme: value => themes.includes(value),
   shortcut: value => typeof value === 'string' && value.length <= 100,
+  attentionSound: value => typeof value === 'boolean',
 };
 
 export function systemLanguage(locales) {

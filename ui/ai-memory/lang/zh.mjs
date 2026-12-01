@@ -41,7 +41,7 @@ export default {
   configPath: '配置文件', ready: '运行中', stopped: '已停止', tools: '工具', endpoint: '本机地址',
   serviceHelp: '通过 HTTP MCP 向本机 Agent 提供记忆工具。', start: '启动服务', stop: '停止服务',
   time: '时间', operation: '操作', client: '客户端', outcome: '结果', duration: '耗时', hits: '命中数',
-  noCalls: '暂无 MCP 调用记录。', callsHelp: '调用记录省略记忆正文。', allOutcomes: '所有结果',
+  noCalls: '暂无 MCP 调用记录。', callsHelp: '调用记录省略记忆正文。',
   request: '请求', response: '响应', success: '成功', conflict: '冲突', failed: '失败',
   partial: '部分完成', unknown: '未知', running: '运行中', busy: '繁忙', deleted: '已删除',
   already_deleted: '已删除', cancelled: '已取消', disabled: '已禁用',

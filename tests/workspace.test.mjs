@@ -48,10 +48,17 @@ test('projects, notes and native session metadata survive reopening', () => {
     db = new Workspace(file);
     const context = db.context(project.id).text;
     assert.match(context, /入口是 app/);
-    assert.match(context, /项目内部/);
-    assert.match(context, /全局约定/);
-    assert.doesNotMatch(context, /其他项目隐私|详细的其他项目说明/);
-    assert.match(context, /Other/);
+    assert.doesNotMatch(context, /项目内部|全局约定|Other|其他项目隐私/);
+    const selected = db.context(project.id, {
+      relatedProjectIds: [project.id, second.id],
+      memoryNotes: db.notes(project.id),
+    }).text;
+    assert.match(selected, /### Other/);
+    assert.ok(selected.includes(other));
+    assert.match(selected, /详细的其他项目说明/);
+    assert.match(selected, /项目内部/);
+    assert.doesNotMatch(selected, /全局约定|其他项目隐私/);
+    assert.equal(db.notes()[0].body, '全局约定');
     assert.equal(db.session(session.id).attention, true);
     assert.equal(db.session(session.id).userStopped, true);
     assert.equal(db.session(session.id).nativeId, '12345678-1234-4234-8234-123456789abc');

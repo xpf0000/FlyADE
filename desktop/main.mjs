@@ -232,6 +232,7 @@ async function boot() {
     } else if (reason !== 'update' || !previous) {
       sessionAlerts.set(id, { reason, sequence: ++alertSequence, managed });
       changed();
+      if (preferences.get().attentionSound) shell.beep();
     }
   }
   const canCaptureTo = id => typeof id === 'string' && terminals.running().some(item => item.id === id && !item.stopping);
@@ -270,10 +271,14 @@ async function boot() {
     return path;
   }
 
-  async function projectContext(projectId, cwd) {
+  async function projectContext(projectId, selection, cwd) {
     const project = db.project(projectId);
-    const notes = await (await getMemory()).contextNotes(project.path, scope => message(scope === 'global' ? '全局' : '项目'));
-    return db.context(projectId, notes, message, cwd);
+    const relatedProjectIds = Array.isArray(selection?.relatedProjectIds) ? selection.relatedProjectIds : [];
+    const projectMemoryIds = Array.isArray(selection?.projectMemoryIds) ? selection.projectMemoryIds : [];
+    const globalMemoryIds = Array.isArray(selection?.globalMemoryIds) ? selection.globalMemoryIds : [];
+    const memoryNotes = projectMemoryIds.length || globalMemoryIds.length
+      ? await (await getMemory()).contextNotes(project.path, { projectMemoryIds, globalMemoryIds }) : [];
+    return db.context(projectId, { relatedProjectIds, memoryNotes }, message, cwd);
   }
 
   function attachedProjectPath(id) {
@@ -419,7 +424,7 @@ async function boot() {
     let draft;
     try {
       const prompt = typeof input.prompt === 'string' ? input.prompt.trim().slice(0, 10000) : '';
-      const context = prompt && input.includeContext ? (await projectContext(projectId, cwd)).text : '';
+      const context = prompt && input.includeContext ? (await projectContext(projectId, input.contextSelection, cwd)).text : '';
       const initialPrompt = context ? message('{0}\n\n## 当前任务\n{1}', context, prompt) : prompt;
       const nativePrompt = nativeId || viaScript ? '' : initialPrompt;
       const spec = agentCommand(agent, {
@@ -738,7 +743,7 @@ async function boot() {
       });
       return response === 1 ? memory.restoreBackup(selected.filePaths[0]) : null;
     },
-    'context:get': projectContext,
+    'context:get': ({ projectId, selection }) => projectContext(projectId, selection),
     'util:copy': value => { if (typeof value === 'string' && value.length <= 6_000_000) clipboard.writeText(value); },
   };
 

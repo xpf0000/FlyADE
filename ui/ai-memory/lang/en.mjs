@@ -41,7 +41,7 @@ export default {
   configPath: 'Config file', ready: 'Running', stopped: 'Stopped', tools: 'Tools', endpoint: 'Local endpoint',
   serviceHelp: 'Expose memory tools to Agents on this computer using MCP over HTTP.', start: 'Start service', stop: 'Stop service',
   time: 'Time', operation: 'Operation', client: 'Client', outcome: 'Outcome', duration: 'Duration', hits: 'Hits',
-  noCalls: 'No MCP calls have been recorded.', callsHelp: 'Usage logs omit memory bodies.', allOutcomes: 'All outcomes',
+  noCalls: 'No MCP calls have been recorded.', callsHelp: 'Usage logs omit memory bodies.',
   request: 'Request', response: 'Response', success: 'Success', conflict: 'Conflict', failed: 'Failed',
   partial: 'Partial', unknown: 'Unknown', running: 'Running', busy: 'Busy', deleted: 'Deleted',
   already_deleted: 'Already deleted', cancelled: 'Cancelled', disabled: 'Disabled',
