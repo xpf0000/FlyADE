@@ -112,11 +112,12 @@ try {
   assert.equal(await readFile(join(captures, 'keep.txt'), 'utf8'), 'untouched');
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('button', { name: 'Open folder', exact: true }).click();
-  for (const label of ['Capture', 'AI Memory', 'Settings', 'Project files', 'Attention']) {
+  for (const label of ['Capture', 'AI Memory', 'Settings', 'Attention']) {
     const action = page.locator('.top-actions').getByRole('button', { name: label, exact: true });
     await action.getByText(label, { exact: true }).waitFor();
     assert.equal(await action.locator('svg').count(), 1);
   }
+  await page.locator('.app-footer').getByRole('button', { name: 'Project files', exact: true }).waitFor();
   if (windows) {
     await app.evaluate((_electron, fixture) => {
       const fs = process.getBuiltinModule('node:fs');

@@ -7,7 +7,6 @@ import {
   Pin, Plus, Power, RefreshCw, Settings2, Sparkles, Terminal, X, Zap,
 } from 'lucide-react';
 import { ImportDialog, InstallEnvironmentDialog, LaunchDialog, Modal, NoteDialog, PreviewDialog, ProjectDialog, SimpleDialog, WorktreeOption } from './dialogs.jsx';
-import { TerminalDeck } from './terminal.jsx';
 import { HistoryDialog } from './history.jsx';
 import { FilesWorkbench } from './files.jsx';
 import { Settings } from './settings.jsx';
@@ -24,6 +23,7 @@ const systemAppearance = matchMedia('(prefers-color-scheme: dark)');
 const resolveTheme = mode => mode === 'system' ? (systemAppearance.matches ? 'dark' : 'light') : mode;
 const systemFolderIcons = { downloads: Download, desktop: Monitor };
 const MemoryCenter = lazy(() => import('./ai-memory/index.jsx'));
+const TerminalDeck = lazy(() => import('./terminal.jsx').then(module => ({ default: module.TerminalDeck })));
 const agentDefaults = [
   { id: 'codex', label: 'Codex', available: false },
   { id: 'claude', label: 'Claude Code', available: false },
@@ -288,32 +288,34 @@ function Inspector({ project, notes, mode, setMode, scope, changeScope, attentio
 
 function AgentsDialog({ agents, close, refresh, help, install, installations, activeInstall, checkingInstall, open }) {
   const [busy, setBusy] = useState(false);
-  return <Modal title={t("本机 Agent")} subtitle={t("启动时使用本机 CLI 和已有登录。")} close={close}>
-    <div className="agents-status">{agents.map(agent => {
-      const failure = agent.probeFailures?.at(-1);
-      const installation = installations.findLast(item => item.installation.agent === agent.id);
-      const active = installation && installation.id === activeInstall?.id;
-      return <div key={agent.id}>
-        <span className={`quick-icon ${agent.id}`}><Glyph name={agent.id} size={18} /></span>
-        <div className="agent-status-text">
-          <strong>{agent.label}</strong>
-          <small>{agent.version || (failure ? t(failure.message, failure.value) : t(agent.problem || "未检测到", agent.command))}</small>
-          {failure && <details className="agent-probe-details">
-            <summary>{t("查看检测详情")}</summary>
-            <code>{agent.path}</code>
-            <ol>{agent.probeFailures.map(({ message, value, output }, index) => <li key={index}>
-              {t(message, value)}{output && <pre>{output}</pre>}
-            </li>)}</ol>
-          </details>}
-        </div>
-        <div className="agent-install-actions">
-          <button type="button" className="text-button" onClick={() => help(agent.id)}>{t("安装说明")} <ArrowUpRight size={14} /></button>
-          {installation && !active && <button type="button" className="text-button" onClick={() => open(installation)}>{t("安装日志")}</button>}
-          <button type="button" className="button secondary" disabled={Boolean(checkingInstall) || Boolean(activeInstall) && !active}
-            onClick={() => active ? open(installation) : install(agent.id)}>{t(checkingInstall === agent.id ? "正在检测…" : active ? "查看安装终端" : "安装")}</button>
-        </div>
-      </div>;
-    })}</div>
+  return <Modal className="agents-modal" title={t("本机 Agent")} subtitle={t("启动时使用本机 CLI 和已有登录。")} close={close}>
+    <ScrollArea className="agents-scroll" label={t("本机 Agent 列表")}>
+      <div className="agents-status">{agents.map(agent => {
+        const failure = agent.probeFailures?.at(-1);
+        const installation = installations.findLast(item => item.installation.agent === agent.id);
+        const active = installation && installation.id === activeInstall?.id;
+        return <div key={agent.id}>
+          <span className={`quick-icon ${agent.id}`}><Glyph name={agent.id} size={18} /></span>
+          <div className="agent-status-text">
+            <strong>{agent.label}</strong>
+            <small>{agent.version || (failure ? t(failure.message, failure.value) : t(agent.problem || "未检测到", agent.command))}</small>
+            {failure && <details className="agent-probe-details">
+              <summary>{t("查看检测详情")}</summary>
+              <code>{agent.path}</code>
+              <ol>{agent.probeFailures.map(({ message, value, output }, index) => <li key={index}>
+                {t(message, value)}{output && <pre>{output}</pre>}
+              </li>)}</ol>
+            </details>}
+          </div>
+          <div className="agent-install-actions">
+            <button type="button" className="text-button" onClick={() => help(agent.id)}>{t("安装说明")} <ArrowUpRight size={14} /></button>
+            {installation && !active && <button type="button" className="text-button" onClick={() => open(installation)}>{t("安装日志")}</button>}
+            <button type="button" className="button secondary" disabled={Boolean(checkingInstall) || Boolean(activeInstall) && !active}
+              onClick={() => active ? open(installation) : install(agent.id)}>{t(checkingInstall === agent.id ? "正在检测…" : active ? "查看安装终端" : "安装")}</button>
+          </div>
+        </div>;
+      })}</div>
+    </ScrollArea>
     <div className="modal-actions"><button type="button" className="button secondary" disabled={busy} onClick={async () => {
       setBusy(true);
       try { await refresh(); } finally { setBusy(false); }
@@ -331,6 +333,7 @@ function App({ initialSettings }) {
   const [setupRetry, setSetupRetry] = useState(false);
   const [data, setData] = useState(empty);
   const [ready, setReady] = useState(false);
+  const [painted, setPainted] = useState(false);
   const [active, setActive] = useState(() => initialValue('flycode.project'));
   const [terminalView, setTerminalView] = useState(() => ({ id: initialValue('flycode.terminal'), split: null }));
   const { id: terminalId, split, output } = terminalView;
@@ -373,7 +376,22 @@ function App({ initialSettings }) {
   }
 
   useEffect(() => {
-    if (!api?.memory) return;
+    if (!ready) return;
+    let afterPaint;
+    const beforePaint = requestAnimationFrame(() => {
+      afterPaint = requestAnimationFrame(() => {
+        api?.workbenchReady();
+        setPainted(true);
+      });
+    });
+    return () => {
+      cancelAnimationFrame(beforePaint);
+      if (afterPaint !== undefined) cancelAnimationFrame(afterPaint);
+    };
+  }, [ready]);
+
+  useEffect(() => {
+    if (!painted || !api?.memory) return;
     let active = true;
     let received = false;
     let revision = 0;
@@ -387,7 +405,7 @@ function App({ initialSettings }) {
     const unsubscribe = api.memory.onServiceChanged(status => { received = true; update(status); });
     api.memory.serviceStatus().then(status => { if (active && !received) update(status); }).catch(() => {});
     return () => { active = false; unsubscribe(); };
-  }, [settings.language]);
+  }, [painted, settings.language]);
 
   async function changeMemoryService(setup = false) {
     if (mcpBusy) return;
@@ -492,12 +510,12 @@ function App({ initialSettings }) {
   }, [primaryDraft, secondaryDraft]);
 
   useEffect(() => {
-    if (!ready || !api) return;
+    if (!painted || !api) return;
     let current = true;
     api.notes(activeId).then(value => { if (current) setMemory({ ...value, projectId: activeId }); })
       .catch(error => { if (current) showNotice(error.message, true); });
     return () => { current = false; };
-  }, [activeId, ready, memoryVersion]);
+  }, [activeId, painted, memoryVersion]);
 
   useEffect(() => {
     if (!modal || !['launch', 'handoff', 'preview'].includes(modal.kind) || !project) return;
@@ -713,7 +731,7 @@ function App({ initialSettings }) {
               reveal={() => run(() => api.revealProject(project.id))} select={chooseSession} menu={setMenu} activeMenu={menu}
               action={action} openHistory={() => setModal({ kind: 'history' })} />
               : <Onboarding add={() => setModal({ kind: 'project' })} openFolder={openFolder} projects={data.projects} change={chooseProject} showAgents={() => setModal({ kind: 'agents' })} />)}
-          {ready && <TerminalDeck terminal={selectedTerminal} other={secondary} variants={variants} theme={terminalAppearance}
+          {ready && variants.length > 0 && <Suspense fallback={selectedTerminal && <div className="loading">{t("正在打开终端…")}</div>}><TerminalDeck terminal={selectedTerminal} other={secondary} variants={variants} theme={terminalAppearance}
             firstPaneId={split?.[0]} labelFor={labelFor} choose={showTerminal}
             setSplit={() => {
               const next = variants.find(item => item.id !== selectedTerminal.id);
@@ -726,7 +744,7 @@ function App({ initialSettings }) {
             onDraftApplied={id => run(() => api.draftApplied(id))}
             notice={showNotice}
             attentionFor={id => data.sessions.find(session => session.id === id)?.attention}
-            markAttention={item => { const session = data.sessions.find(entry => entry.id === item.id); if (session) action('attention', session); }} />}
+            markAttention={item => { const session = data.sessions.find(entry => entry.id === item.id); if (session) action('attention', session); }} /></Suspense>}
         </FilesWorkbench>
       </main>
       <div className={panel ? 'inspector-wrap panel-open' : 'inspector-wrap'}>

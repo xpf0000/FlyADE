@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('flycode', {
   clearCaptureFolder: invoke('capture:clear'),
   onCaptureResult: callback => subscribe('capture:result', callback),
   workspace: invoke('workspace:get'),
+  workbenchReady: () => ipcRenderer.send('workbench:ready'),
   onWorkspace: callback => subscribe('workspace:changed', callback),
   openProject: invoke('projects:open'),
   chooseProject: invoke('projects:choose'),

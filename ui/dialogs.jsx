@@ -2,6 +2,7 @@ import { t } from './i18n.mjs';
 import { useId, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Check, ChevronDown, Copy, FolderOpen, Pin, Terminal, X, Zap } from 'lucide-react';
 import { useModalToastHost } from './toast.jsx';
+import ScrollArea from './scroll-area.jsx';
 
 export function Modal({ title, subtitle, children, close, className = '' }) {
   const dialog = useRef(null);
@@ -19,7 +20,7 @@ export function Modal({ title, subtitle, children, close, className = '' }) {
   </dialog>;
 }
 
-function Form({ children, submit, close, label, disabled, danger, remove, removeLabel = t('删除记忆') }) {
+function Form({ children, submit, close, label, disabled, danger, remove, removeLabel = t('删除记忆'), scrollLabel }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   async function onSubmit(event) {
@@ -32,9 +33,9 @@ function Form({ children, submit, close, label, disabled, danger, remove, remove
     catch (error) { setError(error.message); }
     finally { setBusy(false); }
   }
-  return <form className="modal-form" onSubmit={onSubmit}>
-    {children}
-    {error && <p className="form-error" role="alert">{error}</p>}
+  const fields = <>{children}{error && <p className="form-error" role="alert">{error}</p>}</>;
+  return <form className={scrollLabel ? 'modal-form scroll-form' : 'modal-form'} onSubmit={onSubmit}>
+    {scrollLabel ? <ScrollArea className="launch-scroll" label={scrollLabel}><div className="modal-form-fields">{fields}</div></ScrollArea> : fields}
     <div className="modal-actions">
       {remove && <button type="button" className="text-button danger-text" disabled={busy} onClick={remove}>{removeLabel}</button>}
       <button type="button" className="button quiet" onClick={close}>{t("取消")}</button>
@@ -106,8 +107,8 @@ export function LaunchDialog({ project, agents, initialAgent, handoff, context, 
   const selectedInstall = activeInstall?.installation.agent === agentId;
   const hasPrompt = !!handoff || !!prompt.trim();
   const usesDraft = hasPrompt && selected?.initialPrompt === 'draft';
-  return <Modal title={handoff ? t("交接给另一位 Agent") : t("启动 Agent")} subtitle={project.name} close={close}>
-    <Form label={usesDraft ? t("启动并准备草稿") : hasPrompt ? t("启动并发送") : t("启动会话")} close={close}
+  return <Modal className="launch-modal" title={handoff ? t("交接给另一位 Agent") : t("启动 Agent")} subtitle={project.name} close={close}>
+    <Form label={usesDraft ? t("启动并准备草稿") : hasPrompt ? t("启动并发送") : t("启动会话")} close={close} scrollLabel={t("会话启动选项")}
       disabled={!selected?.available || (handoff && (!outcome.trim() || !next.trim()))}
       submit={data => start({
         agent: agentId, title: data.get('title'), includeContext, yolo: yolo && !!selected?.yolo, worktree: worktreeRequired || data.has('worktree'),

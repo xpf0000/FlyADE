@@ -18,7 +18,7 @@ export default defineConfig({
         handler(level, log);
       },
       output: {
-        codeSplitting: { groups: [{ name: 'terminal', test: /node_modules\/@xterm\/(?:xterm|addon-fit)\// }] },
+        codeSplitting: { groups: [{ name: 'xterm-runtime', test: /node_modules\/@xterm\/(?:xterm|addon-fit)\// }] },
       },
     },
   },

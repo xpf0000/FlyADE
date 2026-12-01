@@ -1,9 +1,10 @@
 import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, screen, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { mkdirSync, mkdtempSync, realpath } from 'node:fs';
+import { rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
+import { promisify } from 'node:util';
 import { Workspace, isAvailable, projectPath, validNativeId } from './workspace.mjs';
 import { agentCommand, agentExecutable, agentLaunch, agents, codexHome, detectAgents, findCodexSession, loginEnvironment, shellCommand, validAgentNativeId } from './agents.mjs';
 import { agentInstallCommand, registerInstalledAgent } from './agent-installers.mjs';
@@ -22,7 +23,9 @@ import { captureFolder, createCaptureController, normalizeCaptureShortcut } from
 import { clipboardFiles, copyFinderFiles } from './finder-clipboard.mjs';
 import { createPreferences } from './preferences.mjs';
 import { loadLocale, translator } from './locales/index.mjs';
-import { createMemoryService } from './ai-memory/index.mjs';
+import { loadWindowState } from './window-state.mjs';
+
+const resolveProjectPath = promisify(process.platform === 'win32' ? realpath.native : realpath);
 
 app.setName('FlyCode');
 if (process.env.FLYCODE_DATA_DIR && isAbsolute(process.env.FLYCODE_DATA_DIR)) {
@@ -40,13 +43,20 @@ if (!app.requestSingleInstanceLock()) {
 async function boot() {
   const dataPath = app.getPath('userData');
   const agentBin = join(dataPath, 'agent-bin');
+  const minimum = { minWidth: 760, minHeight: 600 };
+  const windowStateLoading = loadWindowState(join(dataPath, 'window-state.json'), screen, minimum);
   const assetPath = join(import.meta.dirname, '../assets');
   const db = new Workspace(join(dataPath, 'workspace.sqlite'));
   let window;
   let tray;
-  let env = await loginEnvironment(agentBin);
+  let env;
+  let environmentLoading;
+  let memory;
+  let memoryLoading;
+  let startup;
+  let startupTimer;
   let available = [];
-  let agentRefresh = Promise.resolve();
+  let agentRefresh;
   let activeInstall;
   let preparingInstall = false;
   let quitting = false;
@@ -76,7 +86,9 @@ async function boot() {
     trashItem: path => shell.trashItem(path),
     revealItem: path => shell.showItemInFolder(path),
   });
-  const projectList = () => db.projects().map(project => ({ ...project, available: isAvailable(project.path) }));
+  const projectAvailability = new Map();
+  let availabilityCheck;
+  const projectList = () => db.projects().map(project => ({ ...project, available: projectAvailability.get(project.path) ?? true }));
   const projectHasOpenTerminal = (id, cwd) => {
     const matches = item => item.projectId === id || (item.projectId != null && cwd && item.cwd === cwd);
     return terminals.running().some(matches) || [...preparingSessions.values()].some(matches);
@@ -96,12 +108,41 @@ async function boot() {
   };
   const changed = () => { if (!quitting) send('workspace:changed', snapshot()); };
 
+  function refreshProjectAvailability() {
+    if (quitting || availabilityCheck) return;
+    availabilityCheck = Promise.all(db.projects().map(async ({ path }) => {
+      try { return [path, await resolveProjectPath(path) === path && (await stat(path)).isDirectory()]; }
+      catch { return [path, false]; }
+    })).then(results => {
+      if (quitting) return;
+      const updated = results.some(([path, present]) => (projectAvailability.get(path) ?? true) !== present);
+      projectAvailability.clear();
+      for (const [path, present] of results) projectAvailability.set(path, present);
+      if (updated) changed();
+    }).finally(() => { availabilityCheck = null; });
+  }
+
+  function getEnvironment() {
+    if (env) return Promise.resolve(env);
+    return environmentLoading ??= loginEnvironment(agentBin).then(value => { env = value; return value; })
+      .finally(() => { environmentLoading = null; });
+  }
+
+  function getMemory() {
+    return memoryLoading ??= Promise.all([import('./ai-memory/index.mjs'), getEnvironment()])
+      .then(([{ createMemoryService }, memoryEnv]) => createMemoryService(dataPath, {
+        legacyDb: db, env: memoryEnv, onChange: () => send('memory:changed'),
+        onServiceChange: status => send('memory:service-changed', status),
+      })).then(service => { memory = service; return service; })
+      .catch(error => { memoryLoading = null; throw error; });
+  }
+
   function refreshAgents(reloadEnvironment = true) {
-    agentRefresh = agentRefresh.catch(() => {}).then(async () => {
-      const nextEnv = reloadEnvironment ? await loginEnvironment(agentBin) : env;
+    agentRefresh = (agentRefresh ?? Promise.resolve()).catch(() => {}).then(async () => {
+      const nextEnv = reloadEnvironment && env ? await loginEnvironment(agentBin) : await getEnvironment();
+      if (!quitting) env = nextEnv;
       const nextAgents = await detectAgents(nextEnv);
       if (!quitting) {
-        env = nextEnv;
         available = nextAgents;
         historyCache.clear();
         changed();
@@ -209,12 +250,10 @@ async function boot() {
     },
   });
   const preferences = createPreferences(join(dataPath, 'preferences.json'), value => capture.setShortcut(value), app.getPreferredSystemLanguages());
-  let message = translator(await loadLocale(preferences.get().language));
+  const [locale, windowState] = await Promise.all([loadLocale(preferences.get().language), windowStateLoading]);
+  let message = translator(locale);
   try { capture.setShortcut(preferences.get().shortcut); }
   catch (error) { console.warn('Unable to register saved capture shortcut:', error.message); }
-  const memory = await createMemoryService(dataPath, {
-    legacyDb: db, env, onChange: () => send('memory:changed'), onServiceChange: status => send('memory:service-changed', status),
-  });
 
   function windowBackground() {
     const mode = preferences.get().theme;
@@ -233,7 +272,7 @@ async function boot() {
 
   async function projectContext(projectId, cwd) {
     const project = db.project(projectId);
-    const notes = await memory.contextNotes(project.path, scope => message(scope === 'global' ? '全局' : '项目'));
+    const notes = await (await getMemory()).contextNotes(project.path, scope => message(scope === 'global' ? '全局' : '项目'));
     return db.context(projectId, notes, message, cwd);
   }
 
@@ -307,7 +346,8 @@ async function boot() {
   });
 
   async function startSession(input, historical = null) {
-    if (closingTerminals) throw new Error('FlyCode 正在退出。');
+    await getEnvironment();
+    if (closingTerminals || quitting) throw new Error('FlyCode 正在退出。');
     const { projectId } = input;
     const project = attachedProjectPath(projectId);
     const known = input.id ? db.session(input.id) : historical ? db.linkedNativeSession(projectId, historical.agent, historical.nativeId) : null;
@@ -428,6 +468,7 @@ async function boot() {
     let entry = historyCache.get(projectId);
     if (refresh || !entry || entry.cwd !== cwd || Date.now() - entry.createdAt > 12000) {
       const result = (async () => {
+        await getEnvironment();
         const worktrees = await listProjectWorktrees({ dataPath, projectId, project: cwd });
         const items = [];
         for (const directory of [cwd, ...worktrees.map(item => item.cwd)]) {
@@ -454,7 +495,10 @@ async function boot() {
   }
 
   const handlers = {
-    'workspace:get': snapshot,
+    'workspace:get': () => {
+      if (startup) refreshProjectAvailability();
+      return snapshot();
+    },
     'settings:get': () => preferences.get(),
     'settings:update': async input => {
       const updates = input && typeof input === 'object' ? { ...input } : input;
@@ -487,6 +531,7 @@ async function boot() {
     'projects:open': input => {
       const path = projectPath(input);
       const project = db.projects().find(item => item.path === path) ?? db.saveProject({ path });
+      projectAvailability.set(path, true);
       changed();
       return project;
     },
@@ -499,6 +544,7 @@ async function boot() {
         throw new Error('请先结束此项目中运行的终端，再更换文件夹。');
       }
       const project = db.saveProject(input);
+      refreshProjectAvailability();
       changed();
       return project;
     },
@@ -666,7 +712,7 @@ async function boot() {
     'memory:stop-service': () => memory.stopService(),
     'memory:configured-clients': () => memory.configuredClients(preferences.get().language),
     'memory:quick-setup': async () => {
-      const detected = available.length ? available : await detectAgents(env);
+      const detected = available.length ? available : await (agentRefresh ?? refreshAgents(false));
       return memory.quickSetup(detected.filter(agent => agent.available).map(agent => agent.id), preferences.get().language);
     },
     'memory:configure-client': client => memory.configureClient(client),
@@ -701,6 +747,7 @@ async function boot() {
     ipcMain.handle(channel, async (event, input) => {
       if (!trusted(event)) return { error: message('无法从此窗口执行操作。') };
       try {
+        if (channel.startsWith('memory:')) await getMemory();
         return { value: await handler(input) };
       } catch (error) {
         const problem = error.code?.startsWith('ERR_SQLITE') ? '工作台数据操作失败，请重试。' : error.message;
@@ -708,6 +755,9 @@ async function boot() {
       }
     });
   }
+  ipcMain.on('workbench:ready', event => {
+    if (trusted(event)) startBackground();
+  });
   ipcMain.on('files:dirty-count', (event, payload) => {
     if (!trusted(event) || !Number.isSafeInteger(payload?.total) || payload.total < 0 || !Array.isArray(payload.projects)) return;
     dirtyFiles = payload.total;
@@ -738,13 +788,15 @@ async function boot() {
   }
 
   function createWindow() {
+    const previous = windowState.get();
     window = new BrowserWindow({
       title: 'FlyCode',
       icon: join(assetPath, process.platform === 'win32' ? 'flycode-app.png' : 'flycode-desktop.png'),
       width: 1440,
       height: 940,
-      minWidth: 760,
-      minHeight: 600,
+      ...minimum,
+      ...previous?.bounds,
+      show: false,
       backgroundColor: windowBackground(),
       titleBarStyle: process.platform === 'darwin' ? 'hidden' : 'default',
       trafficLightPosition: { x: 18, y: 20 },
@@ -758,18 +810,26 @@ async function boot() {
     dirtyFiles = 0;
     dirtyProjects.clear();
     captureTarget = null;
-    window.on('focus', changed);
+    windowState.restore(window);
+    windowState.track(window);
+    window.on('focus', () => {
+      if (!startup) return;
+      refreshProjectAvailability();
+      changed();
+    });
     window.on('blur', () => globalShortcut.setSuspended(false));
     window.once('closed', () => capture.abort());
     window.on('close', event => {
       if (quitting) return;
       event.preventDefault();
+      windowState.remember(window);
       window.hide();
     });
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', event => event.preventDefault());
     window.webContents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     void window.loadFile(join(import.meta.dirname, '../dist/index.html'));
+    window.show();
   }
 
   function showWindow() {
@@ -824,6 +884,8 @@ async function boot() {
       db.updateSession(item.id, { endedAt: Date.now(), userStopped: true });
     }
     quitting = true;
+    clearTimeout(startupTimer);
+    if (window && !window.isDestroyed()) windowState.remember(window);
     for (const options of runtimeOptions.values()) options.notifications?.dispose();
     tray?.destroy();
     tray = null;
@@ -831,7 +893,10 @@ async function boot() {
     capture.disposeShortcut();
     nativeTheme.off('updated', refreshWindowBackground);
     event.preventDefault();
-    void memory.close().catch(error => console.error('FlyCode memory shutdown:', error.message)).finally(() => {
+    void Promise.all([
+      windowState.flush(),
+      memoryLoading?.then(service => service.close()).catch(error => console.error('FlyCode memory shutdown:', error.message)),
+    ]).finally(() => {
       db.close();
       app.quit();
     });
@@ -857,18 +922,28 @@ async function boot() {
   tray.on('click', showWindow);
   refreshTrayMenu();
   createWindow();
-  await refreshAgents(false);
-  if (quitting) return;
-  for (const session of db.sessions().filter(item => item.agent === 'codex' && !item.nativeId)) {
-    if (quitting || closingTerminals) return;
-    const job = scheduleCodex(session);
-    if (job) {
-      const following = db.nextCodexStart(session);
-      job.endedAt = session.endedAt ?? Date.now();
-      job.legacyEndedAt = Math.min(job.endedAt, following == null ? Infinity : following - 1);
-      job.remaining = 1;
-      await job.tick();
-    }
+  // Keep MCP autostart available if the renderer cannot report its first frame.
+  startupTimer = setTimeout(startBackground, 3000);
+  startupTimer.unref();
+
+  function startBackground() {
+    if (startup || quitting) return;
+    clearTimeout(startupTimer);
+    refreshProjectAvailability();
+    void getMemory().catch(error => console.error('FlyCode memory startup:', error.message));
+    startup = (async () => {
+      await (agentRefresh ?? refreshAgents(false));
+      if (quitting) return;
+      for (const session of db.sessions().filter(item => item.agent === 'codex' && !item.nativeId)) {
+        if (quitting || closingTerminals) return;
+        const job = scheduleCodex(session);
+        if (!job) continue;
+        const following = db.nextCodexStart(session);
+        job.endedAt = session.endedAt ?? Date.now();
+        job.legacyEndedAt = Math.min(job.endedAt, following == null ? Infinity : following - 1);
+        job.remaining = 1;
+        await job.tick();
+      }
+    })().catch(error => console.error('FlyCode agent startup:', error.message));
   }
-  changed();
 }

@@ -52,7 +52,30 @@ async function open() {
 try {
   let page = await open();
   await page.getByRole('heading', { name: '打开一个项目' }).waitFor();
+  assert.equal(await page.locator('link[rel="modulepreload"][href*="xterm-runtime-"]').count(), 0);
   if (artifacts) await page.screenshot({ path: join(artifacts, 'onboarding.png') });
+  const initialSize = await app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    const size = window.getSize();
+    window.setSize(900, 600);
+    return size;
+  });
+  await page.getByRole('button', { name: /本机 Agent/ }).first().click();
+  const agentsDialog = page.getByRole('dialog', { name: '本机 Agent' });
+  const agentsViewport = agentsDialog.getByRole('region', { name: '本机 Agent 列表' });
+  await agentsViewport.waitFor({ timeout: 4000 });
+  await agentsDialog.locator('.scroll-area-thumb').waitFor();
+  assert.equal(await agentsDialog.evaluate(dialog => getComputedStyle(dialog).overflowY), 'hidden');
+  assert.equal(await agentsViewport.evaluate(viewport => getComputedStyle(viewport).scrollbarWidth), 'none');
+  const refreshAgents = agentsDialog.getByRole('button', { name: '重新检测', exact: true });
+  const refreshPosition = await refreshAgents.boundingBox();
+  await agentsViewport.hover();
+  await page.mouse.wheel(0, 1200);
+  await page.waitForFunction(() => document.querySelector('.agents-scroll .scroll-area-viewport')?.scrollTop > 0);
+  assert.deepEqual(await refreshAgents.boundingBox(), refreshPosition);
+  await page.keyboard.press('Escape');
+  await agentsDialog.waitFor({ state: 'hidden' });
+  await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), initialSize);
   if (windows) {
     const command = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe');
     await copyFile(command, join(base, 'git.exe'));
@@ -150,6 +173,20 @@ try {
   await page.getByLabel('项目说明').fill('这里负责咖啡菜单。');
   await page.getByRole('button', { name: '保存项目' }).click();
   await page.getByRole('heading', { name: '咖啡工坊', exact: true }).waitFor();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600));
+  await page.getByRole('button', { name: /启动会话/ }).click();
+  const launchDialog = page.getByRole('dialog', { name: '启动 Agent' });
+  const launchViewport = launchDialog.getByRole('region', { name: '会话启动选项' });
+  await launchDialog.locator('.scroll-area-thumb').waitFor();
+  assert.equal(await launchDialog.evaluate(dialog => getComputedStyle(dialog).overflowY), 'hidden');
+  const launchButton = launchDialog.getByRole('button', { name: '启动会话', exact: true });
+  const launchPosition = await launchButton.boundingBox();
+  await launchViewport.hover();
+  await page.mouse.wheel(0, 900);
+  await page.waitForFunction(() => document.querySelector('.launch-scroll .scroll-area-viewport')?.scrollTop > 0);
+  assert.deepEqual(await launchButton.boundingBox(), launchPosition);
+  await page.keyboard.press('Escape');
+  await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), initialSize);
   await page.getByRole('button', { name: '添加记忆' }).click();
   await page.getByLabel('记忆标题').fill('默认规则');
   await page.getByLabel('记忆内容').fill('先检查菜单再修改。');
@@ -366,8 +403,19 @@ try {
   await page.getByRole('button', { name: '会话选项' }).click();
   await page.getByRole('button', { name: '标为等我' }).click();
   await page.getByText('等我处理', { exact: true }).first().waitFor();
+  const geometry = windows ? await app.evaluate(({ BrowserWindow, screen }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    const previous = window.getBounds();
+    const { workArea } = screen.getDisplayMatching(previous);
+    window.setBounds({ x: workArea.x + 30, y: workArea.y + 28, width: 1010, height: 700 });
+    return { previous, expected: window.getBounds() };
+  }) : null;
   await app.close();
   page = await open();
+  if (geometry) {
+    assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds()), geometry.expected);
+    await app.evaluate(({ BrowserWindow }, bounds) => BrowserWindow.getAllWindows()[0].setBounds(bounds), geometry.previous);
+  }
   await page.getByText('默认规则', { exact: true }).waitFor();
   const snapshot = await page.evaluate(() => window.flycode.workspace());
   assert.equal(snapshot.projects[0].name, '咖啡工坊');
@@ -389,14 +437,22 @@ try {
       const { basename, join } = process.getBuiltinModule('node:path');
       const { syncBuiltinESMExports } = process.getBuiltinModule('node:module');
       const fixtures = new Map(commands.map(command => [command, join(folder, `${command}.cmd`).toLowerCase()]));
-      const access = fs.accessSync;
-      fs.accessSync = (file, ...options) => {
+      function requireFixture(file) {
         const command = typeof file === 'string' && /^(.*)\.(?:com|exe|bat|cmd)$/.exec(basename(file).toLowerCase())?.[1];
         const fixture = fixtures.get(command);
         if (fixture && file.toLowerCase() !== fixture) {
           throw Object.assign(new Error('Use the local Agent fixture'), { code: 'ENOENT' });
         }
-        return access(file, ...options);
+      }
+      const syncAccess = fs.accessSync;
+      const asyncAccess = fs.promises.access;
+      fs.accessSync = (file, ...options) => {
+        requireFixture(file);
+        return syncAccess(file, ...options);
+      };
+      fs.promises.access = async (file, ...options) => {
+        requireFixture(file);
+        return asyncAccess(file, ...options);
       };
       syncBuiltinESMExports();
     }, { folder: base, commands: ['claude', ...addedAgents.map(([, command]) => command)] });

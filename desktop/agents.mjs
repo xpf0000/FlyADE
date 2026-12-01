@@ -1,5 +1,5 @@
 import { accessSync, constants, statSync } from 'node:fs';
-import { open, readdir } from 'node:fs/promises';
+import { access, open, readdir, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
@@ -117,20 +117,35 @@ export function shellCommand(env) {
   return { file: isAbsolute(env.SHELL ?? '') ? env.SHELL : '/bin/zsh', args: ['-l'] };
 }
 
-export function executable(command, env) {
+function* executablePaths(command, env) {
   const windows = process.platform === 'win32';
   const folders = windows ? windowsPathEntries(env.PATH ?? env.Path) : (env.PATH ?? '').split(delimiter);
   const suffixes = windows ? (env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';')
     .map(value => value.trim().toLowerCase()).filter(value => /^\.(?:com|exe|bat|cmd)$/.test(value)) : [''];
   for (const folder of folders.filter(isAbsolute)) {
-    for (const suffix of suffixes) {
-      const candidate = join(folder, command + suffix);
-      try {
-        accessSync(candidate, constants.X_OK);
-        if (statSync(candidate).isFile()) return candidate;
-      } catch {
-        // Continue through the login shell's search path.
-      }
+    for (const suffix of suffixes) yield join(folder, command + suffix);
+  }
+}
+
+export function executable(command, env) {
+  for (const candidate of executablePaths(command, env)) {
+    try {
+      accessSync(candidate, constants.X_OK);
+      if (statSync(candidate).isFile()) return candidate;
+    } catch {
+      // Continue through the login shell's search path.
+    }
+  }
+  return null;
+}
+
+async function executableAsync(command, env) {
+  for (const candidate of executablePaths(command, env)) {
+    try {
+      await access(candidate, constants.X_OK);
+      if ((await stat(candidate)).isFile()) return candidate;
+    } catch {
+      // A missing or inaccessible PATH entry should not stop detection.
     }
   }
   return null;
@@ -143,8 +158,12 @@ export function agentLaunch(file, args, env) {
 export function agentExecutable(agent, env) {
   const file = executable(agent.command, env);
   if (file || agent.id !== 'zcode') return file;
+  return executable(zcodeExecutableName(), env);
+}
+
+function zcodeExecutableName() {
   const platform = process.platform === 'win32' ? 'windows' : process.platform;
-  return executable(`zcode-${platform}-${process.arch}`, env);
+  return `zcode-${platform}-${process.arch}`;
 }
 
 function versionFailure(error, timeout) {
@@ -173,7 +192,8 @@ export async function probeVersion(file, env, timeout) {
 export async function detectAgents(env) {
   const timeouts = process.platform === 'win32' ? [10000, 20000] : [3000];
   return await Promise.all(agents.map(async agent => {
-    const path = agentExecutable(agent, env);
+    const path = await executableAsync(agent.command, env)
+      ?? (agent.id === 'zcode' ? await executableAsync(zcodeExecutableName(), env) : null);
     if (!path) return { ...agent, available: false, problem: 'PATH 中找不到 {0}' };
     const probeFailures = [];
     for (const timeout of timeouts) {
