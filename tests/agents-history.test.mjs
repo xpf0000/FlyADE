@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -19,7 +19,6 @@ test('launches native sessions interactively and grants permissions only when se
   const { agentCommand, validAgentNativeId } = adapters;
   assert.equal(adapters.agents.find(a => a.id === 'kimi')?.initialPrompt, 'draft');
   assert.equal(adapters.agents.find(a => a.id === 'copilot')?.initialPrompt, 'draft');
-  assert.equal(adapters.agents.every(a => a.yolo), true);
   assert.deepEqual(agentCommand('codex', { nativeId: id, yolo: true }).args,
     ['resume', '--no-alt-screen', '--dangerously-bypass-approvals-and-sandbox', id]);
   assert.deepEqual(agentCommand('claude', { nativeId: id, yolo: true }).args,
@@ -40,11 +39,25 @@ test('launches native sessions interactively and grants permissions only when se
   assert.deepEqual(agentCommand('antigravity', { nativeId: id, yolo: true, prompt: 'ignore' }).args,
     ['--dangerously-skip-permissions', '--conversation', id]);
   assert.throws(() => agentCommand('antigravity', { nativeId: '--continue' }), /会话 ID/);
+  assert.equal(adapters.agents.find(agent => agent.id === 'zcode')?.command, 'zcode');
+  assert.deepEqual(agentCommand('zcode', { prompt: '--version' }), {
+    command: 'zcode', args: ['tui', '--mode', 'build'], env: {}, input: '--version',
+  });
+  assert.deepEqual(agentCommand('zcode', { nativeId: `sess_${id}`, yolo: true, prompt: 'ignore' }).args,
+    ['tui', '--mode', 'yolo', '--resume', `sess_${id}`]);
+  assert.throws(() => agentCommand('zcode', { nativeId: '--continue' }), /会话 ID/);
   assert.equal(validAgentNativeId('kimi', `ses_${id}`), true);
   assert.equal(validAgentNativeId('opencode', openId), true);
   assert.equal(validAgentNativeId('claude', openId), false);
   assert.throws(() => agentCommand('opencode', { nativeId: '--continue' }), /会话 ID/);
   assert.throws(() => agentCommand('kimi', { nativeId: '../../temporary' }), /会话 ID/);
+  assert.deepEqual(agentCommand('muse', { nativeId: id }).args, ['resume', id]);
+  assert.deepEqual(agentCommand('pi', { newId: id, prompt: 'draft' }), {
+    command: 'pi', args: ['--session-id', id], env: {}, input: 'draft',
+  });
+  assert.deepEqual(agentCommand('pi', { nativeId: id }).args, ['--session', id]);
+  assert.deepEqual(agentCommand('kiro', { nativeId: id }).args, ['chat', '--resume-id', id]);
+  for (const agent of ['muse', 'pi', 'kiro']) assert.throws(() => agentCommand(agent, { nativeId: '--help' }), /会话 ID/);
 });
 
 async function fixture(t) {
@@ -63,6 +76,60 @@ async function fixture(t) {
   };
   return { base, cwd, other, env };
 }
+
+test('Pi and Kiro history only expose native records for the selected workspace', async t => {
+  const { listNativeHistory } = await import('../desktop/history.mjs');
+  const { base, cwd, other, env } = await fixture(t);
+  const pi = join(base, 'pi-sessions');
+  const kiro = join(base, '.kiro', 'sessions', 'cli');
+  await Promise.all([mkdir(pi), mkdir(kiro, { recursive: true })]);
+  for (const [sessionId, directory] of [[id, cwd], [otherId, other]]) {
+    await writeFile(join(pi, `${sessionId}.jsonl`), [
+      { type: 'session', version: 3, id: sessionId, cwd: directory },
+      { type: 'session_info', name: 'Pi task' },
+    ].map(item => JSON.stringify(item)).join('\n'));
+    await writeFile(join(kiro, `${sessionId}.json`), JSON.stringify({ session_id: sessionId, cwd: directory, title: 'Kiro task', updated_at: 400 }));
+  }
+  const rows = await listNativeHistory({ cwd, env: { ...env, HOME: base, PI_CODING_AGENT_SESSION_DIR: pi }, agents: ['pi', 'kiro'] });
+  assert.deepEqual(rows.map(({ agent, nativeId, title }) => [agent, nativeId, title]), [
+    ['pi', id, 'Pi task'], ['kiro', id, 'Kiro task'],
+  ]);
+});
+
+test('Muse history uses a workspace-scoped read-only session listing', async t => {
+  const { listNativeHistory } = await import('../desktop/history.mjs');
+  const { base, cwd, other, env } = await fixture(t);
+  const script = join(base, 'muse-fixture.mjs');
+  const launcher = join(base, windows ? 'muse.cmd' : 'muse');
+  const sessions = [
+    { sessionId: id, workspaceRoot: cwd, title: 'Muse task', updatedAt: 300 },
+    { sessionId: otherId, workspaceRoot: other, name: 'Other project', updatedAt: 500 },
+    { sessionId: legacyId, workspaceRoot: cwd, parentSessionId: id, name: 'Subagent', updatedAt: 600 },
+  ];
+  await writeFile(script, `
+import { createInterface } from 'node:readline';
+import assert from 'node:assert/strict';
+assert.equal(process.argv[2], 'serve');
+let ready = false;
+for await (const line of createInterface({ input: process.stdin })) {
+  const request = JSON.parse(line);
+  let result;
+  if (request.method === 'initialize') result = { schema: { fingerprint: 'fixture' } };
+  else if (request.method === 'initialized') { ready = true; continue; }
+  else {
+    assert.equal(request.method, 'session/list');
+    assert.ok(ready);
+    assert.equal(request.params.workspaceRoot, ${JSON.stringify(cwd)});
+    result = { sessions: ${JSON.stringify(sessions)} };
+  }
+  console.log(JSON.stringify({ jsonrpc: '2.0', id: request.id, result }));
+}
+`);
+  await writeFile(launcher, windows ? `@echo off\r\n"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
+  if (!windows) await chmod(launcher, 0o755);
+  assert.deepEqual(await listNativeHistory({ cwd, env: { ...process.env, ...env, PATH: base }, agents: ['muse'] }),
+    [{ agent: 'muse', nativeId: id, title: 'Muse task', updatedAt: 300 }]);
+});
 
 test('Antigravity history matches the workspace metadata and resumes the original identifier', async t => {
   const { listNativeHistory } = await import('../desktop/history.mjs');
@@ -96,6 +163,27 @@ async function jsonl(file, records) {
   await mkdir(dirname(file), { recursive: true });
   await writeFile(file, records.map(record => JSON.stringify(record)).join('\n') + '\n');
 }
+
+test('ZCode history reads the configured store and exposes only active root sessions for the workspace', async t => {
+  const { listNativeHistory } = await import('../desktop/history.mjs');
+  const { base, cwd, other, env } = await fixture(t);
+  const file = join(base, 'zcode.sqlite');
+  const nativeId = `sess_${id}`;
+  const db = new DatabaseSync(file);
+  try {
+    db.exec(`CREATE TABLE session (id TEXT, directory TEXT, parent_id TEXT, title TEXT,
+      time_updated INTEGER, time_deleted INTEGER, time_archived INTEGER)`);
+    const insert = db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const directory = windows ? cwd.replaceAll('\\', '/') : cwd;
+    insert.run(nativeId, directory, null, 'Continue this project', 100, null, null);
+    insert.run(`sess_${otherId}`, other, null, 'Other project', 500, null, null);
+    insert.run(`sess_${legacyId}`, directory, nativeId, 'Subagent', 400, null, null);
+    insert.run(`session_${otherId}`, directory, null, 'Deleted', 300, 300, null);
+    insert.run(`session_${legacyId}`, directory, null, 'Archived', 200, null, 200);
+  } finally { db.close(); }
+  assert.deepEqual(await listNativeHistory({ cwd, env: { ...env, ZCODE_SESSION_DB_PATH: file }, agents: ['zcode'] }),
+    [{ agent: 'zcode', nativeId, title: 'Continue this project', updatedAt: 100 }]);
+});
 
 test('indexes only the selected project, preserving native IDs and returning display metadata', async t => {
   const { listNativeHistory } = await import('../desktop/history.mjs');

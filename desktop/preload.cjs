@@ -39,6 +39,8 @@ contextBridge.exposeInMainWorld('flycode', {
   removeProject: invoke('projects:remove'),
   revealProject: invoke('projects:reveal'),
   refreshAgents: invoke('agents:refresh'),
+  installAgent: invoke('agents:install'),
+  downloadFlyEnv: invoke('agents:download-flyenv'),
   agentHelp: invoke('agents:help'),
   start: invoke('session:start'),
   importSession: invoke('session:import'),
@@ -51,6 +53,7 @@ contextBridge.exposeInMainWorld('flycode', {
   attach: invoke('terminal:attach'),
   terminalDraft: invoke('terminal:draft'),
   draftApplied: invoke('terminal:draft-applied'),
+  readTerminalClipboard: invoke('terminal:clipboard-text'),
   openTerminalLink: invoke('terminal:open-link'),
   capture: invoke('terminal:capture'),
   files: {

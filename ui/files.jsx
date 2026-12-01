@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Eye, EyeOff, ExternalL
   Scissors, Terminal, Trash2, X } from 'lucide-react';
 import { Modal } from './dialogs.jsx';
 import { captureFilesId } from '../desktop/capture-paths.mjs';
+import { fileLocations } from '../desktop/file-locations.mjs';
 import { imageMimeType } from '../desktop/image-formats.mjs';
 import './files.css';
 
@@ -143,8 +144,9 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
   const api = window.flycode?.files;
   const projectId = project?.id;
   const captures = projectId === captureFilesId;
-  const rootLabel = captures ? t('截图文件夹') : t('项目根目录');
-  const sidebarLabel = captures ? t('截图文件') : t('项目文件');
+  const location = fileLocations.get(projectId);
+  const rootLabel = t(location?.rootLabel ?? location?.label ?? '项目根目录');
+  const sidebarLabel = t(location?.label ?? '项目文件');
   const dates = captures ? new Intl.DateTimeFormat(localeTag(), { dateStyle: 'short', timeStyle: 'short' }) : null;
   const available = Boolean(projectId && api && project.available !== false);
   const tree = useRef(null);
@@ -561,14 +563,14 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
         </div>
       </header>
       <div className="files-sidebar-tools">
-        <button type="button" className="files-root-label" title={captures ? rootLabel : t("选择项目根目录")} onClick={() => { setSelected(''); tree.current?.focus(); }}><Folder size={14} /><span className="truncate">{project.name}</span></button>
+        <button type="button" className="files-root-label" title={location ? rootLabel : t("选择项目根目录")} onClick={() => { setSelected(''); tree.current?.focus(); }}><Folder size={14} /><span className="truncate">{project.name}</span></button>
         <Tool label={showHidden ? t("隐藏点文件") : t("显示隐藏文件")} aria-pressed={showHidden} disabled={!available} onClick={() => setShowHidden(!showHidden)}>
           {showHidden ? <Eye size={15} /> : <EyeOff size={15} />}
         </Tool>
         <Tool label={t("刷新文件树")} disabled={!available} onClick={() => { setStatus(null); void refresh(expanded); }}><RefreshCw size={14} /></Tool>
         <Tool label={t("文件操作")} aria-haspopup="menu" aria-expanded={Boolean(menu)} disabled={!available} onClick={event => showMenu(event, selection, true)}><MoreHorizontal size={16} /></Tool>
       </div>
-      {available ? <div className="files-tree" role="tree" aria-label={captures ? t('截图文件树') : t('项目文件树')} tabIndex={0} ref={tree}
+      {available ? <div className="files-tree" role="tree" aria-label={t(location?.treeLabel ?? '项目文件树')} tabIndex={0} ref={tree}
         aria-activedescendant={entryId(selection.path)} onKeyDown={handleTreeKey} {...dragHandlers('')}
         onContextMenu={event => showMenu(event, rootEntry)}>
         <button type="button" className="files-row files-tree-root" role="treeitem" tabIndex={-1} aria-selected={selection.path === ''}

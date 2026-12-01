@@ -1,6 +1,6 @@
 import { t } from './i18n.mjs';
 import { useId, useRef, useState } from 'react';
-import { ArrowRight, Check, ChevronDown, Copy, FolderOpen, Pin, Terminal, X, Zap } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, ChevronDown, Copy, FolderOpen, Pin, Terminal, X, Zap } from 'lucide-react';
 import { useModalToastHost } from './toast.jsx';
 
 export function Modal({ title, subtitle, children, close, className = '' }) {
@@ -70,7 +70,29 @@ export function ProjectDialog({ project, close, chosen, save, remove }) {
   </Modal>;
 }
 
-export function LaunchDialog({ project, agents, initialAgent, handoff, context, close, start, help }) {
+export function InstallEnvironmentDialog({ agent, issues, busy, close, retry, download }) {
+  return <Modal title={t("{0} 安装环境未就绪", agent)} close={close}>
+    <ul className="install-environment-issues">
+      {issues.map(({ message, args }) => <li key={[message, ...args].join('|')}>{t(message, ...args)}</li>)}
+    </ul>
+    <p className="install-environment-help">{t("可安装 FlyEnv 来管理开发工具。配置好环境后，回到这里重新检测。")}</p>
+    <div className="modal-actions">
+      <button type="button" className="button secondary" onClick={download}>{t("下载 FlyEnv")} <ArrowUpRight size={14} /></button>
+      <button type="button" className="button primary" disabled={busy} onClick={retry}>{t(busy ? "正在检测…" : "重新检测并安装")}</button>
+    </div>
+  </Modal>;
+}
+
+export function WorktreeOption({ required, change }) {
+  const [selected, setSelected] = useState(false);
+  return <div className="launch-mode">
+    <label className="check-label"><input name="worktree" type="checkbox" checked={required || selected} disabled={required}
+      onChange={event => { setSelected(event.target.checked); change?.(event.target.checked); }} />{t('新建 Git worktree')}</label>
+    <span>{t(required ? '项目已有终端运行，新终端会使用独立的 Git worktree。' : '从已提交的代码创建独立分支和工作目录。')}</span>
+  </div>;
+}
+
+export function LaunchDialog({ project, agents, initialAgent, handoff, context, close, start, help, install, activeInstall, checkingInstall, openInstallation, worktreeRequired }) {
   const choices = agents.filter(agent => agent.id !== handoff?.agent);
   const [agentId, setAgent] = useState(initialAgent ?? choices.find(agent => agent.available)?.id ?? choices[0]?.id);
   const initial = handoff ? t("继续下面的工作。先检查交接里提到的文件和当前状态，再决定下一步。\n\n") : '';
@@ -81,13 +103,14 @@ export function LaunchDialog({ project, agents, initialAgent, handoff, context, 
   const [expanded, setExpanded] = useState(false);
   const [yolo, setYolo] = useState(false);
   const selected = choices.find(agent => agent.id === agentId);
+  const selectedInstall = activeInstall?.installation.agent === agentId;
   const hasPrompt = !!handoff || !!prompt.trim();
   const usesDraft = hasPrompt && selected?.initialPrompt === 'draft';
   return <Modal title={handoff ? t("交接给另一位 Agent") : t("启动 Agent")} subtitle={project.name} close={close}>
     <Form label={usesDraft ? t("启动并准备草稿") : hasPrompt ? t("启动并发送") : t("启动会话")} close={close}
       disabled={!selected?.available || (handoff && (!outcome.trim() || !next.trim()))}
       submit={data => start({
-        agent: agentId, title: data.get('title'), includeContext, yolo: yolo && !!selected?.yolo,
+        agent: agentId, title: data.get('title'), includeContext, yolo: yolo && !!selected?.yolo, worktree: worktreeRequired || data.has('worktree'),
         prompt: handoff
           ? t("{0}\n\n上一会话：{1}\n已完成和相关文件：{2}\n下一步和注意事项：{3}", prompt.trim(), handoff.title, outcome.trim(), next.trim())
           : prompt,
@@ -99,9 +122,14 @@ export function LaunchDialog({ project, agents, initialAgent, handoff, context, 
           <strong>{agent.label}</strong><span>{agent.available ? t("已检测到") : t("未检测到")}</span>
         </label>)}
       </fieldset>
+      <WorktreeOption required={worktreeRequired} />
       {selected && !selected.available && <div className="form-callout">
-        <span>{t(selected.problem || "请先在本机安装并登录此 CLI。")}</span>
-        <button type="button" className="text-button" onClick={() => help(selected.id)}>{t("安装说明")} <ArrowRight size={14} /></button>
+        <span>{t(selected.problem || "请先在本机安装并登录此 CLI。", selected.command)}</span>
+        <div className="agent-install-actions">
+          <button type="button" className="text-button" onClick={() => help(selected.id)}>{t("安装说明")} <ArrowRight size={14} /></button>
+          <button type="button" className="button secondary" disabled={Boolean(checkingInstall) || Boolean(activeInstall) && !selectedInstall}
+            onClick={() => selectedInstall ? openInstallation(activeInstall) : install(selected.id)}>{t(checkingInstall === selected.id ? "正在检测…" : selectedInstall ? "查看安装终端" : "安装")}</button>
+        </div>
       </div>}
       {selected?.yolo && <div className={yolo ? 'launch-mode selected' : 'launch-mode'}>
         <label className="check-label"><input type="checkbox" checked={yolo} onChange={event => setYolo(event.target.checked)} />
@@ -163,10 +191,11 @@ export function PreviewDialog({ context, project, close, copy }) {
   </Modal>;
 }
 
-export function SimpleDialog({ title, subtitle, action, close, session, save, danger }) {
+export function SimpleDialog({ title, subtitle, action, close, session, save, danger, children }) {
   return <Modal title={title} subtitle={subtitle} close={close}>
     <Form label={action} danger={danger} submit={save} close={close}>
       {session && <label>{t("会话名称")}<input name="title" defaultValue={session.title} required autoFocus maxLength={85} /></label>}
+      {children}
     </Form>
   </Modal>;
 }

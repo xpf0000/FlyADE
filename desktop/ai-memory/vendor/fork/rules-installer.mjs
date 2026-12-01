@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { openRegularFile } from './RegularFile.mjs';
 import { AtomicFile } from './AtomicFile.mjs';
+import { museConfigHome, piAgentHome } from '../../../agents.mjs';
 const START = '<!-- flycode-ai-memory:start -->';
 const END = '<!-- flycode-ai-memory:end -->';
 const LEGACY_START = '<!-- flyenv-ai-memory:start -->';
@@ -14,7 +15,11 @@ const CLIENTS = [
     'antigravity',
     'copilotCli',
     'openCode',
-    'kimi'
+    'kimi',
+    'zcode',
+    'muse',
+    'pi',
+    'kiro'
 ];
 
 function blockIn(existing, start, end) {
@@ -41,6 +46,7 @@ export class MemoryRulesInstaller {
     async destination(client, projectPath) {
         let directory;
         let filename = client === 'claudeCode' ? 'CLAUDE.md' : client === 'antigravity' ? 'GEMINI.md' : client === 'copilotCli' ? 'copilot-instructions.md' : 'AGENTS.md';
+        if (client === 'kiro' && projectPath === undefined) filename = 'flycode-memory.md';
         if (projectPath !== undefined) {
             if (typeof projectPath !== 'string' || !isAbsolute(projectPath) || projectPath.includes('\0') || !(await stat(projectPath)).isDirectory()) throw new Error('rules_invalid_project');
             directory = await realpath(projectPath);
@@ -53,7 +59,11 @@ export class MemoryRulesInstaller {
                 antigravity: base('GEMINI_HOME', join(this.home, '.gemini')),
                 copilotCli: base('COPILOT_HOME', base('COPILOT_CONFIG_DIR', join(this.home, '.copilot'))),
                 openCode: base('OPENCODE_CONFIG_DIR', join(base('XDG_CONFIG_HOME', join(this.home, '.config')), 'opencode')),
-                kimi: base('KIMI_CODE_HOME', join(this.home, '.kimi-code'))
+                kimi: base('KIMI_CODE_HOME', join(this.home, '.kimi-code')),
+                zcode: join(this.env.HOME?.trim() || this.env.USERPROFILE?.trim() || this.home, '.zcode'),
+                muse: museConfigHome(this.env, this.home),
+                pi: piAgentHome(this.env, this.home),
+                kiro: join(this.home, '.kiro', 'steering')
             })[client];
         }
         if (!isAbsolute(directory)) throw new Error('rules_invalid');

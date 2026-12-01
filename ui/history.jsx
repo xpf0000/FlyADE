@@ -1,7 +1,7 @@
 import { localeTag, t } from './i18n.mjs';
 import { useEffect, useState } from 'react';
 import { ArrowRight, Clock3, RefreshCw, Search, Terminal, Zap } from 'lucide-react';
-import { Modal } from './dialogs.jsx';
+import { Modal, WorktreeOption } from './dialogs.jsx';
 
 function displayTime(timestamp) {
   const date = new Date(timestamp);
@@ -9,10 +9,11 @@ function displayTime(timestamp) {
   return new Intl.DateTimeFormat(localeTag(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date);
 }
 
-export function HistoryDialog({ project, agents, initialAgent, sessions, api, resume, manual, close }) {
+export function HistoryDialog({ project, agents, initialAgent, sessions, api, resume, manual, close, worktreeRequired }) {
   const [provider, setProvider] = useState(initialAgent ?? '');
   const [query, setQuery] = useState('');
   const [yolo, setYolo] = useState(false);
+  const [worktree, setWorktree] = useState(false);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [request, setRequest] = useState(0);
@@ -38,7 +39,7 @@ export function HistoryDialog({ project, agents, initialAgent, sessions, api, re
     const key = `${item.agent}:${item.nativeId}`;
     setResuming(key);
     setError('');
-    try { await resume({ ...item, yolo }); }
+    try { await resume({ ...item, yolo, worktree: worktreeRequired || worktree }); }
     catch (failure) { setError(failure.message); }
     finally { setResuming(null); }
   }
@@ -74,6 +75,7 @@ export function HistoryDialog({ project, agents, initialAgent, sessions, api, re
         })}
       </div> : <div className="history-empty"><Clock3 size={20} /><div><strong>{provider || search ? t("没有匹配的会话") : t("还没有找到这个项目的会话")}</strong>
         <small>{provider || search ? t("试试清除筛选或搜索词。") : t("Agent 保存对话后，可以在这里刷新并继续。")}</small></div></div>}
+    <WorktreeOption required={worktreeRequired} change={setWorktree} />
     <div className="history-footer">
       <label className={yolo ? 'history-yolo selected' : 'history-yolo'}>
         <input type="checkbox" checked={yolo} disabled={!!resuming || (!!provider && !adapter(provider)?.yolo)} onChange={event => setYolo(event.target.checked)} />

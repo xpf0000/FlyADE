@@ -3,7 +3,7 @@ import { open, readdir } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
-import { promisify } from 'node:util';
+import { promisify, stripVTControlCharacters } from 'node:util';
 import { isWindowsScript, systemPowerShell, windowsEnvironment, windowsPathEntries, windowsScriptCommand } from './windows.mjs';
 
 const exec = promisify(execFile);
@@ -14,6 +14,10 @@ export const agents = [
   { id: 'opencode', label: 'OpenCode', command: 'opencode', yolo: true, site: 'https://opencode.ai/docs/' },
   { id: 'copilot', label: 'GitHub Copilot CLI', command: 'copilot', yolo: true, initialPrompt: 'draft', site: 'https://docs.github.com/copilot/how-tos/copilot-cli' },
   { id: 'antigravity', label: 'Antigravity CLI', command: 'agy', yolo: true, site: 'https://antigravity.google/docs/cli-getting-started' },
+  { id: 'zcode', label: 'ZCode', command: 'zcode', yolo: true, initialPrompt: 'draft', site: 'https://github.com/zai-org/ZCode/blob/main/apps/zcode-cli/docs/usage/01-quickstart.md' },
+  { id: 'muse', label: 'Muse Code', command: 'muse', initialPrompt: 'draft', site: 'https://dev.meta.ai/docs/muse-code' },
+  { id: 'pi', label: 'Pi', command: 'pi', initialPrompt: 'draft', site: 'https://pi.dev/' },
+  { id: 'kiro', label: 'Kiro CLI', command: 'kiro-cli', initialPrompt: 'draft', site: 'https://kiro.dev/docs/cli/' },
 ];
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -23,7 +27,8 @@ export function validAgentNativeId(agent, id) {
   if (typeof id !== 'string') return false;
   if (agent === 'opencode') return openCodeId.test(id);
   if (agent === 'kimi') return /^(ses|session)_/.test(id) && uuid.test(id.slice(id.indexOf('_') + 1));
-  return ['codex', 'claude', 'copilot', 'antigravity'].includes(agent) && uuid.test(id);
+  if (agent === 'zcode') return /^(sess|session)_/.test(id) && uuid.test(id.slice(id.indexOf('_') + 1));
+  return ['codex', 'claude', 'copilot', 'antigravity', 'muse', 'pi', 'kiro'].includes(agent) && uuid.test(id);
 }
 
 const nestedSessionVariables = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID',
@@ -48,9 +53,25 @@ function interactiveEnv(env) {
   return clean;
 }
 
-export async function loginEnvironment() {
+export async function loginEnvironment(managedBin) {
   if (process.platform === 'win32') {
     const env = await windowsEnvironment();
+    const home = env.USERPROFILE || homedir();
+    const local = env.LOCALAPPDATA || join(home, 'AppData/Local');
+    const paths = [managedBin, ...windowsPathEntries(env.PATH), env.CODEX_INSTALL_DIR,
+      join(local, 'Programs/OpenAI/Codex/bin'), join(home, '.local/bin'),
+      join(env.KIMI_INSTALL_DIR || join(home, '.kimi-code'), 'bin'), join(local, 'agy/bin'),
+      join(piAgentHome(env, home), 'bin'),
+      env.MUSE_INSTALL_DIR || join(local, 'Programs/muse'),
+      env.PROGRAMFILES && join(env.PROGRAMFILES, 'Kiro-Cli'),
+      join(local, 'Microsoft/WinGet/Links'), join(local, 'Microsoft/WindowsApps'),
+      join(env.APPDATA || join(home, 'AppData/Roaming'), 'npm')];
+    const uniquePaths = new Map();
+    for (const path of paths.filter(path => path && isAbsolute(path))) {
+      const key = path.replaceAll('/', '\\').replace(/[\\]+$/, '').toLowerCase();
+      if (!uniquePaths.has(key)) uniquePaths.set(key, path);
+    }
+    env.PATH = [...uniquePaths.values()].join(delimiter);
     delete env.NO_COLOR;
     env.CLICOLOR ??= '1';
     return interactiveEnv(env);
@@ -80,10 +101,12 @@ export async function loginEnvironment() {
   }
   const extra = [
     join(homedir(), '.local/bin'), join(homedir(), '.kimi-code/bin'), join(homedir(), '.opencode/bin'),
+    join(piAgentHome(inherited), 'bin'),
     join(homedir(), 'Library/PhpWebStudy/env/node/bin'),
     '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin',
   ];
-  inherited.PATH = [...new Set([...(inherited.PATH ?? '').split(delimiter), ...extra].filter(isAbsolute))].join(delimiter);
+  inherited.PATH = [...new Set([managedBin, ...(inherited.PATH ?? '').split(delimiter), ...extra]
+    .filter(path => path && isAbsolute(path)))].join(delimiter);
   inherited.LANG ||= 'en_US.UTF-8';
   inherited.CLICOLOR ??= '1';
   return interactiveEnv(inherited);
@@ -117,26 +140,60 @@ export function agentLaunch(file, args, env) {
   return isWindowsScript(file) ? windowsScriptCommand(file, args, env) : { file, args, env };
 }
 
+export function agentExecutable(agent, env) {
+  const file = executable(agent.command, env);
+  if (file || agent.id !== 'zcode') return file;
+  const platform = process.platform === 'win32' ? 'windows' : process.platform;
+  return executable(`zcode-${platform}-${process.arch}`, env);
+}
+
+function versionFailure(error, timeout) {
+  const output = stripVTControlCharacters([error.stderr, error.stdout].filter(Boolean).join('\n')).trim().slice(0, 1000);
+  if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return { message: '版本检测输出超过 32 KB', output };
+  if (error.killed) return { message: '版本检测超过 {0} 秒', value: timeout / 1000, output };
+  if (error.signal) return { message: '版本检测被信号 {0} 终止', value: error.signal, output };
+  if (typeof error.code === 'number') return { message: '版本检测退出码为 {0}', value: error.code, output };
+  return {
+    message: '无法启动版本检测（{0}）',
+    value: error.code || error.name,
+    output: output || stripVTControlCharacters(error.message).slice(0, 1000),
+  };
+}
+
+export async function probeVersion(file, env, timeout) {
+  const launch = agentLaunch(file, ['--version'], env);
+  const viaScript = typeof launch.args === 'string';
+  const { stdout } = await exec(launch.file, viaScript ? [launch.args] : launch.args, {
+    env: launch.env, cwd: homedir(), timeout, maxBuffer: 32768,
+    windowsHide: true, windowsVerbatimArguments: viaScript,
+  });
+  return { version: stdout.trim().split(/\r?\n/)[0].slice(0, 120), viaScript };
+}
+
 export async function detectAgents(env) {
+  const timeouts = process.platform === 'win32' ? [10000, 20000] : [3000];
   return await Promise.all(agents.map(async agent => {
-    const path = executable(agent.command, env);
-    if (!path) return { ...agent, available: false };
-    try {
-      const launch = agentLaunch(path, ['--version'], env);
-      const viaScript = typeof launch.args === 'string';
-      const { stdout } = await exec(launch.file, viaScript ? [launch.args] : launch.args, {
-        env: launch.env, cwd: homedir(), timeout: process.platform === 'win32' ? 10000 : 3000, maxBuffer: 32768,
-        windowsHide: true, windowsVerbatimArguments: viaScript,
-      });
-      const version = stdout.trim().split(/\r?\n/)[0].slice(0, 120);
-      return { ...agent, ...(viaScript ? { initialPrompt: 'draft' } : {}), available: true, version, path };
-    } catch {
-      return { ...agent, available: false, problem: '找到可执行文件，但启动检测失败' };
+    const path = agentExecutable(agent, env);
+    if (!path) return { ...agent, available: false, problem: 'PATH 中找不到 {0}' };
+    const probeFailures = [];
+    for (const timeout of timeouts) {
+      try {
+        const { version, viaScript } = await probeVersion(path, env, timeout);
+        return {
+          ...agent, ...(viaScript ? { initialPrompt: 'draft' } : {}), available: true, version, path,
+          ...(probeFailures.length ? { probeFailures } : {}),
+        };
+      } catch (error) {
+        probeFailures.push(versionFailure(error, timeout));
+      }
     }
+    return { ...agent, available: false, problem: '找到可执行文件，但启动检测失败', path, probeFailures };
   }));
 }
 
-export function agentCommand(agent, { nativeId, newId, prompt, yolo, cwd, notifications = false } = {}) {
+const codexOriginator = launchId => launchId ? `FlyCode-${launchId}` : 'FlyCode';
+
+export function agentCommand(agent, { nativeId, newId, launchId, fork, resumeCwd, prompt, yolo, cwd, notifications = false } = {}) {
   if (nativeId && !validAgentNativeId(agent, nativeId)) throw new Error('请输入完整的原生会话 ID。');
   const initial = prompt ? ['--', prompt] : [];
   if (agent === 'codex') {
@@ -147,12 +204,21 @@ export function agentCommand(agent, { nativeId, newId, prompt, yolo, cwd, notifi
       '-c', 'tui.notification_condition=always',
     );
     if (yolo === true) options.push('--dangerously-bypass-approvals-and-sandbox');
+    const override = nativeId && isAbsolute(resumeCwd ?? '') ? resumeCwd : null;
+    if (override) options.push('--cd', override);
     const args = nativeId ? ['resume', ...options, nativeId] : [...options, ...initial];
-    return { command: 'codex', args, env: nativeId ? {} : { CODEX_INTERNAL_ORIGINATOR_OVERRIDE: 'FlyCode' } };
+    return { command: 'codex', args, env: override ? { FLYCODE_WORKTREE_CWD: override }
+      : nativeId ? {} : { CODEX_INTERNAL_ORIGINATOR_OVERRIDE: codexOriginator(launchId) } };
   }
   if (agent === 'claude') {
     const args = yolo === true ? ['--dangerously-skip-permissions'] : [];
-    if (nativeId) args.push('--resume', nativeId);
+    if (nativeId) {
+      args.push('--resume', nativeId);
+      if (fork) {
+        if (!validAgentNativeId(agent, newId)) throw new Error('请输入完整的原生会话 ID。');
+        args.push('--fork-session', '--session-id', newId);
+      }
+    }
     else {
       if (newId && !validAgentNativeId(agent, newId)) throw new Error('请输入完整的原生会话 ID。');
       if (newId) args.push('--session-id', newId);
@@ -188,11 +254,39 @@ export function agentCommand(agent, { nativeId, newId, prompt, yolo, cwd, notifi
     else if (prompt) args.push(`--prompt-interactive=${prompt}`);
     return { command: 'agy', args, env: notifications ? { AGY_CLI_OSC7501: 'on', AGY_CLI_OSC7501_MESSAGES: 'brief' } : {} };
   }
+  if (agent === 'zcode') {
+    const args = ['tui', '--mode', yolo === true ? 'yolo' : 'build'];
+    if (nativeId) args.push('--resume', nativeId);
+    return { command: 'zcode', args, env: {}, ...(prompt && !nativeId ? { input: prompt } : {}) };
+  }
+  if (agent === 'muse' || agent === 'pi' || agent === 'kiro') {
+    const command = agent === 'kiro' ? 'kiro-cli' : agent;
+    const args = agent === 'kiro' ? ['chat'] : [];
+    if (nativeId) args.push({ muse: 'resume', pi: '--session', kiro: '--resume-id' }[agent], nativeId);
+    if (agent === 'pi' && !nativeId && newId) {
+      if (!validAgentNativeId(agent, newId)) throw new Error('请输入完整的原生会话 ID。');
+      args.push('--session-id', newId);
+    }
+    return { command, args, env: {}, ...(prompt && !nativeId ? { input: prompt } : {}) };
+  }
   throw new Error('请选择支持的 Agent。');
 }
 
 export function codexHome(env) {
   return env.CODEX_HOME || join(env.HOME || homedir(), '.codex');
+}
+
+export function zcodeHome(env, home = homedir()) {
+  const user = process.platform === 'win32' ? env.USERPROFILE : env.HOME;
+  return join(user?.trim() || home, '.zcode');
+}
+
+export function piAgentHome(env, home = homedir()) {
+  return env.PI_CODING_AGENT_DIR || join(home, '.pi', 'agent');
+}
+
+export function museConfigHome(env, home = homedir()) {
+  return join(env.XDG_CONFIG_HOME || join(home, '.config'), 'muse');
 }
 
 function dayFolder(home, timestamp) {
@@ -219,10 +313,18 @@ async function readMeta(file) {
   return null;
 }
 
-export async function findCodexSession(home, cwd, startedAt, endedAt = Date.now()) {
+export function isCodexSubagent(meta) {
+  const identifiableChild = /sub.?agent|guardian.?review/i;
+  const source = meta.source && typeof meta.source === 'object' ? Object.keys(meta.source).join(' ') : meta.source;
+  return meta.parent_thread_id || identifiableChild.test(source ?? '') || identifiableChild.test(meta.thread_source ?? '');
+}
+
+export async function findCodexSession(home, cwd, startedAt, endedAt = Date.now(), { launchId, legacyEndedAt } = {}) {
   const day = 24 * 60 * 60 * 1000;
   const folders = new Set([startedAt, startedAt + day, endedAt - day, endedAt].map(time => dayFolder(home, time)));
   const matches = new Set();
+  const legacyMatches = new Set();
+  const originator = codexOriginator(launchId);
   for (const folder of folders) {
     const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
     const candidates = entries.filter(entry => entry.isFile() && /^rollout-.*\.jsonl$/.test(entry.name));
@@ -234,13 +336,16 @@ export async function findCodexSession(home, cwd, startedAt, endedAt = Date.now(
         return null;
       }));
       for (const meta of records) {
-        if (!meta || !validAgentNativeId('codex', meta.id) || meta.cwd !== cwd || meta.originator !== 'FlyCode') continue;
+        if (!meta || !validAgentNativeId('codex', meta.id) || meta.cwd !== cwd || isCodexSubagent(meta)) continue;
         const time = Date.parse(meta.timestamp);
-        if (time >= startedAt && time <= endedAt) matches.add(meta.id);
+        if (!(time >= startedAt && time <= endedAt)) continue;
+        if (meta.originator === originator) matches.add(meta.id);
+        else if (meta.originator === 'FlyCode' && time <= legacyEndedAt) legacyMatches.add(meta.id);
       }
     }
   }
-  return matches.size === 1 ? [...matches][0] : null;
+  const candidates = matches.size ? matches : legacyMatches;
+  return candidates.size === 1 ? [...candidates][0] : null;
 }
 
 function relevantFile(file, startedAt) {

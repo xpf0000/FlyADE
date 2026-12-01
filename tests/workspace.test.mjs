@@ -68,6 +68,8 @@ test('agent launch and resume use explicit arguments and preserve prompt text', 
   assert.deepEqual(agentCommand('codex', { nativeId: id }).args, ['resume', '--no-alt-screen', id]);
   assert.deepEqual(agentCommand('claude', { newId: id, prompt }).args, ['--session-id', id, '--', prompt]);
   assert.deepEqual(agentCommand('claude', { nativeId: id }).args, ['--resume', id]);
+  assert.deepEqual(agentCommand('claude', { nativeId: id, fork: true, newId: id }).args, ['--resume', id, '--fork-session', '--session-id', id]);
+  assert.deepEqual(agentCommand('codex', { nativeId: id, resumeCwd: tmpdir() }).args, ['resume', '--no-alt-screen', '--cd', tmpdir(), id]);
   assert.throws(() => agentCommand('codex', { nativeId: '--last' }), /会话 ID/);
 });
 
@@ -78,17 +80,30 @@ test('Codex records can only be associated with the launching project and time',
     const folder = join(home, 'sessions', String(date.getFullYear()), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0'));
     mkdirSync(folder, { recursive: true });
     const expected = '12345678-1234-4234-8234-123456789abc';
+    const firstLaunch = '11111111-1111-4111-8111-111111111111';
+    const secondLaunch = '22222222-2222-4222-8222-222222222222';
+    const parallel = [firstLaunch, secondLaunch].map((launchId, index) => ({
+      id: `${index + 4}d345678-1234-4234-8234-123456789abc`, cwd: '/project', timestamp: date.toISOString(),
+      originator: agentCommand('codex', { launchId }).env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE,
+    }));
     const records = [
       { id: expected, cwd: '/project', originator: 'FlyCode', timestamp: date.toISOString() },
       { id: 'aa345678-1234-4234-8234-123456789abc', cwd: '/project', originator: 'codex-tui', timestamp: date.toISOString() },
       { id: 'bb345678-1234-4234-8234-123456789abc', cwd: '/other', originator: 'FlyCode', timestamp: date.toISOString() },
       { id: 'cc345678-1234-4234-8234-123456789abc', cwd: '/project', originator: 'FlyCode', timestamp: new Date(+date - 2_000).toISOString() },
+      ...parallel,
+      { ...parallel[0], id: 'ab345678-1234-4234-8234-123456789abc', parent_thread_id: parallel[0].id },
     ];
     for (const payload of records) {
       writeFileSync(join(folder, `rollout-${payload.id}.jsonl`), JSON.stringify({ type: 'session_meta', payload }) + '\n');
     }
     assert.equal(await findCodexSession(home, '/project', +date), expected);
     assert.equal(await findCodexSession(home, '/missing', +date), null);
+    assert.equal(await findCodexSession(home, '/project', +date, undefined, { launchId: firstLaunch }), parallel[0].id);
+    assert.equal(await findCodexSession(home, '/project', +date, undefined, { launchId: secondLaunch }), parallel[1].id);
+    assert.equal(await findCodexSession(home, '/project', +date, undefined, {
+      launchId: 'old-record', legacyEndedAt: +date,
+    }), expected);
   } finally {
     rmSync(home, { force: true, recursive: true });
   }

@@ -1,15 +1,21 @@
 import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, screen, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { Workspace, isAvailable, projectPath, validNativeId } from './workspace.mjs';
-import { agentCommand, agentLaunch, agents, codexHome, detectAgents, executable, findCodexSession, loginEnvironment, shellCommand, validAgentNativeId } from './agents.mjs';
+import { agentCommand, agentExecutable, agentLaunch, agents, codexHome, detectAgents, findCodexSession, loginEnvironment, shellCommand, validAgentNativeId } from './agents.mjs';
+import { agentInstallCommand, registerInstalledAgent } from './agent-installers.mjs';
+import { checkAgentInstall } from './agent-install-environment.mjs';
 import { isWindowsScript } from './windows.mjs';
 import { Terminals } from './terminals.mjs';
 import { agentNotifications, antigravityBellEnabled } from './agent-notifications.mjs';
 import { prepareOpenCodeSession } from './opencode-notifications.mjs';
 import { listNativeHistory } from './history.mjs';
 import { createProjectFiles } from './project-files.mjs';
+import { createProjectWorktree, listProjectWorktrees } from './project-worktrees.mjs';
+import { fileLocations } from './file-locations.mjs';
 import { createScreenCapture } from './capture.mjs';
 import { createCaptureSelector, flyenvWindowBounds, flyenvWindowManager, focusCapturedWindow, revealCapturedFile } from './capture-selector.mjs';
 import { captureFolder, createCaptureController, normalizeCaptureShortcut } from './capture-controller.mjs';
@@ -33,12 +39,16 @@ if (!app.requestSingleInstanceLock()) {
 
 async function boot() {
   const dataPath = app.getPath('userData');
+  const agentBin = join(dataPath, 'agent-bin');
   const assetPath = join(import.meta.dirname, '../assets');
   const db = new Workspace(join(dataPath, 'workspace.sqlite'));
   let window;
   let tray;
-  let env = await loginEnvironment();
+  let env = await loginEnvironment(agentBin);
   let available = [];
+  let agentRefresh = Promise.resolve();
+  let activeInstall;
+  let preparingInstall = false;
   let quitting = false;
   let closingTerminals = false;
   let dirtyFiles = 0;
@@ -46,7 +56,7 @@ async function boot() {
   const terminals = new Terminals();
   const discoveries = new Map();
   const runtimeOptions = new Map();
-  const preparingProjects = new Set();
+  const preparingSessions = new Map();
   const sessionAlerts = new Map();
   let alertSequence = 0;
   const historyCache = new Map();
@@ -56,28 +66,124 @@ async function boot() {
     selectRegion: createCaptureSelector({ BrowserWindow, dialog, nativeImage, screen }),
   });
   const files = createProjectFiles({
-    getProjectRoot: attachedProjectPath,
+    getProjectRoot: id => {
+      const location = fileLocations.get(id);
+      if (!location?.systemPath) return attachedProjectPath(id);
+      try { return projectPath(app.getPath(location.systemPath)); }
+      catch { throw new Error('系统文件夹不可用。'); }
+    },
     getCaptureRoot: async () => projectPath(await captureFolder(dataPath)),
     trashItem: path => shell.trashItem(path),
     revealItem: path => shell.showItemInFolder(path),
   });
   const projectList = () => db.projects().map(project => ({ ...project, available: isAvailable(project.path) }));
+  const projectHasOpenTerminal = (id, cwd) => {
+    const matches = item => item.projectId === id || (item.projectId != null && cwd && item.cwd === cwd);
+    return terminals.running().some(matches) || [...preparingSessions.values()].some(matches);
+  };
+  const terminalState = item => {
+    const options = runtimeOptions.get(item.id);
+    return { ...item, yolo: options?.yolo ?? false, draftPending: Boolean(options?.draft), installation: options?.installation, worktree: options?.worktree };
+  };
   const snapshot = () => ({
     projects: projectList(),
     sessions: db.sessions().map(session => ({ ...session, alert: sessionAlerts.get(session.id) })),
-    terminals: terminals.list().map(item => {
-      const options = runtimeOptions.get(item.id);
-      return { ...item, yolo: options?.yolo ?? false, draftPending: Boolean(options?.draft) };
-    }),
+    terminals: terminals.list().map(terminalState),
     agents: available.length ? available : agents.map(agent => ({ ...agent, available: false })),
   });
   const send = (channel, value) => {
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(channel, value);
   };
   const changed = () => { if (!quitting) send('workspace:changed', snapshot()); };
+
+  function refreshAgents(reloadEnvironment = true) {
+    agentRefresh = agentRefresh.catch(() => {}).then(async () => {
+      const nextEnv = reloadEnvironment ? await loginEnvironment(agentBin) : env;
+      const nextAgents = await detectAgents(nextEnv);
+      if (!quitting) {
+        env = nextEnv;
+        available = nextAgents;
+        historyCache.clear();
+        changed();
+      }
+      return nextAgents;
+    });
+    return agentRefresh;
+  }
+
+  function removeInstallStage(stage) {
+    if (stage) void rm(stage, { recursive: true, force: true, maxRetries: 3 })
+      .catch(error => console.error('FlyCode CLI install cleanup:', error.message));
+  }
+
+  async function startAgentInstall(agentId) {
+    const agent = agents.find(item => item.id === agentId);
+    if (!agent) throw new Error('此 Agent 没有可用的安装命令。');
+    if (activeInstall) {
+      if (activeInstall.agent !== agentId) throw new Error('请等待当前 CLI 安装结束。');
+      const existing = terminals.list().find(item => item.id === activeInstall.id);
+      if (existing) return { terminal: terminalState(existing) };
+      throw new Error('请等待当前 CLI 安装结束。');
+    }
+    if (preparingInstall) throw new Error('请等待当前 CLI 安装结束。');
+    preparingInstall = true;
+    let stage;
+    try {
+      const installEnv = await loginEnvironment(agentBin);
+      const requirements = await checkAgentInstall(agentId, installEnv);
+      if (quitting || closingTerminals) throw new Error('FlyCode 正在退出。');
+      if (requirements.issues.length) return { issues: requirements.issues };
+      const { file, args, staged } = agentInstallCommand(agentId, process.platform, process.arch, requirements);
+      const id = randomUUID();
+      if (staged) {
+        mkdirSync(agentBin, { recursive: true });
+        stage = mkdtempSync(join(dataPath, `install-${agentId}-`));
+      }
+      const terminal = terminals.start({ id, projectId: null, agent: 'shell', title: agent.label, file, args, cwd: stage ?? dataPath, env: installEnv });
+      const installation = { agent: agentId, status: 'running' };
+      runtimeOptions.set(id, { installation });
+      activeInstall = { id, agent: agentId, stage };
+      changed();
+      return { terminal: terminalState(terminal) };
+    } catch (error) {
+      removeInstallStage(stage);
+      throw error;
+    } finally {
+      preparingInstall = false;
+    }
+  }
+
+  async function finishAgentInstall(terminal, installation, { stage }) {
+    installation.status = 'checking';
+    changed();
+    const succeeded = terminal.exitCode === 0 && !terminal.userStopped;
+    let keepStage = false;
+    if (stage && succeeded) {
+      try {
+        await registerInstalledAgent(installation.agent, stage, agentBin);
+        keepStage = installation.agent === 'zcode';
+      } catch (error) {
+        installation.error = error.message;
+      }
+    }
+    if (!keepStage) removeInstallStage(stage);
+    try {
+      const detected = (await refreshAgents()).find(item => item.id === installation.agent);
+      installation.status = terminal.userStopped ? 'cancelled'
+        : installation.error || !succeeded ? 'failed' : detected?.available ? 'success' : 'undetected';
+    } catch (error) {
+      installation.status = 'undetected';
+      installation.error = error.message;
+    } finally {
+      activeInstall = null;
+      changed();
+    }
+  }
+
   function recordAlert(id, reason, managed = false) {
     if (quitting || closingTerminals) return;
     const previous = sessionAlerts.get(id);
+    if (reason === 'completed' && !managed && previous?.managed && ['approval', 'input', 'auth'].includes(previous.reason)) return;
     if (reason === 'clear') {
       if (sessionAlerts.delete(id)) changed();
     } else if (previous?.reason === reason) {
@@ -125,10 +231,10 @@ async function boot() {
     return path;
   }
 
-  async function projectContext(projectId) {
+  async function projectContext(projectId, cwd) {
     const project = db.project(projectId);
     const notes = await memory.contextNotes(project.path, scope => message(scope === 'global' ? '全局' : '项目'));
-    return db.context(projectId, notes, message);
+    return db.context(projectId, notes, message, cwd);
   }
 
   function attachedProjectPath(id) {
@@ -145,10 +251,12 @@ async function boot() {
       if (job.checking || quitting) return;
       job.checking = true;
       try {
-        const id = await findCodexSession(codexHome(env), session.cwd, session.createdAt, job.endedAt);
+        const id = await findCodexSession(codexHome(env), session.cwd, session.createdAt, job.endedAt, {
+          launchId: session.id, legacyEndedAt: job.legacyEndedAt,
+        });
         if (quitting || discoveries.get(session.id) !== job) return;
         const current = db.session(session.id);
-        if (id && !current.nativeId) {
+        if (id && !current.nativeId && !db.linkedNativeSession(session.projectId, 'codex', id)) {
           db.updateSession(session.id, { nativeId: id });
           changed();
         }
@@ -179,6 +287,11 @@ async function boot() {
     if (options) options.draft = null;
     const retained = new Set(terminals.list().map(item => item.id));
     for (const id of runtimeOptions.keys()) if (!retained.has(id)) runtimeOptions.delete(id);
+    if (options?.installation && activeInstall?.id === terminal.id) {
+      if (closingTerminals) removeInstallStage(activeInstall.stage);
+      else void finishAgentInstall(terminal, options.installation, activeInstall);
+      return;
+    }
     if (terminal.agent !== 'shell') {
       db.updateSession(terminal.id, { exitCode: terminal.exitCode, endedAt: Date.now(), userStopped: terminal.userStopped });
       if (terminal.userStopped || terminal.exitCode || !['completed', 'failed'].includes(sessionAlerts.get(terminal.id)?.reason)) {
@@ -195,50 +308,85 @@ async function boot() {
 
   async function startSession(input, historical = null) {
     if (closingTerminals) throw new Error('FlyCode 正在退出。');
-    const cwd = attachedProjectPath(input.projectId);
-    const known = input.id ? db.session(input.id)
-      : historical ? db.linkedNativeSession(input.projectId, historical.agent, historical.nativeId) : null;
-    if (known && known.projectId !== input.projectId) throw new Error('此会话属于其他项目。');
-    if (known && known.cwd !== cwd && !historical) {
-      throw new Error('此会话记录绑定到之前的文件夹。请在当前项目的原生历史中重新打开，或手动关联。');
-    }
+    const { projectId } = input;
+    const project = attachedProjectPath(projectId);
+    const known = input.id ? db.session(input.id) : historical ? db.linkedNativeSession(projectId, historical.agent, historical.nativeId) : null;
+    if (known && known.projectId !== projectId) throw new Error('此会话属于其他项目。');
     const agent = known?.agent ?? historical?.agent ?? input.agent;
-    if (historical && cwd !== historical.cwd) throw new Error('项目的文件夹已经更改，请重新查看历史。');
     if (known && terminals.running().some(terminal => terminal.id === known.id)) return known.id;
+    const preparing = preparingSessions.get(known?.id);
+    if (preparing) return preparing.result;
     if (known && !known.nativeId) throw new Error('此会话还没有原生会话 ID。可在会话菜单中关联 ID。');
-    if (agent === 'shell') {
-      const id = randomUUID();
-      terminals.start({ id, projectId: input.projectId, agent, ...shellCommand(env), cwd, env });
-      changed();
-      return id;
-    }
     const adapter = agents.find(item => item.id === agent);
-    if (!adapter) throw new Error('请选择支持的 Agent。');
-    const yolo = input.yolo === true;
-    const prompt = typeof input.prompt === 'string' ? input.prompt.trim().slice(0, 10000) : '';
-    const context = prompt && input.includeContext ? (await projectContext(input.projectId)).text : '';
-    const initialPrompt = context ? message('{0}\n\n## 当前任务\n{1}', context, prompt) : prompt;
+    if (!adapter && agent !== 'shell') throw new Error('请选择支持的 Agent。');
     const nativeId = known?.nativeId ?? historical?.nativeId;
-    const newId = !nativeId && ['claude', 'copilot'].includes(agent) ? randomUUID() : null;
-    const file = executable(adapter.command, env);
-    if (!file) throw new Error(message('未检测到 {0}，请安装后重新检测。', adapter.label));
+    const file = adapter && agentExecutable(adapter, env);
+    if (adapter && !file) throw new Error(message('未检测到 {0}，请安装后重新检测。', adapter.label));
+    const source = historical?.cwd ?? known?.cwd ?? project;
+    const isolated = input.worktree === true || projectHasOpenTerminal(projectId, source);
+    if (isolated && nativeId && agent === 'kimi') {
+      throw new Error('Kimi Code 续接时会回到原工作目录。请在项目空闲时续接，或在新 worktree 中启动新会话。');
+    }
+    if (isolated && nativeId && ['muse', 'pi', 'kiro'].includes(agent)) {
+      throw new Error(message('{0} 的续接保留原会话目录。请在项目空闲时续接，或在新 worktree 中启动新会话。', adapter.label));
+    }
+    const fork = Boolean(isolated && nativeId && agent === 'claude');
+    const newId = fork || (!nativeId && ['claude', 'copilot', 'pi'].includes(agent)) ? randomUUID() : null;
+    const title = historical?.title || known?.title || input.title || adapter?.label;
+    const session = adapter && ((fork ? null : known) ?? db.createSession(projectId, agent, title, fork ? newId : nativeId ?? newId));
+    const id = session?.id ?? randomUUID();
+    const reservation = { projectId, cwd: source };
+    preparingSessions.set(id, reservation);
+    try {
+      reservation.result = (async () => {
+        const options = { dataPath, projectId, project, source };
+        const existing = source === project ? null : (await listProjectWorktrees(options)).find(item => item.cwd === source);
+        if (source !== project && !existing) {
+          throw new Error('此会话记录绑定到之前的文件夹。请在当前项目的原生历史中重新打开，或手动关联。');
+        }
+        const worktree = isolated ? await createProjectWorktree({ ...options, env: await loginEnvironment(agentBin), t: message }) : existing;
+        const cwd = worktree?.cwd ?? project;
+        reservation.cwd = cwd;
+        if (closingTerminals || quitting) throw new Error('FlyCode 正在退出。');
+        if (attachedProjectPath(projectId) !== project) throw new Error('项目的文件夹已经更改，请重试。');
+        if (session) return openAgentSession(input, { session, project, cwd, file, nativeId, newId, worktree, fork });
+        terminals.start({ id, projectId, agent, ...shellCommand(env), cwd, env });
+        if (worktree) runtimeOptions.set(id, { worktree });
+        historyCache.delete(projectId);
+        changed();
+        return id;
+      })();
+      return await reservation.result;
+    } catch (error) {
+      if (session && session.id !== known?.id && !quitting && !terminals.running().some(item => item.id === id)) {
+        db.removeSession(session.id);
+        changed();
+      }
+      throw error;
+    } finally {
+      preparingSessions.delete(id);
+    }
+  }
+
+  async function openAgentSession(input, { session, project, cwd, file, nativeId, newId, worktree, fork }) {
+    const { agent, projectId } = session;
     const viaScript = isWindowsScript(file);
-    if (preparingProjects.has(input.projectId)) throw new Error('此项目已有 Agent 正在启动。');
+    const yolo = input.yolo === true;
     const version = available.find(item => item.id === agent)?.version;
     const openCodeMajor = Number(/\b(\d+)\.\d+\.\d+/.exec(version ?? '')?.[1] ?? 1);
     const prepareOpenCode = agent === 'opencode' && openCodeMajor < 2;
-    if (prepareOpenCode && terminals.running().some(item => item.projectId === input.projectId && item.agent !== 'shell')) {
-      throw new Error('此项目已有 Agent 仍在运行，请先结束或回到原会话。');
-    }
-    const nativePrompt = nativeId || viaScript ? '' : initialPrompt;
-    const spec = agentCommand(agent, {
-      nativeId, newId, yolo, cwd: viaScript ? undefined : cwd,
-      prompt: nativePrompt, notifications: true,
-    });
-    const session = known ?? db.createSession(input.projectId, agent, historical?.title || input.title || adapter.label, nativeId ?? newId);
     let notifications;
-    if (prepareOpenCode) preparingProjects.add(input.projectId);
+    let draft;
     try {
+      const prompt = typeof input.prompt === 'string' ? input.prompt.trim().slice(0, 10000) : '';
+      const context = prompt && input.includeContext ? (await projectContext(projectId, cwd)).text : '';
+      const initialPrompt = context ? message('{0}\n\n## 当前任务\n{1}', context, prompt) : prompt;
+      const nativePrompt = nativeId || viaScript ? '' : initialPrompt;
+      const spec = agentCommand(agent, {
+        nativeId, newId, launchId: session.id, fork, resumeCwd: worktree?.cwd, yolo, cwd: viaScript ? undefined : cwd,
+        prompt: nativePrompt, notifications: true,
+      });
+      draft = viaScript && !nativeId ? initialPrompt : spec.input;
       const legacyBell = agent === 'antigravity' && await antigravityBellEnabled(env);
       const launchEnv = { ...env, ...spec.env };
       const onAlert = (reason, managed) => recordAlert(session.id, reason, managed);
@@ -252,31 +400,24 @@ async function boot() {
             onAlert('failed', true);
           },
         })
-        : agentNotifications(agent, app.getPath('temp'), onAlert);
+        : await agentNotifications(agent, app.getPath('temp'), onAlert, { env: launchEnv, version, file });
       if (closingTerminals || quitting) throw new Error('FlyCode 正在退出。');
-      if (attachedProjectPath(input.projectId) !== cwd) throw new Error('项目的文件夹已经更改，请重试。');
-      if (known && terminals.running().some(terminal => terminal.id === session.id)) {
-        notifications?.dispose();
-        return session.id;
-      }
+      if (attachedProjectPath(projectId) !== project) throw new Error('项目的文件夹已经更改，请重试。');
       const args = prepareOpenCode && notifications ? notifications.args : [...(notifications?.args ?? []), ...spec.args];
       const launch = agentLaunch(file, args, { ...launchEnv, ...notifications?.env });
-      terminals.start({ id: session.id, projectId: input.projectId, agent, ...launch, cwd, legacyBell });
+      terminals.start({ id: session.id, projectId, agent, ...launch, cwd, legacyBell });
     } catch (error) {
       notifications?.dispose();
-      if (!known && !quitting) db.removeSession(session.id);
       throw error;
-    } finally {
-      if (prepareOpenCode) preparingProjects.delete(input.projectId);
     }
     const live = db.updateSession(session.id, {
       cwd, exitCode: null, openedAt: Date.now(), endedAt: null, userStopped: false,
       ...(notifications?.nativeId ? { nativeId: notifications.nativeId } : {}),
     });
     sessionAlerts.delete(session.id);
-    runtimeOptions.set(session.id, { yolo, notifications, draft: (viaScript && !nativeId ? initialPrompt : spec.input) || null });
+    runtimeOptions.set(session.id, { yolo, notifications, draft: draft || null, worktree });
     notifications?.start?.();
-    historyCache.delete(input.projectId);
+    historyCache.delete(projectId);
     scheduleCodex(live);
     changed();
     return session.id;
@@ -286,7 +427,20 @@ async function boot() {
     const cwd = attachedProjectPath(projectId);
     let entry = historyCache.get(projectId);
     if (refresh || !entry || entry.cwd !== cwd || Date.now() - entry.createdAt > 12000) {
-      entry = { cwd, createdAt: Date.now(), result: listNativeHistory({ cwd, env }) };
+      const result = (async () => {
+        const worktrees = await listProjectWorktrees({ dataPath, projectId, project: cwd });
+        const items = [];
+        for (const directory of [cwd, ...worktrees.map(item => item.cwd)]) {
+          items.push(...(await listNativeHistory({ cwd: directory, env })).map(item => ({ ...item, cwd: directory })));
+        }
+        const unique = new Map();
+        for (const item of items.sort((a, b) => b.updatedAt - a.updatedAt)) {
+          const key = `${item.agent}:${item.nativeId}`;
+          if (!unique.has(key)) unique.set(key, item);
+        }
+        return [...unique.values()];
+      })();
+      entry = { cwd, createdAt: Date.now(), result };
       historyCache.set(projectId, entry);
     }
     try {
@@ -341,7 +495,7 @@ async function boot() {
       if (changingFolder && dirtyProjects.has(input.id)) {
         throw new Error('此项目有未保存的文件，请先在项目文件中保存或放弃修改，再更换文件夹。');
       }
-      if (changingFolder && terminals.running().some(terminal => terminal.projectId === input.id)) {
+      if (changingFolder && projectHasOpenTerminal(input.id)) {
         throw new Error('请先结束此项目中运行的终端，再更换文件夹。');
       }
       const project = db.saveProject(input);
@@ -350,7 +504,7 @@ async function boot() {
     },
     'projects:remove': id => {
       if (dirtyProjects.has(id)) throw new Error('移除前请保存或放弃该项目中未保存的修改。');
-      if (terminals.running().some(terminal => terminal.projectId === id)) throw new Error('移除前请结束该项目中运行的终端。');
+      if (projectHasOpenTerminal(id)) throw new Error('移除前请结束该项目中运行的终端。');
       const sessions = db.sessions().filter(session => session.projectId === id);
       db.removeProject(id);
       for (const session of sessions) {
@@ -363,12 +517,9 @@ async function boot() {
       changed();
     },
     'projects:reveal': id => shell.showItemInFolder(attachedProjectPath(id)),
-    'agents:refresh': async () => {
-      env = await loginEnvironment();
-      historyCache.clear();
-      available = await detectAgents(env);
-      changed();
-    },
+    'agents:refresh': () => refreshAgents(),
+    'agents:install': id => startAgentInstall(id),
+    'agents:download-flyenv': () => shell.openExternal('https://flyenv.com/download'),
     'agents:help': id => {
       const agent = agents.find(agent => agent.id === id);
       if (agent) return shell.openExternal(agent.site);
@@ -377,12 +528,12 @@ async function boot() {
     'session:history': async ({ projectId, refresh }) => (await projectHistory(projectId, refresh === true)).items,
     'session:resume-history': async input => {
       if (!validAgentNativeId(input.agent, input.nativeId)) throw new Error('此原生会话无法续接。');
-      const { cwd, items } = await projectHistory(input.projectId);
+      const { items } = await projectHistory(input.projectId);
       const match = items.find(item => item.agent === input.agent && item.nativeId === input.nativeId);
       if (!match) throw new Error('此会话已不在当前项目的原生历史中，请刷新列表。');
-      return startSession({ projectId: input.projectId, yolo: input.yolo }, { ...match, cwd });
+      return startSession({ projectId: input.projectId, yolo: input.yolo, worktree: input.worktree }, match);
     },
-    'session:import': input => {
+    'session:import': async input => {
       const cwd = attachedProjectPath(input.projectId);
       if (!validAgentNativeId(input.agent, input.nativeId)) throw new Error('请选择 Agent 并输入完整的原生会话 ID。');
       const nativeId = validNativeId(input.nativeId) ? input.nativeId.toLowerCase() : input.nativeId;
@@ -390,9 +541,13 @@ async function boot() {
       if (target && (target.projectId !== input.projectId || target.agent !== input.agent)) throw new Error('此会话属于其他项目或 Agent。');
       const known = db.linkedNativeSession(input.projectId, input.agent, nativeId);
       if (known && input.id && known.id !== input.id) throw new Error('此原生会话已经关联到此项目的另一条记录。');
-      if (input.id && terminals.running().some(terminal => terminal.id === input.id)) throw new Error('请先结束此会话，再修改原生会话 ID。');
       const linked = target ?? known;
-      const session = linked ? db.updateSession(linked.id, { nativeId, cwd })
+      const worktrees = linked && linked.cwd !== cwd ? await listProjectWorktrees({ dataPath, projectId: input.projectId, project: cwd }) : [];
+      if (attachedProjectPath(input.projectId) !== cwd) throw new Error('项目的文件夹已经更改，请重试。');
+      if (input.id && (preparingSessions.has(input.id) || terminals.running().some(terminal => terminal.id === input.id))) {
+        throw new Error('请先结束此会话，再修改原生会话 ID。');
+      }
+      const session = linked ? db.updateSession(linked.id, { nativeId, cwd: worktrees.some(item => item.cwd === linked.cwd) ? linked.cwd : cwd })
         : db.createSession(input.projectId, input.agent, input.title || agents.find(item => item.id === input.agent)?.label, nativeId);
       if (input.id) clearDiscovery(input.id);
       changed();
@@ -410,7 +565,7 @@ async function boot() {
       if (current && current.sequence === sequence && ['completed', 'failed', 'update'].includes(current.reason)) recordAlert(id, 'clear');
     },
     'session:remove': id => {
-      if (terminals.running().some(terminal => terminal.id === id)) throw new Error('请先结束此会话。');
+      if (preparingSessions.has(id) || terminals.running().some(terminal => terminal.id === id)) throw new Error('请先结束此会话。');
       clearDiscovery(id);
       db.removeSession(id);
       sessionAlerts.delete(id);
@@ -422,6 +577,7 @@ async function boot() {
       const options = runtimeOptions.get(id);
       if (options) { options.draft = null; changed(); }
     },
+    'terminal:clipboard-text': () => clipboard.readText(),
     'terminal:open-link': async uri => {
       const url = typeof uri === 'string' ? URL.parse(uri) : null;
       if (!url || !['http:', 'https:'].includes(url.protocol)) {
@@ -701,15 +857,17 @@ async function boot() {
   tray.on('click', showWindow);
   refreshTrayMenu();
   createWindow();
-  available = await detectAgents(env);
+  await refreshAgents(false);
   if (quitting) return;
-  for (const session of db.sessions().filter(item => item.agent === 'codex' && !item.nativeId).slice(0, 12)) {
+  for (const session of db.sessions().filter(item => item.agent === 'codex' && !item.nativeId)) {
+    if (quitting || closingTerminals) return;
     const job = scheduleCodex(session);
     if (job) {
       const following = db.nextCodexStart(session);
-      job.endedAt = Math.min(session.endedAt ?? Date.now(), following == null ? Infinity : following - 1);
+      job.endedAt = session.endedAt ?? Date.now();
+      job.legacyEndedAt = Math.min(job.endedAt, following == null ? Infinity : following - 1);
       job.remaining = 1;
-      void job.tick();
+      await job.tick();
     }
   }
   changed();

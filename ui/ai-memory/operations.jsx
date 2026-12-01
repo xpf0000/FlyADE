@@ -4,7 +4,8 @@ import { displayDate, resultData } from './records.jsx';
 
 const clients = [
   ['codex', 'Codex'], ['claude', 'Claude Code'], ['kimi', 'Kimi Code'],
-  ['opencode', 'OpenCode'], ['copilot', 'GitHub Copilot CLI'], ['antigravity', 'Antigravity CLI'],
+  ['opencode', 'OpenCode'], ['copilot', 'GitHub Copilot CLI'], ['antigravity', 'Antigravity CLI'], ['zcode', 'ZCode'],
+  ['muse', 'Muse Code'], ['pi', 'Pi'], ['kiro', 'Kiro CLI'],
 ];
 
 function useOperation(t, notify) {

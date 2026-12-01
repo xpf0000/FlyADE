@@ -31,6 +31,58 @@ test('Windows detects a global npm agent shim and skips the Unix shim beside it'
   assert.match(terminals.snapshot('shim').chunks.map(chunk => chunk.data).join(''), /1\.2\.3/);
 });
 
+test('Windows detects an agent after its first version probe fails', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'FlyCode CLI retry-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, 'opencode.cmd'), [
+    '@echo off',
+    'if not exist "%~dp0started" (',
+    '  type nul > "%~dp0started"',
+    '  exit /b 1',
+    ')',
+    'if "%~1"=="--version" echo 1.2.3',
+    '',
+  ].join('\r\n'));
+  const agent = (await detectAgents({ ...process.env, PATH: dir, PATHEXT: '.CMD' }))
+    .find(item => item.id === 'opencode');
+  assert.equal(agent.available, true);
+  assert.equal(agent.version, '1.2.3');
+  assert.deepEqual(agent.probeFailures, [
+    { message: '版本检测退出码为 {0}', value: 1, output: '' },
+  ]);
+});
+
+test('Windows reports the reasons for both failed version probes', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'FlyCode CLI failure-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const cmd = join(dir, 'opencode.cmd');
+  await writeFile(cmd, [
+    '@echo off',
+    'if not exist "%~dp0started" (',
+    '  type nul > "%~dp0started"',
+    '  echo Runtime unavailable 1>&2',
+    '  exit /b 5',
+    ')',
+    'echo Unsupported runtime 1>&2',
+    'exit /b 7',
+    '',
+  ].join('\r\n'));
+  const agents = await detectAgents({ ...process.env, PATH: dir, PATHEXT: '.CMD' });
+  const agent = agents.find(item => item.id === 'opencode');
+  assert.equal(agent.available, false);
+  assert.equal(agent.path, cmd);
+  assert.deepEqual(agent.probeFailures, [
+    { message: '版本检测退出码为 {0}', value: 5, output: 'Runtime unavailable' },
+    { message: '版本检测退出码为 {0}', value: 7, output: 'Unsupported runtime' },
+  ]);
+  const missing = agents.find(item => item.id === 'copilot');
+  assert.equal(missing.problem, 'PATH 中找不到 {0}');
+});
+
 test('Windows login environment contains one PATH and retains the system PowerShell directory', {
   skip: process.platform !== 'win32',
 }, async () => {

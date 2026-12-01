@@ -50,6 +50,7 @@ done
   }, project);
   await page.getByRole('button', { name: '打开文件夹' }).click();
   await page.getByRole('button', { name: '打开终端', exact: true }).click();
+  await page.getByRole('button', { name: '启动终端', exact: true }).click();
   const host = page.locator('.xterm-host').first();
   await host.locator('.xterm-screen > canvas:not([class])').waitFor();
   const id = await page.evaluate(async () => (await window.flycode.workspace()).terminals[0].id);

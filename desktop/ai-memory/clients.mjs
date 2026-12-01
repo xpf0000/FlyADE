@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import * as TOML from '@ltd/j-toml';
 import { applyEdits, modify, parse } from 'jsonc-parser';
+import { museConfigHome, piAgentHome, zcodeHome } from '../agents.mjs';
 import { AtomicFile } from './vendor/fork/AtomicFile.mjs';
 import { openRegularFile } from './vendor/fork/RegularFile.mjs';
 
@@ -14,6 +15,10 @@ export const CLIENTS = {
   opencode: 'openCode',
   copilot: 'copilotCli',
   antigravity: 'antigravity',
+  zcode: 'zcode',
+  muse: 'muse',
+  pi: 'pi',
+  kiro: 'kiro',
 };
 
 const serverName = 'flycode-memory';
@@ -47,6 +52,10 @@ async function configPath(client, home, env) {
     case 'claude': path = join(env.CLAUDE_CONFIG_DIR || home, '.claude.json'); break;
     case 'kimi': path = join(env.KIMI_CODE_HOME || join(home, '.kimi-code'), 'mcp.json'); break;
     case 'antigravity': path = join(env.GEMINI_HOME || join(home, '.gemini'), 'config', 'mcp_config.json'); break;
+    case 'zcode': path = join(zcodeHome(env, home), 'cli', 'config.json'); break;
+    case 'muse': path = join(museConfigHome(env, home), 'settings.json'); break;
+    case 'pi': path = join(piAgentHome(env, home), 'mcp.json'); break;
+    case 'kiro': path = join(home, '.kiro', 'settings', 'mcp.json'); break;
     case 'copilot':
       path = join(env.COPILOT_HOME || env.COPILOT_CONFIG_DIR || join(home, '.copilot'), 'mcp-config.json');
       break;
@@ -73,6 +82,8 @@ function valueForClient(client, url, token) {
   const headers = { Authorization: `Bearer ${token}` };
   if (client === 'codex') return { url, http_headers: headers };
   if (client === 'kimi') return { url, headers };
+  if (client === 'muse') return { transport: 'streamable_http', mode: 'optional', url, headers };
+  if (client === 'pi' || client === 'kiro') return { url, headers };
   if (client === 'antigravity') return { serverUrl: url, headers };
   if (client === 'opencode') return { type: 'remote', url, headers };
   if (client === 'copilot') return { tools: ['*'], type: 'http', url, source: 'user', headers };
@@ -89,7 +100,17 @@ function tomlSnippet(value, newline = '\n') {
   ].join(newline);
 }
 
-const serverField = client => client === 'opencode' ? 'mcp' : client === 'codex' ? 'mcp_servers' : 'mcpServers';
+function serverPath(client) {
+  if (client === 'zcode') return ['mcp', 'servers'];
+  if (client === 'opencode') return ['mcp'];
+  return [['codex', 'muse'].includes(client) ? 'mcp_servers' : 'mcpServers'];
+}
+
+function emptyConfig(client) {
+  if (client === 'codex') return '';
+  if (client === 'muse') return '{\n  "schema_version": 1\n}\n';
+  return '{}\n';
+}
 
 function parseConfig(raw, client) {
   let parsed;
@@ -102,7 +123,12 @@ function parseConfig(raw, client) {
       if (errors.length) unavailable();
     }
     if (!isObject(parsed)) unavailable();
-    const servers = own(parsed, serverField(client));
+    let servers = parsed;
+    for (const field of serverPath(client)) {
+      if (servers === undefined) break;
+      if (!isObject(servers)) unavailable();
+      servers = own(servers, field);
+    }
     if (servers !== undefined && !isObject(servers)) unavailable();
     return servers;
   } catch {
@@ -119,7 +145,8 @@ export function clientSnippet(client, url, token) {
   if (!Object.hasOwn(CLIENTS, client)) throw new Error('client_unsupported');
   const value = valueForClient(client, url, token);
   if (client === 'codex') return tomlSnippet(value);
-  return JSON.stringify({ [serverField(client)]: { [serverName]: value } }, null, 2);
+  const servers = serverPath(client).reduceRight((entry, field) => ({ [field]: entry }), { [serverName]: value });
+  return JSON.stringify({ ...JSON.parse(emptyConfig(client)), ...servers }, null, 2);
 }
 
 export async function isMemoryClientConfigured(client, url, token, home, env) {
@@ -137,7 +164,7 @@ export async function configureMemoryClient(client, url, token, home, env) {
   try {
     const path = await configPath(client, home, env);
     const existing = await readConfig(path);
-    const raw = existing ?? (client === 'codex' ? '' : '{}\n');
+    const raw = existing ?? emptyConfig(client);
     const servers = parseConfig(raw, client);
     const value = valueForClient(client, url, token);
     const current = servers && own(servers, serverName);
@@ -148,7 +175,7 @@ export async function configureMemoryClient(client, url, token, home, env) {
     const newline = raw.includes('\r\n') ? '\r\n' : '\n';
     const next = client === 'codex'
       ? `${raw}${raw && !raw.endsWith('\n') ? newline : ''}${raw ? newline : ''}${tomlSnippet(value, newline)}`
-      : applyEdits(raw, modify(raw, [serverField(client), serverName], value, {
+      : applyEdits(raw, modify(raw, [...serverPath(client), serverName], value, {
         formattingOptions: { insertSpaces: true, tabSize: 2, eol: newline },
       }));
     const written = parseConfig(next, client);

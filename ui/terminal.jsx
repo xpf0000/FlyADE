@@ -18,6 +18,10 @@ const platform = navigator.platform.startsWith('Win') ? 'win32' : undefined;
 const mac = navigator.platform.startsWith('Mac');
 // ConPTY's Win32 input sequence carries the virtual key, scan code and Ctrl modifier.
 const windowsCtrlJ = '\x1b[74;36;10;1;8;1_';
+const installResults = {
+  running: '正在安装…', checking: '正在刷新 PATH 并检测…', success: '安装完成，已检测到 CLI',
+  failed: '安装失败 · 退出码 {0}', cancelled: '安装已取消', undetected: '安装命令已完成，CLI 检测未通过',
+};
 const terminalThemes = {
   dark: {
     background: '#1e211f', foreground: '#eeece5', cursor: '#e99573', cursorAccent: '#1e211f',
@@ -111,13 +115,25 @@ function TerminalPane({ item, position, active, label, select, attention, markAt
     // Disable clipboard control sequences. Clipboard shortcuts still work through the app.
     const oscClipboard = term.parser.registerOscHandler(52, () => true);
     term.attachCustomKeyEventHandler(event => {
-      if (event.type !== 'keydown' || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return true;
+      if (event.type !== 'keydown' || !event.ctrlKey || event.altKey || event.metaKey) return true;
       if (event.code === 'KeyC' && term.hasSelection()) {
         event.preventDefault();
         void api.copy(term.getSelection()).catch(error => notice(error.message, true));
         return false;
       }
-      if (platform === 'win32' && event.code === 'KeyJ') {
+      if (platform === 'win32' && event.code === 'KeyV') {
+        event.preventDefault();
+        if (attached && available.current) {
+          const forwardEmptyClipboard = !event.shiftKey;
+          void api.readTerminalClipboard().then(text => {
+            if (disposed || !available.current || document.activeElement !== term.textarea) return;
+            if (text) paste(text);
+            else if (forwardEmptyClipboard) api.write(id, '\x16');
+          }).catch(error => notice(error.message, true));
+        }
+        return false;
+      }
+      if (platform === 'win32' && event.code === 'KeyJ' && !event.shiftKey) {
         event.preventDefault();
         if (attached && available.current) api.write(id, windowsCtrlJ);
         return false;
@@ -289,11 +305,15 @@ function TerminalPane({ item, position, active, label, select, attention, markAt
   }
 
   if (!opened) return null;
+  const result = item.stopping ? t("正在结束") : item.installation
+    ? t(item.installation.error && item.installation.status === 'failed' ? '安装失败' : installResults[item.installation.status], item.exitCode ?? t('未知'))
+    : item.running ? t("已连接") : item.userStopped ? t("已结束") : t("已退出 · {0}", item.exitCode ?? t('未知'));
   return <section className="terminal-pane" data-position={position} inert={!visible}>
     <div className="terminal-pane-header">
-      <TerminalIcon size={15} /><strong title={label}>{label}</strong>
+      <TerminalIcon size={15} /><strong title={item.cwd ? `${label}\n${item.cwd}` : label}>{label}</strong>
+      {item.worktree && <span className="terminal-mode" title={`${item.worktree.branch}\n${item.cwd}`}>Worktree</span>}
       {item.yolo && <span className="terminal-mode" title={t("YOLO 模式")}>YOLO</span>}
-      <span className="terminal-result">{item.stopping ? t("正在结束") : item.running ? t("已连接") : item.userStopped ? t("已结束") : t("已退出 · {0}", item.exitCode ?? t('未知'))}</span>
+      <span className="terminal-result" data-install={Boolean(item.installation)} role={item.installation ? 'status' : undefined} title={item.installation ? result : undefined}>{result}</span>
       <div className="terminal-pane-actions">
         {canInput && draft && <button type="button" className="stop-button terminal-draft" onClick={insertDraft}
           disabled={!interactive} title={t("粘贴任务草稿")} aria-label={t("粘贴任务草稿")}>
@@ -313,6 +333,7 @@ function TerminalPane({ item, position, active, label, select, attention, markAt
         </button>}
       </div>
     </div>
+    {item.installation?.error && <p className="terminal-install-error" role="alert">{t(item.installation.error)}</p>}
     <div className="terminal-surface" onFocus={active ? undefined : select} onDragEnter={fileDrag} onDragOver={fileDrag} onDrop={insertFiles}
       onDragLeave={event => {
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false);
@@ -365,7 +386,8 @@ export function TerminalDeck({
           attention={attentionFor(item.id)} markAttention={markAttention} stop={stop} draft={draftFor(item.id)}
           onDraftApplied={onDraftApplied} capture={capture} capturing={capturing} notice={notice} theme={theme} />)}
     </div>
-    <div className="terminal-foot">{platform === 'win32' ? `${t("Ctrl+J 换行")} · ` : ''}{t("Ctrl+C 复制选中文字或中断进程")}
+    <div className="terminal-foot">{platform === 'win32' && <>{t("Ctrl+J 换行")} · {t("Ctrl+V 粘贴")} · {t("鼠标模式下 Shift 拖选")} · </>}
+      {t("Ctrl+C 复制选中文字或中断进程")}
       <span>{t(mac ? "⌘K 启动新会话" : "Ctrl+K 启动新会话")}</span></div>
   </div>;
 }

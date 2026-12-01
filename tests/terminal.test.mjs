@@ -14,6 +14,12 @@ const shell = {
 
 test('PTY supports input, resize, Unicode, replay and exit', { timeout: 7000 }, async () => {
   const service = new Terminals();
+  if (windows) {
+    // PowerShell queries the cursor position. In the desktop xterm answers this.
+    service.on('data', ({ id, data }) => {
+      if (data.includes('\x1b[6n')) service.write(id, '\x1b[1;1R');
+    });
+  }
   try {
     service.start({ id: 'first', projectId: 'p', agent: 'shell', ...shell });
     service.resize('first', 100, 30);
@@ -32,14 +38,21 @@ test('PTY supports input, resize, Unicode, replay and exit', { timeout: 7000 }, 
   }
 });
 
-test('only one agent per project can run; terminals and other projects stay available', { timeout: 7000 }, async () => {
+test('a project can run multiple agents and exceed twelve active terminals', { timeout: 15000 }, async () => {
   const service = new Terminals();
+  const launch = windows ? { ...shell, file: process.env.ComSpec || 'C:\\Windows\\System32\\cmd.exe', args: ['/d', '/q'] } : shell;
+  const entries = [
+    { id: 'first', projectId: 'p', agent: 'codex' },
+    { id: 'second', projectId: 'p', agent: 'codex' },
+    { id: 'third', projectId: 'p', agent: 'claude' },
+    ...Array.from({ length: 10 }, (_, index) => ({ id: `shell-${index}`, projectId: 'p', agent: 'shell' })),
+  ];
   try {
-    service.start({ ...shell, id: 'first', projectId: 'p', agent: 'codex' });
-    assert.throws(() => service.start({ ...shell, id: 'second', projectId: 'p', agent: 'claude' }), /仍在运行/);
-    service.start({ ...shell, id: 'shell', projectId: 'p', agent: 'shell' });
-    service.start({ ...shell, id: 'third', projectId: 'other', agent: 'claude' });
-    assert.equal(service.running().length, 3);
+    for (const entry of entries) service.start({ ...launch, ...entry });
+    assert.equal(service.running().length, 13);
+    service.start({ ...launch, ...entries[0] });
+    assert.equal(service.running().length, 13);
+    assert.ok(entries.every(({ id }) => service.snapshot(id)?.running));
   } finally {
     const exited = !service.running().length ? Promise.resolve() : new Promise(resolve => {
       service.on('end', () => {
@@ -48,7 +61,7 @@ test('only one agent per project can run; terminals and other projects stay avai
     });
     service.stopAll();
     await exited;
-    for (const id of ['first', 'shell', 'third']) {
+    for (const { id } of entries.filter(({ id }) => service.snapshot(id))) {
       assert.equal(service.snapshot(id).running, false);
       assert.equal(service.snapshot(id).stopping, false);
       assert.equal(service.snapshot(id).userStopped, true);

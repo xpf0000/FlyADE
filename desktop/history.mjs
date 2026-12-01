@@ -5,7 +5,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { constants as zstd, createZstdDecompress } from 'node:zlib';
-import { codexHome, validAgentNativeId } from './agents.mjs';
+import { codexHome, isCodexSubagent, piAgentHome, validAgentNativeId, zcodeHome } from './agents.mjs';
+import { listMuseSessions } from './muse-history.mjs';
 
 const historyLimit = 100;
 const candidateLimit = 400;
@@ -203,12 +204,6 @@ function realPrompt(value) {
     !/^\s*(?:<|#\s+AGENTS\.md\b|#\s+Instructions\b)/i.test(value);
 }
 
-function isCodexSubagent(meta) {
-  const identifiableChild = /sub.?agent|guardian.?review/i;
-  const source = meta.source && typeof meta.source === 'object' ? Object.keys(meta.source).join(' ') : meta.source;
-  return meta.parent_thread_id || identifiableChild.test(source ?? '') || identifiableChild.test(meta.thread_source ?? '');
-}
-
 async function mapFiles(files, parse) {
   const output = [];
   for (let offset = 0; offset < files.length; offset += 8) {
@@ -384,6 +379,33 @@ async function openCodeHistory(env, scope) {
   return rows.map(row => entry('opencode', row.id, row.title, timestamp(row.updatedAt))).filter(Boolean);
 }
 
+async function zcodeHistory(env, scope) {
+  const home = zcodeHome(env);
+  const settings = await readSlice(join(home, 'cli', 'config.json'), openingLimit);
+  const storedPath = parseJSON(settings?.raw ?? '')?.storage?.sessionDbPath;
+  const choice = env.ZCODE_SESSION_DB_PATH || env.ZCODE_SESSION_DB || storedPath;
+  if (choice === ':memory:') return [];
+  const file = typeof choice !== 'string' || !choice
+    ? join(home, 'cli', 'db', 'db.sqlite')
+    : choice.startsWith('~/') ? join(dirname(home), choice.slice(2)) : resolve(scope.paths[0], choice);
+  const windows = process.platform === 'win32';
+  const paths = windows ? scope.paths.map(path => path.replaceAll('\\', '/')) : scope.paths;
+  const directory = windows ? "replace(directory, char(92), '/') COLLATE NOCASE" : 'directory';
+  const rows = await readDatabase(file, db => {
+    const columns = new Set(db.prepare('PRAGMA table_info(session)').all().map(item => item.name));
+    const inactive = ['time_archived', 'time_deleted'].filter(name => columns.has(name));
+    const active = inactive.map(name => `AND ${name} IS NULL`).join(' ');
+    const purging = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'session_purge'").get()
+      ? 'AND NOT EXISTS (SELECT 1 FROM session_purge WHERE session_id = session.id)' : '';
+    return db.prepare(`
+      SELECT id, substr(title, 1, 4096) AS title, time_updated AS updatedAt
+      FROM session WHERE ${directory} IN (${paths.map(() => '?').join(', ')}) AND parent_id IS NULL ${active} ${purging}
+      ORDER BY time_updated DESC LIMIT ?
+    `).all(...paths, historyLimit);
+  });
+  return rows.map(row => entry('zcode', row.id, row.title, timestamp(row.updatedAt))).filter(Boolean);
+}
+
 async function copilotIndex(home, scope) {
   const placeholders = scope.paths.map(() => '?').join(', ');
   const rows = await readDatabase(join(home, 'session-store.db'), db => db.prepare(`
@@ -478,6 +500,52 @@ async function antigravityHistory(env, scope) {
   return matches;
 }
 
+async function museHistory(env, scope) {
+  const sessions = await listMuseSessions(scope.paths[0], env);
+  return (await mapFiles(sessions, async session => {
+    if (!session || session.parentSessionId || session.kind === 'subagent' || !(await scope.matches(session.workspaceRoot))) return null;
+    return entry('muse', session.sessionId, session.title || session.name || session.firstUserPrompt, timestamp(session.updatedAt));
+  })).filter(Boolean);
+}
+
+async function piHistory(env, scope) {
+  const home = piAgentHome(env, userHome(env));
+  const settings = parseJSON((await readSlice(join(home, 'settings.json'), openingLimit))?.raw ?? '');
+  const configured = env.PI_CODING_AGENT_SESSION_DIR || settings?.sessionDir;
+  const folders = typeof configured === 'string' && configured
+    ? [configured.startsWith('~/') ? join(userHome(env), configured.slice(2)) : resolve(scope.paths[0], configured)]
+    : scope.paths.map(path => join(home, 'sessions', `--${path.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`));
+  const files = (await Promise.all([...new Set(folders)].map(async folder =>
+    optionsFor(folder, sessionFiles(await directoryEntries(folder, candidateLimit), /\.jsonl$/), candidateLimit)))).flat();
+  return mapFiles(files, async file => {
+    const contents = await readSlice(file, openingLimit);
+    if (!contents) return null;
+    const records = parseLines(contents.raw);
+    const header = records[0];
+    if (header?.type !== 'session' || !(await scope.matches(header.cwd))) return null;
+    const firstUser = records.find(record => record.type === 'message' && record.message?.role === 'user')?.message?.content;
+    const prompt = typeof firstUser === 'string' ? firstUser : Array.isArray(firstUser) ? firstUser.find(part => part?.type === 'text')?.text : '';
+    const tail = contents.clipped ? parseLines((await readSlice(file, openingLimit, true))?.raw ?? '') : records;
+    const name = tail.findLast(record => record.type === 'session_info')?.name;
+    return entry('pi', header.id, name || prompt, contents.mtime);
+  });
+}
+
+async function kiroHistory(env, scope) {
+  const folder = join(userHome(env), '.kiro', 'sessions', 'cli');
+  const names = sessionFiles(await directoryEntries(folder, candidateLimit), /^[\da-f-]{36}\.json$/i);
+  const files = await optionsFor(folder, names, candidateLimit);
+  return mapFiles(files, async file => {
+    const contents = await readSlice(file, openingLimit);
+    const metadata = parseJSON(contents?.raw ?? '');
+    if (!metadata || metadata.deleted_at || metadata.parent_session_id || !(await scope.matches(metadata.cwd))) return null;
+    const id = basename(file, '.json');
+    const storedId = metadata.session_id ?? metadata.id;
+    if (storedId && storedId !== id) return null;
+    return entry('kiro', id, metadata.title || metadata.name, timestamp(metadata.updated_at, contents.mtime));
+  });
+}
+
 const readers = new Map([
   ['codex', codexHistory],
   ['claude', claudeHistory],
@@ -485,6 +553,10 @@ const readers = new Map([
   ['opencode', openCodeHistory],
   ['copilot', copilotHistory],
   ['antigravity', antigravityHistory],
+  ['zcode', zcodeHistory],
+  ['muse', museHistory],
+  ['pi', piHistory],
+  ['kiro', kiroHistory],
 ]);
 
 export async function listNativeHistory({ cwd, env = process.env, agents = [...readers.keys()] }) {

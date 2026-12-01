@@ -2,11 +2,11 @@ import { localeTag, setLanguage, t } from './i18n.mjs';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
-  ArrowRight, ArrowUpRight, Bell, BookOpen, Camera, ChevronRight, CircleAlert, CircleDot,
-  Clock3, Code2, Command, Folder, FolderOpen, FolderPlus, GitBranch, History, MoreHorizontal, PanelRight,
+  ArrowRight, ArrowUpRight, Bell, BookOpen, Braces, Camera, ChevronRight, CircleAlert, CircleDot,
+  Clock3, Code2, Command, Download, Folder, FolderOpen, FolderPlus, GitBranch, History, Monitor, MoreHorizontal, PanelRight,
   Pin, Plus, Power, RefreshCw, Settings2, Sparkles, Terminal, X, Zap,
 } from 'lucide-react';
-import { ImportDialog, LaunchDialog, Modal, NoteDialog, PreviewDialog, ProjectDialog, SimpleDialog } from './dialogs.jsx';
+import { ImportDialog, InstallEnvironmentDialog, LaunchDialog, Modal, NoteDialog, PreviewDialog, ProjectDialog, SimpleDialog, WorktreeOption } from './dialogs.jsx';
 import { TerminalDeck } from './terminal.jsx';
 import { HistoryDialog } from './history.jsx';
 import { FilesWorkbench } from './files.jsx';
@@ -14,7 +14,7 @@ import { Settings } from './settings.jsx';
 import ScrollArea from './scroll-area.jsx';
 import { ToastProvider, useToast } from './toast.jsx';
 import { defaultPreferences } from '../desktop/preference-defaults.mjs';
-import { captureFilesId } from '../desktop/capture-paths.mjs';
+import { fileLocations } from '../desktop/file-locations.mjs';
 import appIcon from '../assets/flycode-app.png';
 import './style.css';
 
@@ -22,13 +22,14 @@ const api = window.flycode;
 const mac = navigator.platform.startsWith('Mac');
 const systemAppearance = matchMedia('(prefers-color-scheme: dark)');
 const resolveTheme = mode => mode === 'system' ? (systemAppearance.matches ? 'dark' : 'light') : mode;
+const systemFolderIcons = { downloads: Download, desktop: Monitor };
 const MemoryCenter = lazy(() => import('./ai-memory/index.jsx'));
 const agentDefaults = [
   { id: 'codex', label: 'Codex', available: false },
   { id: 'claude', label: 'Claude Code', available: false },
 ];
 const empty = { projects: [], sessions: [], terminals: [], agents: [] };
-const memoryAgentIds = ['codex', 'claude', 'kimi', 'opencode', 'copilot', 'antigravity'];
+const memoryAgentIds = ['codex', 'claude', 'kimi', 'opencode', 'copilot', 'antigravity', 'zcode', 'muse', 'pi', 'kiro'];
 const memoryErrors = {
   memory_mcp_start_failed: '无法启动 MCP 服务。', memory_mcp_port_in_use: 'MCP 端口已被占用。',
   memory_mcp_stop_failed: '未能保存 MCP 的停止状态。', memory_no_agents: '未检测到可配置的 Agent。',
@@ -43,6 +44,10 @@ function Glyph({ name, size = 18 }) {
   if (name === 'kimi') return <Sparkles size={size} />;
   if (name === 'opencode') return <FolderOpen size={size} />;
   if (name === 'copilot') return <Zap size={size} />;
+  if (name === 'zcode') return <Braces size={size} />;
+  if (name === 'muse') return <Sparkles size={size} />;
+  if (name === 'pi') return <span aria-hidden="true" style={{ fontSize: size + 2 }}>π</span>;
+  if (name === 'kiro') return <Command size={size} />;
   return <Terminal size={size} />;
 }
 
@@ -81,7 +86,7 @@ function storeSelection(key, value) {
 
 function Sidebar({ projects, active, agents, running, currentTerminalId, add, change, showAgents, open, labelFor }) {
   return <aside className="sidebar">
-    <div className="sidebar-scroll">
+    <ScrollArea className="sidebar-scroll" label={t("工作台导航")}>
       <button type="button" className="home-link" aria-current={active ? undefined : 'page'} onClick={() => change(null)}>
         <span className="nav-home-icon"><PanelRight size={16} /></span> {t("工作台")} <ChevronRight size={14} className="nav-caret" />
       </button>
@@ -105,7 +110,7 @@ function Sidebar({ projects, active, agents, running, currentTerminalId, add, ch
           </button>)}
         </div>
       </>}
-    </div>
+    </ScrollArea>
     <div className="sidebar-foot">
       <button className="agent-manager" type="button" onClick={showAgents}>
         <span className="agent-manager-icon"><Settings2 size={17} /></span>
@@ -198,6 +203,7 @@ function Sessions({ sessions, terminals, agents, select, menu, activeMenu, actio
               <button onClick={() => action('rename', session)}>{t("重命名")}</button>
               <button onClick={() => action('import', session)} disabled={terminal?.running}>{t("关联原生 ID")}</button>
               {terminal && <button onClick={() => action('output', session)}>{t("查看终端输出")}</button>}
+              {session.nativeId && <button onClick={() => action('resume-worktree', session)} disabled={terminal?.running || !projectAvailable}>{t('在新 worktree 中续接')}</button>}
               {session.nativeId && agents.some(agent => agent.id === session.agent && agent.yolo) &&
                 <button onClick={() => action('resume-yolo', session)} disabled={terminal?.running || !projectAvailable}>{t("使用 YOLO 续接")}</button>}
               <button onClick={() => action('handoff', session)} disabled={terminal?.running || !projectAvailable}>{t("交接给另一位 Agent")}</button>
@@ -213,7 +219,6 @@ function Sessions({ sessions, terminals, agents, select, menu, activeMenu, actio
 }
 
 function ProjectHome({ project, agents, sessions, terminals, launch, shell, edit, reveal, ...sessionProps }) {
-  const running = terminals.find(item => item.projectId === project.id && item.agent !== 'shell' && item.running);
   return <div className="content project-home">
     <header className="project-header">
       <div className="eyebrow"><Folder size={14} /> {t("本地项目")} {project.kind && <><ChevronRight size={12} /> {t(project.kind)}</>}</div>
@@ -227,7 +232,7 @@ function ProjectHome({ project, agents, sessions, terminals, launch, shell, edit
     </header>
     <section className="launch-surface">
       <div className="launch-top">
-        <div className="launch-title"><span className="mini-terminal"><Terminal size={19} /></span><div><h2>{t("开始工作")}</h2><p>{running ? t("此项目已有 Agent 会话在运行。") : t("选一个 Agent，或直接打开本地终端。")}</p></div></div>
+        <div className="launch-title"><span className="mini-terminal"><Terminal size={19} /></span><div><h2>{t("开始工作")}</h2><p>{t("选一个 Agent，或直接打开本地终端。")}</p></div></div>
         <button className="button primary" onClick={() => launch()} disabled={!project.available}><Plus size={16} /> {t("启动会话")} <kbd>{mac ? '⌘K' : 'Ctrl+K'}</kbd></button>
       </div>
       <div className="launch-options">
@@ -281,14 +286,34 @@ function Inspector({ project, notes, mode, setMode, scope, changeScope, attentio
   </aside>;
 }
 
-function AgentsDialog({ agents, close, refresh, help }) {
+function AgentsDialog({ agents, close, refresh, help, install, installations, activeInstall, checkingInstall, open }) {
   const [busy, setBusy] = useState(false);
   return <Modal title={t("本机 Agent")} subtitle={t("启动时使用本机 CLI 和已有登录。")} close={close}>
-    <div className="agents-status">{agents.map(agent => <div key={agent.id}>
-      <span className={`quick-icon ${agent.id}`}><Glyph name={agent.id} size={18} /></span>
-      <span><strong>{agent.label}</strong><small>{agent.version || t(agent.problem || "未检测到")}</small></span>
-      <button type="button" className="text-button" onClick={() => help(agent.id)}>{t("安装说明")} <ArrowUpRight size={14} /></button>
-    </div>)}</div>
+    <div className="agents-status">{agents.map(agent => {
+      const failure = agent.probeFailures?.at(-1);
+      const installation = installations.findLast(item => item.installation.agent === agent.id);
+      const active = installation && installation.id === activeInstall?.id;
+      return <div key={agent.id}>
+        <span className={`quick-icon ${agent.id}`}><Glyph name={agent.id} size={18} /></span>
+        <div className="agent-status-text">
+          <strong>{agent.label}</strong>
+          <small>{agent.version || (failure ? t(failure.message, failure.value) : t(agent.problem || "未检测到", agent.command))}</small>
+          {failure && <details className="agent-probe-details">
+            <summary>{t("查看检测详情")}</summary>
+            <code>{agent.path}</code>
+            <ol>{agent.probeFailures.map(({ message, value, output }, index) => <li key={index}>
+              {t(message, value)}{output && <pre>{output}</pre>}
+            </li>)}</ol>
+          </details>}
+        </div>
+        <div className="agent-install-actions">
+          <button type="button" className="text-button" onClick={() => help(agent.id)}>{t("安装说明")} <ArrowUpRight size={14} /></button>
+          {installation && !active && <button type="button" className="text-button" onClick={() => open(installation)}>{t("安装日志")}</button>}
+          <button type="button" className="button secondary" disabled={Boolean(checkingInstall) || Boolean(activeInstall) && !active}
+            onClick={() => active ? open(installation) : install(agent.id)}>{t(checkingInstall === agent.id ? "正在检测…" : active ? "查看安装终端" : "安装")}</button>
+        </div>
+      </div>;
+    })}</div>
     <div className="modal-actions"><button type="button" className="button secondary" disabled={busy} onClick={async () => {
       setBusy(true);
       try { await refresh(); } finally { setBusy(false); }
@@ -315,10 +340,11 @@ function App({ initialSettings }) {
   const [memory, setMemory] = useState({ projectId: null, project: [], global: [] });
   const [context, setContext] = useState(null);
   const [modal, setModal] = useState(null);
+  const [checkingInstall, setCheckingInstall] = useState(null);
+  const [installProblems, setInstallProblems] = useState(null);
   const [menu, setMenu] = useState(null);
   const showNotice = useToast();
   const [filesScope, setFilesScope] = useState(() => initialValue('flycode.files-open') ? 'project' : null);
-  const capturesOpen = filesScope === captureFilesId;
   const [workspaceKey, setWorkspaceKey] = useState(0);
   const [drafts, setDrafts] = useState({});
   const appearance = settings.theme === 'system' ? (systemDark ? 'dark' : 'light') : settings.theme;
@@ -409,9 +435,12 @@ function App({ initialSettings }) {
   const canQuickSetup = configuredClients && (setupRetry || agents.some(agent => agent.available && memoryAgentIds.includes(agent.id) && !configuredClients.includes(agent.id)));
   const mcpLabel = t(memoryService?.running ? 'MCP 运行中' : memoryService ? 'MCP 已停止' : 'MCP 正在读取');
   const activeId = project?.id;
-  const terminals = data.terminals.filter(item => item.running ? !item.stopping
-    : output?.id === item.id && output.startedAt === item.startedAt);
-  const running = terminals.filter(item => item.running);
+  const worktreeRequired = Boolean(project && data.terminals.some(item => item.running && (item.projectId === activeId || (!item.installation && item.cwd === project.path))));
+  const installations = data.terminals.filter(item => item.installation);
+  const activeInstall = installations.find(item => ['running', 'checking'].includes(item.installation.status));
+  const terminals = data.terminals.filter(item => (item.installation && (item.id === terminalId || split?.includes(item.id)))
+    || (item.running ? !item.stopping : output?.id === item.id && output.startedAt === item.startedAt));
+  const running = terminals.filter(item => item.running && !item.stopping);
   const requestedTerminal = data.terminals.find(item => item.id === terminalId);
   const closingSelection = requestedTerminal && !terminals.includes(requestedTerminal);
   const splitTerminal = split && terminals.find(item => item.id !== terminalId && split.includes(item.id));
@@ -505,7 +534,7 @@ function App({ initialSettings }) {
   function showTerminal(item) {
     if (!item) return;
     setWorkspaceKey(value => value + 1);
-    if (item.projectId !== activeId) {
+    if (!item.installation && item.projectId !== activeId) {
       setActive(item.projectId);
       storeSelection('flycode.project', item.projectId);
       changeScope('project');
@@ -521,6 +550,28 @@ function App({ initialSettings }) {
     });
     storeSelection('flycode.terminal', item.id);
     setMenu(null);
+  }
+
+  function openInstallation(item) {
+    closeModal();
+    showTerminal(item);
+  }
+
+  async function installAgent(id) {
+    if (checkingInstall) return;
+    setCheckingInstall(id);
+    try {
+      await run(async () => {
+        const { terminal, issues } = await api.installAgent(id);
+        if (issues) setInstallProblems({ id, issues });
+        else {
+          setInstallProblems(null);
+          openInstallation(terminal);
+        }
+      });
+    } finally {
+      setCheckingInstall(null);
+    }
   }
 
   function toggleFiles(scope) {
@@ -573,7 +624,7 @@ function App({ initialSettings }) {
   }
 
   async function resumeHistory(input) {
-    const id = await api.resumeHistory({ agent: input.agent, nativeId: input.nativeId, yolo: input.yolo, projectId: activeId });
+    const id = await api.resumeHistory({ agent: input.agent, nativeId: input.nativeId, yolo: input.yolo, worktree: input.worktree, projectId: activeId });
     showTerminal({ id, projectId: activeId });
     closeModal();
   }
@@ -594,6 +645,8 @@ function App({ initialSettings }) {
       void run(() => api.editSession({ id: session.id, attention: !session.attention }));
     } else if (kind === 'output') {
       showTerminal(data.terminals.find(item => item.id === session.id));
+    } else if (kind === 'resume-worktree') {
+      void run(() => start({ id: session.id, projectId: session.projectId, worktree: true }));
     } else {
       setModal({ kind, session });
     }
@@ -613,6 +666,7 @@ function App({ initialSettings }) {
   }
 
   function labelFor(item) {
+    if (item.installation) return t('安装 {0}', item.title);
     const saved = data.sessions.find(session => session.id === item.id)?.title;
     const number = item.agent === 'shell' && /^终端 (\d+)$/.exec(item.title);
     const title = number ? t('终端 {0}', number[1]) : item.title;
@@ -622,7 +676,8 @@ function App({ initialSettings }) {
   const launchModal = modal?.kind === 'launch' || modal?.kind === 'handoff';
   const variants = terminals.filter(item => item.running || item.id === selectedTerminal?.id || item.id === secondary?.id);
   const currentModal = modal?.kind;
-  const filesRoot = capturesOpen ? { id: captureFilesId, name: t('截图文件夹') } : project;
+  const fileLocation = fileLocations.get(filesScope);
+  const filesRoot = fileLocation ? { id: filesScope, name: t(fileLocation.rootLabel ?? fileLocation.label) } : project;
 
   if (!api) return <div className="unsupported"><Logo /><h1>{t("请在 FlyCode 桌面应用中打开")}</h1><p>{t("本地项目、原生会话和终端由桌面应用提供。")}</p></div>;
   return <div className="app-frame" onClick={event => {
@@ -654,7 +709,7 @@ function App({ initialSettings }) {
           terminalActive={!!selectedTerminal} workspaceKey={workspaceKey}>
           {!ready ? <div className="loading">{t("正在打开 FlyCode…")}</div>
             : !selectedTerminal && (project ? <ProjectHome project={project} agents={agents} sessions={sessions} terminals={data.terminals} launch={beginLaunch}
-              shell={() => run(() => start({ agent: 'shell' }))} edit={() => setModal({ kind: 'project', project })}
+              shell={() => setModal({ kind: 'shell' })} edit={() => setModal({ kind: 'project', project })}
               reveal={() => run(() => api.revealProject(project.id))} select={chooseSession} menu={setMenu} activeMenu={menu}
               action={action} openHistory={() => setModal({ kind: 'history' })} />
               : <Onboarding add={() => setModal({ kind: 'project' })} openFolder={openFolder} projects={data.projects} change={chooseProject} showAgents={() => setModal({ kind: 'agents' })} />)}
@@ -689,8 +744,11 @@ function App({ initialSettings }) {
         {project && <button type="button" className="footer-files" aria-pressed={filesScope === 'project'}
           title={t(mac ? '项目文件（⌘E）' : '项目文件（Ctrl+E）')}
           onClick={() => toggleFiles('project')}><FolderOpen size={13} />{t('项目文件')}</button>}
-        <button type="button" className="footer-files" aria-pressed={capturesOpen} title={t('截图文件夹')}
-          onClick={() => toggleFiles(captureFilesId)}><Folder size={13} />{t('截图文件')}</button>
+        {[...fileLocations].map(([id, location]) => {
+          const Icon = systemFolderIcons[location.systemPath] ?? Folder;
+          return <button key={id} type="button" className="footer-files" aria-pressed={filesScope === id}
+            title={t(location.rootLabel ?? location.label)} onClick={() => toggleFiles(id)}><Icon size={13} />{t(location.label)}</button>;
+        })}
       </span>
       <span className="footer-right">{running.length > 0 && <span><CircleDot size={13} /> {running.length} {t("个终端运行中")}</span>}<span><Command size={12} /> {t("O 添加项目")}</span></span>
     </footer>
@@ -715,8 +773,15 @@ function App({ initialSettings }) {
         closeModal();
       }} />}
     {launchModal && project && <LaunchDialog project={project} agents={agents} initialAgent={modal.preferred ?? (modal.session && agents.find(agent => agent.available && agent.id !== modal.session.agent)?.id)}
-      handoff={modal.session} context={context} close={closeModal} start={start} help={id => run(() => api.agentHelp(id))} />}
-    {currentModal === 'agents' && <AgentsDialog agents={agents} close={closeModal} refresh={() => run(api.refreshAgents)} help={id => run(() => api.agentHelp(id))} />}
+      handoff={modal.session} context={context} close={closeModal} start={start} help={id => run(() => api.agentHelp(id))}
+      install={installAgent} activeInstall={activeInstall} checkingInstall={checkingInstall} openInstallation={openInstallation} worktreeRequired={worktreeRequired} />}
+    {currentModal === 'shell' && project && <SimpleDialog title={t('打开终端')} subtitle={project.name} action={t('启动终端')} close={closeModal}
+      save={data => start({ agent: 'shell', worktree: worktreeRequired || data.has('worktree') })}>
+      <WorktreeOption required={worktreeRequired} />
+    </SimpleDialog>}
+    {currentModal === 'agents' && <AgentsDialog agents={agents} close={closeModal} refresh={() => run(api.refreshAgents)}
+      help={id => run(() => api.agentHelp(id))} install={installAgent} installations={installations} activeInstall={activeInstall}
+      checkingInstall={checkingInstall} open={openInstallation} />}
     {currentModal === 'note' && <NoteDialog key={modal.note?.id ?? modal.scope} scope={modal.scope} project={project} note={modal.note}
       close={closeModal} save={async input => {
         await api.saveNote(input);
@@ -738,13 +803,18 @@ function App({ initialSettings }) {
       showNotice(t("原生会话已关联。"));
     }} />}
     {currentModal === 'history' && project && <HistoryDialog project={project} agents={agents} initialAgent={modal.preferred} sessions={sessions}
-      api={api} resume={resumeHistory} manual={() => setModal({ kind: 'import' })} close={closeModal} />}
+      api={api} resume={resumeHistory} manual={() => setModal({ kind: 'import' })} close={closeModal} worktreeRequired={worktreeRequired} />}
     {currentModal === 'resume-yolo' && <SimpleDialog title={t("使用 YOLO 续接")} subtitle={t("仅本次生效。该 Agent 会减少或跳过工具与命令确认。")}
-      action={t("使用 YOLO 续接")} close={closeModal} save={() => start({ id: modal.session.id, projectId: modal.session.projectId, yolo: true })} />}
+      action={t("使用 YOLO 续接")} close={closeModal} save={data => start({ id: modal.session.id, projectId: modal.session.projectId, yolo: true, worktree: worktreeRequired || data.has('worktree') })}>
+      <WorktreeOption required={worktreeRequired} />
+    </SimpleDialog>}
     {currentModal === 'rename' && <SimpleDialog title={t("重命名会话")} action={t("保存名称")} session={modal.session} close={closeModal}
       save={async form => { await api.editSession({ id: modal.session.id, title: form.get('title') }); closeModal(); }} />}
     {currentModal === 'remove' && <SimpleDialog title={t("移除会话索引")} subtitle={t("原生会话仍保存在 Agent 自己的历史记录里。")} action={t("移除索引")} danger close={closeModal}
       save={async () => { await api.removeSession(modal.session.id); closeModal(); }} />}
+    {installProblems && <InstallEnvironmentDialog agent={agents.find(item => item.id === installProblems.id)?.label}
+      issues={installProblems.issues} busy={Boolean(checkingInstall)} close={() => setInstallProblems(null)}
+      retry={() => installAgent(installProblems.id)} download={() => run(() => api.downloadFlyEnv())} />}
   </div>;
 }
 

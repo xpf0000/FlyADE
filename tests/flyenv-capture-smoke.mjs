@@ -253,6 +253,7 @@ try {
   await Promise.all([toolbarSelector.waitForEvent('close'), toolbarSelector.keyboard.down('Escape')]);
   await app.evaluate(() => { globalThis.flycodeUseRealWindowHit = false; });
   await page.getByRole('button', { name: '打开终端', exact: true }).first().click();
+  await page.getByRole('button', { name: '启动终端', exact: true }).click();
   await page.locator('.xterm-screen').waitFor();
   await page.evaluate(async command => {
     const { terminals: [terminal] } = await window.flycode.workspace();

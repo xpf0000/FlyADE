@@ -77,6 +77,17 @@ export function windowsScriptCommand(file, args, env) {
     if (['--settings', '--plugin-dir'].includes(args[index - 1]) && arg === env.FLYCODE_AGENT_CONFIG && !/["\r\n]/.test(arg)) {
       return '"%FLYCODE_AGENT_CONFIG%"';
     }
+    if (args[index - 1] === '-c' && env.FLYCODE_AGENT_CONFIG
+      && arg === `managed_hooks_path=${JSON.stringify(env.FLYCODE_AGENT_CONFIG)}`) {
+      // Muse's shim forwards through cmd and PowerShell before the native CLI reads its JSON value.
+      const encoded = env.FLYCODE_AGENT_CONFIG.replace(/[^0-9a-z:/_.-]/gi, character =>
+        '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'));
+      const escapedQuote = '\\'.repeat(3) + '"';
+      return 'managed_hooks_path=' + escapedQuote + encoded + escapedQuote;
+    }
+    if (args[index - 1] === '--cd' && arg === env.FLYCODE_WORKTREE_CWD && !/["\r\n]/.test(arg)) {
+      return '"%FLYCODE_WORKTREE_CWD%"';
+    }
     if (args[0] === 'attach') {
       if (index === 1 && /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(arg)) return arg;
       if (args[index - 1] === '--dir' && arg === env.FLYCODE_OPENCODE_CWD && !/["\r\n]/.test(arg)) return '"%FLYCODE_OPENCODE_CWD%"';

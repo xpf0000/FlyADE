@@ -183,6 +183,44 @@ test('Antigravity quick setup uses serverUrl and installs the selected memory ru
   assert.deepEqual(await memory.configuredClients('zh'), ['antigravity']);
 });
 
+test('ZCode quick setup preserves its config and writes MCP servers and AGENTS.md', async t => {
+  const { root, open } = await fixture(t);
+  const zcode = join(root, 'home', '.zcode');
+  const config = join(zcode, 'cli', 'config.json');
+  await mkdir(join(zcode, 'cli'), { recursive: true });
+  await writeFile(config, JSON.stringify({ mcp: { servers: { other: { type: 'stdio', command: 'keep-me' } } } }));
+  const memory = await open();
+  const result = await memory.quickSetup(['zcode'], 'zh');
+  assert.deepEqual(result.data?.map(({ client, connected, error_code }) => [client, connected, error_code]),
+    [['zcode', true, undefined]]);
+  const snippet = JSON.parse(memory.configSnippet('zcode'));
+  const data = JSON.parse(await readFile(config, 'utf8'));
+  assert.deepEqual(data.mcp.servers, { other: { type: 'stdio', command: 'keep-me' }, ...snippet.mcp.servers });
+  assert.equal(data.mcp.servers['flycode-memory'].url, memory.serviceStatus().url);
+  assert.match(await readFile(join(zcode, 'AGENTS.md'), 'utf8'), /flycode_memory_search/);
+  assert.deepEqual(await memory.configuredClients('zh'), ['zcode']);
+});
+
+test('Muse Code, Pi and Kiro get their native MCP configuration and instructions', async t => {
+  const { root, open } = await fixture(t);
+  const home = join(root, 'home');
+  const pi = join(root, 'pi-agent');
+  const muse = join(home, '.config', 'muse');
+  const kiro = join(home, '.kiro');
+  const memory = await open({ env: { PI_CODING_AGENT_DIR: pi } });
+  const result = await memory.quickSetup(['muse', 'pi', 'kiro'], 'en');
+  assert.deepEqual(result.data?.map(({ client, connected }) => [client, connected]), [['muse', true], ['pi', true], ['kiro', true]]);
+  for (const [client, config, rules] of [
+    ['muse', join(muse, 'settings.json'), join(muse, 'AGENTS.md')],
+    ['pi', join(pi, 'mcp.json'), join(pi, 'AGENTS.md')],
+    ['kiro', join(kiro, 'settings', 'mcp.json'), join(kiro, 'steering', 'flycode-memory.md')],
+  ]) {
+    assert.deepEqual(JSON.parse(await readFile(config, 'utf8')), JSON.parse(memory.configSnippet(client)));
+    assert.match(await readFile(rules, 'utf8'), /flycode_memory_search/);
+  }
+  assert.equal(JSON.parse(await readFile(join(muse, 'settings.json'), 'utf8')).schema_version, 1);
+});
+
 test('authenticated MCP exposes five tools and persists an audit without bodies or credentials', async t => {
   const { root, open, cleanup } = await fixture(t);
   const memory = await open();

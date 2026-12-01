@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { copyFile, mkdir, mkdtemp, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -8,8 +9,17 @@ import { _electron as electron } from 'playwright';
 const base = await mkdtemp(join(tmpdir(), 'flycode-desktop-'));
 const dataDir = join(base, 'profile');
 const projectDir = join(base, '咖啡 Test');
+const downloads = join(base, 'Downloads');
+const desktop = join(base, 'Desktop');
 await mkdir(projectDir);
+const projectGit = (...args) => execFileSync('git', ['-C', projectDir, ...args], { windowsHide: true });
+projectGit('init', '-q');
+projectGit('-c', 'user.name=FlyCode', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Initial commit', '--allow-empty');
 await mkdir(dataDir);
+await mkdir(downloads);
+await mkdir(desktop);
+await writeFile(join(downloads, '下载示例.txt'), 'Downloaded file');
+await writeFile(join(desktop, '桌面示例.txt'), 'Desktop file');
 await writeFile(join(dataDir, 'preferences.json'), JSON.stringify({ language: 'zh' }));
 const artifacts = process.env.FLYCODE_ARTIFACTS;
 const executablePath = process.env.FLYCODE_TEST_EXECUTABLE;
@@ -25,10 +35,15 @@ async function open() {
     CODEX_HOME: join(base, 'codex-history'), CLAUDE_CONFIG_DIR: join(base, 'claude-history'),
     KIMI_CODE_HOME: join(base, 'kimi-history'), COPILOT_HOME: join(base, 'copilot-history'),
     OPENCODE_DB: join(base, 'opencode-history.sqlite'),
+    PI_CODING_AGENT_DIR: join(base, 'pi-history'),
     ...(windows ? { PATH: [base, process.env.PATH].join(delimiter) } : {}),
   } });
   const window = await app.firstWindow();
-  await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; });
+  await app.evaluate(({ app, dialog }, paths) => {
+    app.setPath('downloads', paths.downloads);
+    app.setPath('desktop', paths.desktop);
+    dialog.showMessageBoxSync = () => 1;
+  }, { downloads, desktop });
   window.on('pageerror', error => console.error(error));
   await window.getByText('FlyCode', { exact: true }).first().waitFor();
   return window;
@@ -38,6 +53,93 @@ try {
   let page = await open();
   await page.getByRole('heading', { name: '打开一个项目' }).waitFor();
   if (artifacts) await page.screenshot({ path: join(artifacts, 'onboarding.png') });
+  if (windows) {
+    const command = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe');
+    await copyFile(command, join(base, 'git.exe'));
+    await app.evaluate(({ app, shell }, command) => {
+      const require = process.getBuiltinModule('module').createRequire(`${app.getAppPath()}/package.json`);
+      const { ChildProcess } = require('node:child_process');
+      const spawn = ChildProcess.prototype.spawn;
+      const openExternal = shell.openExternal;
+      const fixture = { gitReady: false, opened: null };
+      globalThis.flycodeInstallFixture = fixture;
+      ChildProcess.prototype.spawn = function (options) {
+        if (!/[\\/]git\.exe$/i.test(options.file) || !options.args.includes('--version')) return spawn.call(this, options);
+        const args = fixture.gitReady ? ['echo', 'git version 2.50.0'] : ['exit', '1'];
+        return spawn.call(this, { ...options, file: command, args: [command, '/d', '/c', ...args] });
+      };
+      shell.openExternal = async url => { fixture.opened = url; };
+      fixture.restore = () => {
+        ChildProcess.prototype.spawn = spawn;
+        shell.openExternal = openExternal;
+      };
+      const { Terminals } = require('./desktop/terminals.mjs');
+      const start = Terminals.prototype.start;
+      let attempt = 0;
+      Terminals.prototype.start = function (options) {
+        if (options.title !== 'ZCode' || options.projectId !== null) return start.call(this, options);
+        // Replace the network build. Leave the real PTY, launcher publish and detection in place.
+        const script = ++attempt === 1 ? 'Write-Output "ZCODE_FIXTURE_FAILED"; exit 19' : `
+          $ErrorActionPreference = 'Stop'
+          $folder = 'source/apps/zcode-cli/packages/cli/dist'
+          New-Item -Force -ItemType Directory -Path $folder | Out-Null
+          Set-Content -Encoding Ascii -Path "$folder/zcode.cjs" -Value 'console.log("fixture-zcode 1.2.3")'
+          Write-Output 'ZCODE_FIXTURE_INSTALLED'`;
+        const args = ['-NoLogo', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')];
+        return start.call(this, { ...options, args });
+      };
+    }, command);
+    const showAgents = page.getByRole('button', { name: /本机 Agent/ }).first();
+    const agentDialog = page.getByRole('dialog', { name: '本机 Agent' });
+    const zcodeRow = agentDialog.locator('.agents-status > div').filter({ hasText: 'ZCode' });
+    const install = page.locator('.terminal-pane[data-position="1"]').filter({ hasText: '安装 ZCode' });
+    await showAgents.click();
+    assert.equal(await agentDialog.getByRole('button', { name: '安装', exact: true }).count(), 10);
+    await zcodeRow.getByRole('button', { name: '安装', exact: true }).click();
+    const requirements = page.getByRole('dialog', { name: 'ZCode 安装环境未就绪' });
+    await requirements.getByText(/无法运行 Git/).waitFor();
+    assert.equal(await page.evaluate(async () => (await window.flycode.workspace()).terminals.length), 0);
+    await requirements.getByRole('button', { name: '下载 FlyEnv' }).click();
+    assert.equal(await app.evaluate(() => globalThis.flycodeInstallFixture.opened), 'https://flyenv.com/download');
+    await app.evaluate(() => { globalThis.flycodeInstallFixture.gitReady = true; });
+    await requirements.getByRole('button', { name: '重新检测并安装' }).click();
+    await install.getByRole('status').getByText('安装失败 · 退出码 19').waitFor({ timeout: 45000 });
+    await showAgents.click();
+    await zcodeRow.getByRole('button', { name: '安装日志', exact: true }).click();
+    await install.getByRole('status').getByText('安装失败 · 退出码 19').waitFor();
+    await showAgents.click();
+    await zcodeRow.getByRole('button', { name: '安装', exact: true }).click();
+    await install.getByRole('status').getByText('安装完成，已检测到 CLI').waitFor({ timeout: 45000 });
+    const result = await page.evaluate(async () => {
+      const state = await window.flycode.workspace();
+      const terminal = state.terminals.findLast(item => item.installation?.agent === 'zcode');
+      return { terminal: await window.flycode.attach(terminal.id), agent: state.agents.find(item => item.id === 'zcode') };
+    });
+    assert.match(result.terminal.chunks.map(chunk => chunk.data).join(''), /ZCODE_FIXTURE_INSTALLED/);
+    assert.equal(result.agent.available, true);
+    assert.equal(result.agent.version, 'fixture-zcode 1.2.3');
+    assert.equal(result.agent.path, join(dataDir, 'agent-bin', 'zcode.cmd'));
+    await app.evaluate(() => { globalThis.flycodeInstallFixture.restore(); });
+    await rm(join(base, 'git.exe'));
+    await page.getByRole('button', { name: '返回工作台' }).click();
+  }
+  const footerFolders = page.locator('.app-footer .footer-files');
+  assert.deepEqual(await footerFolders.allTextContents(), ['截图文件', '下载', '桌面']);
+  await page.getByRole('button', { name: '截图文件', exact: true }).click();
+  await page.getByRole('tree', { name: '截图文件树' }).waitFor();
+  await page.getByRole('button', { name: '下载', exact: true }).click();
+  const downloadsTree = page.getByRole('tree', { name: '下载文件树' });
+  await downloadsTree.getByRole('treeitem', { name: '下载示例.txt' }).waitFor();
+  await page.getByRole('button', { name: '新建文件夹', exact: true }).click();
+  const newFolder = page.getByRole('dialog', { name: '新建文件夹' });
+  await newFolder.getByLabel('名称').fill('测试目录');
+  await newFolder.getByRole('button', { name: '创建', exact: true }).click();
+  await downloadsTree.getByRole('treeitem', { name: '测试目录' }).waitFor();
+  assert.ok((await stat(join(downloads, '测试目录'))).isDirectory());
+  await page.getByRole('button', { name: '桌面', exact: true }).click();
+  await page.getByRole('tree', { name: '桌面文件树' }).getByRole('treeitem', { name: '桌面示例.txt' }).waitFor();
+  assert.equal(await downloadsTree.count(), 0);
+  await page.getByRole('button', { name: '关闭文件栏', exact: true }).click();
   await app.evaluate(({ dialog }, path) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
   }, projectDir);
@@ -66,9 +168,24 @@ try {
     await page.getByRole('button', { name: '关闭侧栏' }).click();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 940));
   }
-  await page.getByRole('button', { name: '打开终端', exact: true }).first().click();
+  const openShell = async ({ required, worktree = false } = {}) => {
+    await page.getByRole('button', { name: '打开终端', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: '打开终端' });
+    const option = dialog.getByRole('checkbox', { name: '新建 Git worktree' });
+    if (required !== undefined) {
+      assert.equal(await option.isDisabled(), required);
+      assert.equal(await option.isChecked(), required);
+    }
+    if (worktree) await option.check();
+    await dialog.getByRole('button', { name: '启动终端', exact: true }).click();
+    await Promise.race([dialog.waitFor({ state: 'detached' }), dialog.getByRole('alert').waitFor().then(async () => {
+      throw new Error(await dialog.getByRole('alert').innerText());
+    })]);
+  };
+  await openShell({ required: false });
   await page.locator('.xterm-screen').waitFor();
-  const id = await page.evaluate(async () => (await window.flycode.workspace()).terminals[0].id);
+  const id = await page.evaluate(async () => (await window.flycode.workspace()).terminals.find(item => item.running && item.agent === 'shell').id);
+  assert.equal(await page.evaluate(async id => (await window.flycode.attach(id)).cwd, id), await realpath(projectDir));
   const command = windows
     ? 'Write-Output ("WORKBENCH_" + "OK"); Write-Output ("项" + "目")\r'
     : "pwd; locale charmap; printf 'WORKBENCH_%s\\n' OK\r";
@@ -110,6 +227,13 @@ try {
     }
     assert.match(output, /FIRST_LINE\r\nSECOND_LINE/, 'Ctrl+J should add a line after the first command');
     await app.evaluate(({ clipboard }) => {
+      clipboard.readText = () => "Write-Output ('CLIPBOARD_' + 'PASTE_OK')";
+    });
+    await page.keyboard.press('Control+v');
+    await page.locator('.xterm-rows').getByText(/Write-Output.*CLIPBOARD_.*PASTE_OK/).waitFor({ timeout: 6000 });
+    await page.keyboard.press('Enter');
+    await page.locator('.xterm-rows').getByText('CLIPBOARD_PASTE_OK', { exact: true }).waitFor({ timeout: 6000 });
+    await app.evaluate(({ clipboard }) => {
       clipboard.writeText = text => { globalThis.flycodeCopiedText = text; };
     });
     const line = await page.locator('.xterm-rows').getByText('SECOND_LINE', { exact: true }).boundingBox();
@@ -146,12 +270,16 @@ try {
   await page.locator('.xterm-screen').waitFor();
   assert.equal(await page.evaluate(async id => (await window.flycode.attach(id)).running, id), true);
   await page.getByRole('button', { name: '返回工作台' }).click();
-  await page.getByRole('button', { name: '打开终端', exact: true }).click();
+  await openShell({ required: true });
   const shellTab = label => page.locator('.terminal-tab-list').getByRole('button', { name: label });
   const terminalCanvas = label => page.getByLabel(label, { exact: true }).locator('.xterm-screen > canvas:not([class])');
   const firstShell = '终端 1 · 咖啡工坊';
   const secondShell = '终端 2 · 咖啡工坊';
   await terminalCanvas(secondShell).waitFor();
+  const isolated = await page.evaluate(async () => (await window.flycode.workspace()).terminals.find(item => item.running && item.title === '终端 2'));
+  assert.match(isolated.worktree.branch, /^flycode\//);
+  assert.notEqual(isolated.cwd, projectDir);
+  assert.equal(execFileSync('git', ['-C', isolated.cwd, 'branch', '--show-current'], { encoding: 'utf8' }).trim(), isolated.worktree.branch);
   const canvas = await terminalCanvas(secondShell).elementHandle();
   const size = await canvas.evaluate(element => [element.width, element.height]);
   await shellTab(firstShell).click();
@@ -187,7 +315,6 @@ try {
     JSON.stringify(states.map(({ title, chunks }) => ({ title, output: chunks.map(chunk => chunk.data).join('').slice(-1200) }))));
   await page.locator('.terminal-deck').waitFor({ state: 'detached', timeout: 6000 });
   await page.getByRole('heading', { name: '咖啡工坊', exact: true }).waitFor();
-  const openShell = () => page.getByRole('button', { name: '打开终端', exact: true }).click();
   const backToProject = () => page.getByRole('button', { name: '返回工作台' }).click();
   const split = () => page.getByRole('button', { name: '分屏查看' }).click();
   const shellLabel = number => `终端 ${number} · 咖啡工坊`;
@@ -197,9 +324,9 @@ try {
   const pane = number => page.locator('.terminal-pane').filter({ hasText: shellLabel(number) });
   const currentShell = number => railShell(number).and(rail.locator('[aria-current="true"]'));
 
-  await openShell();
+  await openShell({ required: false, worktree: true });
   await backToProject();
-  await openShell();
+  await openShell({ required: true });
   await split();
   await pane(4).getByRole('button', { name: '结束', exact: true }).click();
   await railShell(4).waitFor({ state: 'detached' });
@@ -255,20 +382,24 @@ try {
   await page.getByRole('dialog', { name: '删除共享记忆' }).getByRole('button', { name: '删除记忆' }).click();
   await page.getByText('还没有项目记忆', { exact: true }).waitFor();
   if (windows) {
-    // Route launches through a local CLI fixture while keeping the Windows registry intact.
-    await app.evaluate((_electron, fixture) => {
+    const addedAgents = [['muse', 'muse'], ['pi', 'pi'], ['kiro', 'kiro-cli']];
+    // Restrict fixture launches to this test profile even when those CLIs are installed.
+    await app.evaluate((_electron, { folder, commands }) => {
       const fs = process.getBuiltinModule('node:fs');
-      const { basename } = process.getBuiltinModule('node:path');
+      const { basename, join } = process.getBuiltinModule('node:path');
       const { syncBuiltinESMExports } = process.getBuiltinModule('node:module');
+      const fixtures = new Map(commands.map(command => [command, join(folder, `${command}.cmd`).toLowerCase()]));
       const access = fs.accessSync;
       fs.accessSync = (file, ...options) => {
-        if (typeof file === 'string' && /^claude\.(?:com|exe|bat|cmd)$/i.test(basename(file)) && file !== fixture) {
+        const command = typeof file === 'string' && /^(.*)\.(?:com|exe|bat|cmd)$/.exec(basename(file).toLowerCase())?.[1];
+        const fixture = fixtures.get(command);
+        if (fixture && file.toLowerCase() !== fixture) {
           throw Object.assign(new Error('Use the local Agent fixture'), { code: 'ENOENT' });
         }
         return access(file, ...options);
       };
       syncBuiltinESMExports();
-    }, agentFixture);
+    }, { folder: base, commands: ['claude', ...addedAgents.map(([, command]) => command)] });
     const liveRail = page.locator('.running-list');
     const launchFixture = async title => {
       const id = await page.evaluate(({ projectId, title }) => window.flycode.start({ projectId, title, agent: 'claude' }),
@@ -297,6 +428,82 @@ try {
       await delay(100);
     }
 
+    const first = await launchFixture('并行测试一');
+    const second = await launchFixture('并行测试二');
+    const parallel = await page.evaluate(async ids => {
+      const state = await window.flycode.workspace();
+      return state.sessions.filter(item => ids.includes(item.id) && state.terminals.some(terminal => terminal.id === item.id && terminal.running));
+    }, [first, second]);
+    assert.equal(parallel.length, 2);
+    assert.equal(new Set(parallel.map(item => item.nativeId)).size, 2);
+    assert.notEqual(parallel.find(item => item.id === first).cwd, parallel.find(item => item.id === second).cwd);
+    assert.equal(await page.evaluate(({ id, projectId }) => window.flycode.start({ id, projectId }), parallel[0]), parallel[0].id);
+    await split();
+    assert.equal(await page.locator('.terminal-panes.split .xterm-screen:visible').count(), 2);
+    await page.evaluate(async ids => { await Promise.all(ids.map(id => window.flycode.stop(id))); }, [first, second]);
+    await page.locator('.terminal-deck').waitFor({ state: 'detached', timeout: 6000 });
+    const waitForStops = async ids => {
+      const deadline = Date.now() + 6000;
+      while (!await page.evaluate(async ids => (await window.flycode.workspace()).terminals.every(item => !ids.includes(item.id) || !item.running), ids)) {
+        if (Date.now() >= deadline) throw new Error('Agent fixture did not exit');
+        await delay(100);
+      }
+    };
+    await waitForStops([first, second]);
+    const resumed = await page.evaluate(async ({ first, second, projectId }) => {
+      const reused = await window.flycode.start({ id: second, projectId });
+      const fork = await window.flycode.start({ id: first, projectId });
+      const state = await window.flycode.workspace();
+      return { reused, fork, terminals: state.terminals.filter(item => item.running), sessions: state.sessions };
+    }, { first, second, projectId: snapshot.projects[0].id });
+    assert.equal(resumed.reused, second);
+    assert.equal(resumed.terminals.find(item => item.id === second).cwd, parallel.find(item => item.id === second).cwd);
+    assert.notEqual(resumed.fork, first);
+    assert.ok(resumed.terminals.find(item => item.id === resumed.fork).worktree);
+    assert.notEqual(resumed.sessions.find(item => item.id === resumed.fork).nativeId, parallel.find(item => item.id === first).nativeId);
+    await page.evaluate(async ids => { await Promise.all(ids.map(id => window.flycode.stop(id))); }, [resumed.reused, resumed.fork]);
+    await waitForStops([resumed.reused, resumed.fork]);
+
+    for (const [agent, command] of addedAgents) {
+      await writeFile(join(base, `${command}.cmd`), [
+        '@echo off',
+        `if "%~1"=="--version" (echo ${agent} 1.2.3& exit /b 0)`,
+        'if "%~1"=="serve" exit /b 0',
+        `echo ${agent.toUpperCase()}_FIXTURE_READY %*`,
+        'set /p reply=',
+        'exit /b 0',
+        '',
+      ].join('\r\n'));
+    }
+    const additional = await page.evaluate(async ({ projectId, addedAgents }) => {
+      await window.flycode.refreshAgents();
+      const ids = [];
+      for (const [agent] of addedAgents) ids.push(await window.flycode.start({ projectId, agent }));
+      const state = await window.flycode.workspace();
+      const sessions = ids.map(id => state.sessions.find(item => item.id === id));
+      const terminals = ids.map(id => state.terminals.find(item => item.id === id));
+      return { agents: state.agents.filter(item => addedAgents.some(([agent]) => agent === item.id)), sessions, terminals };
+    }, { projectId: snapshot.projects[0].id, addedAgents });
+    assert.deepEqual(additional.agents.map(item => [item.id, item.available, item.version]),
+      addedAgents.map(([agent]) => [agent, true, `${agent} 1.2.3`]));
+    assert.deepEqual(additional.terminals.map(item => Boolean(item.worktree)), [false, true, true]);
+    assert.equal(new Set(additional.terminals.map(item => item.cwd)).size, 3);
+    assert.match(additional.sessions[1].nativeId, /^[0-9a-f-]{36}$/);
+    const outputs = [/MUSE_FIXTURE_READY/, new RegExp(`PI_FIXTURE_READY --session-id ${additional.sessions[1].nativeId}`), /KIRO_FIXTURE_READY chat/];
+    for (const [index, terminal] of additional.terminals.entries()) {
+      const pattern = outputs[index];
+      const deadline = Date.now() + 8000;
+      for (;;) {
+        const output = await page.evaluate(async id => (await window.flycode.attach(id))?.chunks.map(chunk => chunk.data).join(''), terminal.id);
+        if (pattern.test(output)) break;
+        if (Date.now() >= deadline) assert.match(output, pattern);
+        await delay(100);
+      }
+    }
+    const additionalIds = additional.terminals.map(item => item.id);
+    await page.evaluate(async ids => { await Promise.all(ids.map(id => window.flycode.stop(id))); }, additionalIds);
+    await waitForStops(additionalIds);
+
     const otherProject = join(base, '备用项目');
     await mkdir(otherProject);
     await writeFile(join(otherProject, 'terminal-test.txt'), 'File editor beside the terminal.\n');
@@ -304,6 +511,8 @@ try {
       const project = await window.flycode.openProject(path);
       return window.flycode.start({ projectId: project.id, agent: 'shell' });
     }, otherProject);
+    const otherProjectId = await page.evaluate(async id => (await window.flycode.attach(id)).projectId, otherId);
+    await assert.rejects(() => page.evaluate(projectId => window.flycode.start({ projectId, agent: 'shell' }), otherProjectId), /Git 仓库/);
     const otherLabel = '终端 2 · 备用项目';
     const otherTab = liveRail.getByRole('button', { name: otherLabel });
     await otherTab.click();

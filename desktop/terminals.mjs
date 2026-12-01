@@ -3,7 +3,6 @@ import { spawn } from 'node-pty';
 import { terminalNotifications } from './terminal-notifications.mjs';
 
 const BUFFER_LIMIT = 384 * 1024;
-const MAX_RUNNING = 12;
 const MAX_RETAINED = 20;
 const windows = process.platform === 'win32';
 
@@ -11,20 +10,16 @@ export class Terminals extends EventEmitter {
   #items = new Map();
   #shellCount = 0;
 
-  start({ id, projectId, agent, file, args, cwd, env, legacyBell }) {
+  start({ id, projectId, agent, title, file, args, cwd, env, legacyBell }) {
     const existing = this.#items.get(id);
     if (existing?.process) return this.meta(existing);
-    if (this.running().length >= MAX_RUNNING) throw new Error('已打开 12 个终端，请先结束一个。');
-    if (agent !== 'shell' && this.running().some(item => item.projectId === projectId && item.agent !== 'shell')) {
-      throw new Error('此项目已有 Agent 仍在运行，请先结束或回到原会话。');
-    }
     const terminal = spawn(file, args, {
       name: 'xterm-256color', cwd, env, cols: 98, rows: 28,
       // The bundled ConPTY closes the console directly without a separate AttachConsole process.
       ...(windows ? { useConptyDll: true } : { encoding: 'utf8' }),
     });
-    const title = agent === 'shell' ? `终端 ${++this.#shellCount}` : undefined;
-    const entry = { id, projectId, agent, title, process: terminal, chunks: [], size: 0, seq: 0, startedAt: Date.now(), exitCode: null, stopping: false, userStopped: false };
+    if (!title && agent === 'shell') title = `终端 ${++this.#shellCount}`;
+    const entry = { id, projectId, agent, title, cwd, process: terminal, chunks: [], size: 0, seq: 0, startedAt: Date.now(), exitCode: null, stopping: false, userStopped: false };
     this.#items.delete(id);
     this.#items.set(id, entry);
     const scanNotifications = agent === 'shell' ? null : terminalNotifications(agent, (reason, managed) => {
@@ -45,7 +40,7 @@ export class Terminals extends EventEmitter {
     terminal.onExit(({ exitCode, signal }) => {
       clearTimeout(entry.killTimer);
       if (windows) {
-        // node-pty 1.1.0 leaves these handles open after a natural ConPTY exit.
+        // The bundled ConPTY path leaves these JS handles open after a natural exit.
         terminal._agent.inSocket.destroy();
         terminal._agent._conoutSocketWorker?.dispose();
       } else if (entry.stopping && terminal.pid > 1) {
@@ -55,18 +50,16 @@ export class Terminals extends EventEmitter {
       entry.userStopped = entry.stopping;
       entry.stopping = false;
       entry.exitCode = signal ? 128 + signal : exitCode;
-      for (const [key, item] of this.#items) {
-        if (this.#items.size <= MAX_RETAINED) break;
-        if (!item.process && key !== id) this.#items.delete(key);
-      }
+      const previous = [...this.#items.values()].filter(item => !item.process && item !== entry);
+      for (const item of previous.slice(0, 1 - MAX_RETAINED)) this.#items.delete(item.id);
       this.emit('end', this.meta(entry));
     });
     return this.meta(entry);
   }
 
   meta(entry) {
-    const { id, projectId, agent, title, startedAt, exitCode, stopping, userStopped } = entry;
-    return { id, projectId, agent, title, startedAt, exitCode, stopping, userStopped, running: Boolean(entry.process) };
+    const { id, projectId, agent, title, cwd, startedAt, exitCode, stopping, userStopped } = entry;
+    return { id, projectId, agent, title, cwd, startedAt, exitCode, stopping, userStopped, running: Boolean(entry.process) };
   }
 
   list() { return [...this.#items.values()].map(entry => this.meta(entry)); }

@@ -208,12 +208,12 @@ export class Workspace {
     this.db.prepare('DELETE FROM notes WHERE id = ?').run(id);
   }
 
-  context(projectId, memoryNotes = [...this.notes(projectId), ...this.notes()], t = defaultTranslation) {
+  context(projectId, memoryNotes = [...this.notes(projectId), ...this.notes()], t = defaultTranslation, cwd) {
     const project = this.project(projectId);
     const candidates = [...memoryNotes].sort((a, b) => Number(b.pinned) - Number(a.pinned));
     const parts = [
       t('# 当前项目：{0}{1}', project.name, project.version ? ` · ${project.version}` : ''),
-      t('工作目录：{0}', project.path),
+      t('工作目录：{0}', cwd ?? project.path),
       project.kind ? t('类型：{0}', t(project.kind)) : null,
       project.description,
     ].filter(Boolean);

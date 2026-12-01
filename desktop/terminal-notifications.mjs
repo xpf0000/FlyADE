@@ -1,7 +1,14 @@
 const osc = '\x1b]';
 const maxSequence = 4096;
-const statusAgents = new Map([['kimi', 'kimi-code'], ['antigravity', 'antigravity'], ['opencode', 'opencode']]);
-const statusReply = '\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\';
+const statusAgents = new Map([
+  ['kimi', ['kimi-code']],
+  ['antigravity', ['antigravity']],
+  ['opencode', ['opencode']],
+  ['pi', ['pi']],
+  ['muse', ['muse', 'muse-code']],
+  ['kiro', ['kiro', 'kiro-cli']],
+]);
+const statusReply = '\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth';
 const blocked = reason => ['approval', 'input', 'auth'].includes(reason);
 const requestReasons = new Map([['permission', 'approval'], ['auth', 'auth']]);
 
@@ -13,16 +20,17 @@ export function terminalNotifications(agent, receive, { reply, legacyBell = fals
   let reported = false;
   const requests = new Map();
 
-  function programStatus(payload) {
-    if (!statusAgents.has(agent)) return;
+  function programStatus(payload, terminator) {
+    const apps = statusAgents.get(agent);
+    if (!apps) return;
     if (payload === '?') {
-      reply?.(statusReply);
+      reply?.(statusReply + terminator);
       return;
     }
     const fields = Object.fromEntries(payload.split(':').filter(field => field.includes('='))
       .map(field => [field.slice(0, field.indexOf('=')), field.slice(field.indexOf('=') + 1)]));
     const { app, state, id, kind } = fields;
-    if (app && app !== statusAgents.get(agent)) return;
+    if (app && !apps.includes(app)) return;
     if (!['idle', 'working', 'done', 'blocked', 'error', 'clear'].includes(state)) return;
     reported = true;
     const reason = state === 'blocked' ? (requestReasons.get(kind) ?? 'input') : null;
@@ -64,7 +72,7 @@ export function terminalNotifications(agent, receive, { reply, legacyBell = fals
       }
       if (match.index - start <= maxSequence && (match[0] === '\x07' || match[0] === '\x1b\\')) {
         const payload = chunk.slice(start + osc.length, match.index);
-        if (payload.startsWith('7501;')) programStatus(payload.slice(5));
+        if (payload.startsWith('7501;')) programStatus(payload.slice(5), match[0]);
         else {
           const reason = notificationReason(agent, payload);
           if (reason) receive(reason);

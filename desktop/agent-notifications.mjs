@@ -2,11 +2,23 @@ import { closeSync, mkdirSync, mkdtempSync, openSync, readSync, rmSync, statSync
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { prepareMuseAttention } from './attention-muse.mjs';
+import { prepareZcodeAttention } from './attention-zcode.mjs';
 
 const command = reason => `printf '%s\\n' ${reason} >> "$FLYCODE_AGENT_EVENTS"`;
 const writeJSON = (file, value) => writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
 
-function claudeConfig(folder) {
+function hookConfig(flag, path, events) {
+  return {
+    args: [flag, path],
+    env: {
+      FLYCODE_AGENT_EVENTS: process.platform === 'win32' ? events.replaceAll('\\', '/') : events,
+      FLYCODE_AGENT_CONFIG: path,
+    },
+  };
+}
+
+function claudeConfig(folder, events) {
   const settings = join(folder, 'settings.json');
   const hook = (reason, matcher) => ({
     ...(matcher ? { matcher } : {}),
@@ -19,10 +31,10 @@ function claudeConfig(folder) {
     PreToolUse: [hook('input', 'AskUserQuestion')],
     Notification: [hook('input', 'elicitation_dialog|elicitation_url_dialog')],
   } });
-  return { flag: '--settings', path: settings };
+  return hookConfig('--settings', settings, events);
 }
 
-function copilotConfig(folder) {
+function copilotConfig(folder, events) {
   writeJSON(join(folder, 'plugin.json'), { name: 'flycode-attention', version: '1.0.0' });
   const hookDir = join(folder, 'hooks');
   mkdirSync(hookDir);
@@ -38,10 +50,10 @@ function copilotConfig(folder) {
     userPromptSubmitted: [hook('clear')],
     notification: [hook('approval', 'permission_prompt'), hook('input', 'elicitation_dialog')],
   } });
-  return { flag: '--plugin-dir', path: folder };
+  return hookConfig('--plugin-dir', folder, events);
 }
 
-const configure = { claude: claudeConfig, copilot: copilotConfig };
+const configure = { claude: claudeConfig, copilot: copilotConfig, zcode: prepareZcodeAttention, muse: prepareMuseAttention };
 
 export async function antigravityBellEnabled(env) {
   const root = env.GEMINI_HOME || join(env.HOME || env.USERPROFILE || homedir(), '.gemini');
@@ -53,7 +65,7 @@ export async function antigravityBellEnabled(env) {
   }
 }
 
-export function agentNotifications(agent, temp, receive) {
+export async function agentNotifications(agent, temp, receive, context) {
   if (!Object.hasOwn(configure, agent)) return null;
   let folder;
   let watcher;
@@ -63,9 +75,13 @@ export function agentNotifications(agent, temp, receive) {
   };
   try {
     folder = mkdtempSync(join(temp, 'flycode-agent-'));
-    const config = configure[agent](folder);
     const events = join(folder, 'events');
     writeFileSync(events, '', { mode: 0o600 });
+    const config = await configure[agent](folder, events, context);
+    if (!config) {
+      remove();
+      return null;
+    }
 
     let offset = 0;
     let partial = '';
@@ -82,7 +98,7 @@ export function agentNotifications(agent, temp, receive) {
         partial = lines.pop().slice(0, 16);
         for (const line of lines) {
           const reason = line.replace(/\r$/, '');
-          if (/^(approval|input|completed|clear)$/.test(reason)) receive(reason);
+          if (/^(approval|input|completed|failed|clear)$/.test(reason)) receive(reason);
         }
       } catch {
         // The terminal can exit while an event is being delivered.
@@ -93,11 +109,7 @@ export function agentNotifications(agent, temp, receive) {
     watcher = watch(events, { persistent: false }, read);
     watcher.on('error', () => watcher.close());
     return {
-      args: [config.flag, config.path],
-      env: {
-        FLYCODE_AGENT_EVENTS: process.platform === 'win32' ? events.replaceAll('\\', '/') : events,
-        FLYCODE_AGENT_CONFIG: config.path,
-      },
+      ...config,
       dispose() {
         watcher.close();
         read();
