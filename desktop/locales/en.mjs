@@ -3,6 +3,8 @@ export default { code: 'en', tag: 'en', messages: {
   "{0} 分钟前": "{0} min ago",
   "{0} 小时前": "{0} hr ago",
   "工作台": "Workspace",
+  "工作台首页": "Workspace home",
+  "项目首页": "Project home",
   "本地项目": "Local projects",
   "添加项目": "Add project",
   "添加第一个项目": "Add your first project",

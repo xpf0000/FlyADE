@@ -778,11 +778,13 @@ function App({ initialSettings }) {
         <FilesWorkbench project={filesRoot} open={Boolean(filesScope && filesRoot)} theme={appearance} onClose={() => toggleFiles(null)}
           terminalActive={!!selectedTerminal} workspaceKey={workspaceKey} reveal={filesScope === 'project' ? fileReveal : null}>
           {!ready ? <div className="loading">{t("正在打开 FlyADE…")}</div>
-            : !selectedTerminal && (project ? <ProjectHome project={project} agents={agents} sessions={sessions} terminals={data.terminals} launch={beginLaunch}
-              shell={() => setModal({ kind: 'shell' })} edit={() => setModal({ kind: 'project', project })}
-              reveal={() => run(() => api.revealProject(project.id))} select={chooseSession} menu={setMenu} activeMenu={menu}
-              action={action} openHistory={() => setModal({ kind: 'history' })} />
-              : <Onboarding add={() => setModal({ kind: 'project' })} openFolder={openFolder} projects={data.projects} change={chooseProject} showAgents={() => setModal({ kind: 'agents' })} />)}
+            : !selectedTerminal && <ScrollArea key={activeId ?? 'workspace'} className="home-scroll" label={t(project ? "项目首页" : "工作台首页")}>
+              {project ? <ProjectHome project={project} agents={agents} sessions={sessions} terminals={data.terminals} launch={beginLaunch}
+                shell={() => setModal({ kind: 'shell' })} edit={() => setModal({ kind: 'project', project })}
+                reveal={() => run(() => api.revealProject(project.id))} select={chooseSession} menu={setMenu} activeMenu={menu}
+                action={action} openHistory={() => setModal({ kind: 'history' })} />
+                : <Onboarding add={() => setModal({ kind: 'project' })} openFolder={openFolder} projects={data.projects} change={chooseProject} showAgents={() => setModal({ kind: 'agents' })} />}
+            </ScrollArea>}
           {ready && variants.length > 0 && <Suspense fallback={selectedTerminal && <div className="loading">{t("正在打开终端…")}</div>}><TerminalDeck terminal={selectedTerminal} other={secondary} variants={variants} theme={terminalAppearance}
             firstPaneId={split?.[0]} labelFor={labelFor} choose={showTerminal}
             setSplit={() => {
