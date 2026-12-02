@@ -42,7 +42,7 @@ export function createPreferences(path, applyShortcut, locales = []) {
 
   if (!hasLanguage) {
     try { persist(settings); }
-    catch (error) { console.warn('Unable to save initial FlyCode preferences:', error.message); }
+    catch (error) { console.warn('Unable to save initial FlyADE preferences:', error.message); }
   }
 
   return {

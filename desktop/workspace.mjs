@@ -55,7 +55,7 @@ export class Workspace {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     const { user_version: version } = this.db.prepare('PRAGMA user_version').get();
-    if (version > 5) throw new Error('工作台数据由较新版本创建，请使用较新版本的 FlyCode。');
+    if (version > 5) throw new Error('工作台数据由较新版本创建，请使用较新版本的 FlyADE。');
     if (version === 0) this.db.exec(`
       BEGIN;
       CREATE TABLE projects (

@@ -35,7 +35,7 @@ export async function createProjectWorktree({ dataPath, projectId, project, sour
   await mkdir(parent, { recursive: true });
   const id = randomUUID();
   const checkout = join(parent, id);
-  const branch = `flycode/${id}`;
+  const branch = `flyade/${id}`;
   const record = join(parent, `${id}.json`);
   await writeFile(record, JSON.stringify({ project, subdirectory }), { flag: 'wx' });
   try {
@@ -69,8 +69,8 @@ export async function listProjectWorktrees({ dataPath, projectId, project, workt
       const root = projectPath(checkout);
       if (!within(projectPath(parent), root)) continue;
       const cwd = projectPath(resolve(root, record.subdirectory));
-      if (within(root, cwd)) result.push({ root, cwd, branch: `flycode/${id}` });
-    } catch { /* A worktree may have been moved or removed outside FlyCode. */ }
+      if (within(root, cwd)) result.push({ root, cwd, branch: `flyade/${id}` });
+    } catch { /* A worktree may have been moved or removed outside FlyADE. */ }
   }
   return result;
 }

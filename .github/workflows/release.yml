@@ -1,4 +1,4 @@
-name: Build and release FlyCode
+name: Build and release FlyADE
 
 on:
   push:
@@ -96,7 +96,7 @@ jobs:
           unset AUTH_KEY_BASE64
 
           npm exec -- electron-builder --mac dmg zip "--$TARGET_ARCH" --publish never --config.mac.forceCodeSigning=true
-          app=$(find release -maxdepth 2 -name FlyCode.app -type d)
+          app=$(find release -maxdepth 2 -name FlyADE.app -type d)
           codesign --verify --deep --strict "$app"
           codesign --display --verbose=2 "$app" 2>&1 | grep '^Authority=Developer ID Application:'
           xcrun stapler validate "$app"
@@ -119,7 +119,7 @@ jobs:
           shopt -s nullglob
           case "$TARGET_PLATFORM" in
             mac) installers=(release/*.dmg release/*.zip) ;;
-            win) installers=(release/FlyCode-Setup-*.exe release/FlyCode-Portable-*.exe) ;;
+            win) installers=(release/FlyADE-Setup-*.exe release/FlyADE-Portable-*.exe) ;;
             linux) installers=(release/*.deb release/*.rpm) ;;
           esac
           [[ ${#installers[@]} -eq 2 ]]
@@ -130,12 +130,12 @@ jobs:
       - name: Upload installers for release
         uses: actions/upload-artifact@v7
         with:
-          name: flycode-${{ matrix.platform }}-${{ matrix.arch }}
+          name: flyade-${{ matrix.platform }}-${{ matrix.arch }}
           path: |
             release/*.dmg
             release/*.zip
-            release/FlyCode-Setup-*.exe
-            release/FlyCode-Portable-*.exe
+            release/FlyADE-Setup-*.exe
+            release/FlyADE-Portable-*.exe
             release/*.deb
             release/*.rpm
           if-no-files-found: error
@@ -151,7 +151,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v8
         with:
-          pattern: flycode-*
+          pattern: flyade-*
           path: artifacts
 
       - name: Publish installers
@@ -180,7 +180,7 @@ jobs:
             if [[ "$tag" == *-* ]]; then
               flags+=(--prerelease)
             fi
-            gh release create "$tag" "${installers[@]}" --verify-tag --generate-notes --title "FlyCode $tag" "${flags[@]}"
+            gh release create "$tag" "${installers[@]}" --verify-tag --generate-notes --title "FlyADE $tag" "${flags[@]}"
             exit
           fi
 

@@ -76,7 +76,7 @@ async function open() {
     env: {
       PATH: [pathFor('codex'), pathFor('claude'), dirname(process.execPath), '/usr/bin', '/bin', '/usr/local/bin'].join(':'),
       HOME: home, LANG: 'en_US.UTF-8', SHELL: shell, TMPDIR: base,
-      FLYCODE_DATA_DIR: dataDir, CODEX_HOME: codexHome,
+      FLYADE_DATA_DIR: dataDir, CODEX_HOME: codexHome,
       ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_AUTH_TOKEN: 'loopback',
       ANTHROPIC_MODEL: 'claude-sonnet-4-5', CLAUDE_CONFIG_DIR: join(home, '.claude'),
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1',

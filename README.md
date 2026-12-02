@@ -1,28 +1,28 @@
-# FlyCode
+# FlyADE
 
 [简体中文](README.zh-CN.md)
 
-FlyCode is a desktop workspace for developers who use AI coding agents in the terminal. Open a local project, start or resume an agent session, and keep your terminals, files, and project notes in one window.
+FlyADE is a desktop workspace for developers who use AI coding agents in the terminal. Open a local project, start or resume an agent session, and keep your terminals, files, and project notes in one window.
 
 ## What you can do
 
 - **Work in parallel with Git worktrees.** When a project is idle, start a terminal in the project directory or create a worktree. While any terminal is running for that project, each new terminal starts in its own worktree and branch. Worktrees start from a commit and stay on disk after the terminal closes.
 - **Pick up an earlier conversation.** Search your project's saved agent sessions by title, filter by agent, and resume a conversation with its original history.
 - **See when an agent needs you.** While you work elsewhere, the Attention panel shows when a supported agent asks for approval, needs a reply, or finishes a turn. Click a reminder to return to its terminal.
-- **Stop re-explaining your project.** Save conventions, useful commands, and decisions in AI Memory so other agents can reuse them. FlyCode keeps these notes on your machine. When you switch agents mid-task, pass along the current state and next steps.
+- **Stop re-explaining your project.** Save conventions, useful commands, and decisions in AI Memory so other agents can reuse them. FlyADE keeps these notes on your machine. When you switch agents mid-task, pass along the current state and next steps.
 - **Show the agent what you see.** Browse project files, edit code or Markdown, and preview images next to the terminal. Capture a window or part of the screen, mark it up, and insert the screenshot path into the conversation.
 
-FlyCode works with **Codex, Claude Code, Kimi Code, OpenCode, GitHub Copilot CLI, Antigravity CLI, ZCode, Muse Code, Pi, and Kiro CLI**, as well as regular shell terminals. Automatic reminders depend on the agent and its version. The app is available in English and Simplified Chinese.
+FlyADE works with **Codex, Claude Code, Kimi Code, OpenCode, GitHub Copilot CLI, Antigravity CLI, ZCode, Muse Code, Pi, and Kiro CLI**, as well as regular shell terminals. Automatic reminders depend on the agent and its version. The app is available in English and Simplified Chinese.
 
 ## Get started
 
-Open **Local Agents** and click **Install** to run the official installer in FlyCode’s terminal. FlyCode refreshes PATH and checks the CLI when the installer exits. Sign in when you first launch the agent. To run FlyCode from source, you'll need Node.js 24 and npm.
+Open **Local Agents** and click **Install** to run the official installer in FlyADE’s terminal. FlyADE refreshes PATH and checks the CLI when the installer exits. Sign in when you first launch the agent. To run FlyADE from source, you'll need Node.js 24 and npm.
 
 ### CLI installation requirements
 
-FlyCode reloads PATH before starting the installer. If a required tool is missing, the dialog shows what it found, links to the [FlyEnv download](https://flyenv.com/download), and lets you check again after setup.
+FlyADE reloads PATH before starting the installer. If a required tool is missing, the dialog shows what it found, links to the [FlyEnv download](https://flyenv.com/download), and lets you check again after setup.
 
-Installers use the built-in Windows PowerShell on Windows and `/bin/bash` on macOS and Linux. The table lists the additional requirements for the installer FlyCode uses.
+Installers use the built-in Windows PowerShell on Windows and `/bin/bash` on macOS and Linux. The table lists the additional requirements for the installer FlyADE uses.
 
 | CLI | Windows | macOS / Linux |
 | --- | --- | --- |
@@ -37,11 +37,11 @@ Installers use the built-in Windows PowerShell on Windows and `/bin/bash` on mac
 | [Pi](https://pi.dev/) | Official PowerShell installer supplies Node.js as needed. Git Bash is optional. | `curl`, `sh`, `tar`. The installer supplies Node.js as needed. |
 | [Kiro CLI](https://kiro.dev/docs/getting-started/installation/) | Windows 11, official MSI installer | `curl`, `unzip`, plus `shasum` on macOS or `sha256sum` on Linux |
 
-### Run FlyCode from source
+### Run FlyADE from source
 
 ```sh
-git clone https://github.com/xpf0000/FlyCode.git
-cd FlyCode
+git clone https://github.com/xpf0000/FlyADE.git
+cd FlyADE
 npm ci
 npm run dev
 ```
@@ -66,8 +66,8 @@ npm.cmd run package:win:installer
 
 ### GitHub Releases
 
-Push a tag matching the version in `package.json` (for example, `v0.3.7`). GitHub Actions builds all installers and publishes them together on [Releases](https://github.com/xpf0000/FlyCode/releases). Run **Build and release FlyCode** manually on a branch to test packaging and download the installers from the workflow run.
+For a new release, update the version in `package.json` and push the matching `v<version>` tag. GitHub Actions builds all installers and publishes them together on [Releases](https://github.com/xpf0000/FlyADE/releases). Run **Build and release FlyADE** manually on a branch to test packaging and download the installers from the workflow run.
 
 ## License and credits
 
-FlyCode is available under the MIT License and includes components from FlyEnv. [MIT License](LICENSE) · [FlyEnv license](ui/flyenv-capture/LICENSE.flyenv.txt) · [JetBrains Mono font license](assets/fonts/OFL-JetBrains-Mono.txt) · [Noto Sans Mono CJK font license](assets/fonts/OFL-Noto-CJK.txt)
+FlyADE is available under the MIT License and includes components from FlyEnv. [MIT License](LICENSE) · [FlyEnv license](ui/flyenv-capture/LICENSE.flyenv.txt) · [JetBrains Mono font license](assets/fonts/OFL-JetBrains-Mono.txt) · [Noto Sans Mono CJK font license](assets/fonts/OFL-Noto-CJK.txt)

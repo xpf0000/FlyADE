@@ -73,7 +73,7 @@ try {
     args: executablePath ? [] : ['.'],
     env: {
       ...process.env,
-      FLYCODE_DATA_DIR: dataDir,
+      FLYADE_DATA_DIR: dataDir,
       ZDOTDIR: base,
       SHELL: process.platform === 'darwin' ? '/bin/zsh' : '/bin/sh',
     },
@@ -212,7 +212,7 @@ try {
   const captureFiles = page.locator('.app-footer').getByRole('button', { name: '截图文件', exact: true });
   assert.equal(await page.locator('.sidebar').getByRole('button', { name: '截图文件', exact: true }).count(), 0);
   const captureTree = page.getByRole('tree', { name: '截图文件树' });
-  const shots = captureTree.getByRole('treeitem', { name: /FlyCode-Screenshot-\d{13}\.png/ });
+  const shots = captureTree.getByRole('treeitem', { name: /FlyADE-Screenshot-\d{13}\.png/ });
   await captureFiles.click();
   await captureTree.getByText('没有可显示的文件', { exact: true }).waitFor();
   await captureFiles.click();
@@ -304,7 +304,7 @@ try {
   const shotsOnDisk = await readdir(captureDir);
   assert.equal(shotsOnDisk.length, 1);
   const [fileName] = shotsOnDisk;
-  assert.match(fileName, /^FlyCode-Screenshot-\d{13}\.png$/);
+  assert.match(fileName, /^FlyADE-Screenshot-\d{13}\.png$/);
   const png = join(captureDir, fileName);
   await shots.first().locator('time').waitFor();
   assert.equal(await shots.first().getAttribute('title'), fileName);
@@ -450,7 +450,7 @@ try {
     await Promise.all([shortcutSelector.waitForEvent('close'), shortcutSelector.getByRole('button', { name: '发送到终端', exact: true }).click()]);
     await page.getByText('截图路径已插入终端。', { exact: true }).waitFor();
     const shortcutFile = (await readdir(captureDir)).find(name => !shotsBeforeShortcut.includes(name));
-    assert.match(shortcutFile, /^FlyCode-Screenshot-\d{13}\.png$/);
+    assert.match(shortcutFile, /^FlyADE-Screenshot-\d{13}\.png$/);
     const shortcutPath = join(captureDir, shortcutFile);
     await shots.first().and(captureTree.locator(`[title="${shortcutFile}"]`)).waitFor();
     assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), []);

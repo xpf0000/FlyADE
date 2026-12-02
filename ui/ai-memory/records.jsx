@@ -43,7 +43,7 @@ function readEditor(form, record, t) {
     title: strings('title'), type: strings('type'), topic: strings('topic'), summary: strings('summary'),
     tags, content, pinned: input.has('pinned'),
   };
-  if (!record) draft.source = { kind: 'user_statement', agent: 'FlyCode', description: t('manualSource') };
+  if (!record) draft.source = { kind: 'user_statement', agent: 'FlyADE', description: t('manualSource') };
   for (const key of ['expires_at', 'occurred_at']) {
     const value = strings(key);
     if (value !== dateInput(record?.[key])) draft[key] = value ? new Date(value).toISOString() : null;

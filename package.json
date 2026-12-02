@@ -1,10 +1,10 @@
 {
-  "name": "flycode",
+  "name": "flyade",
   "version": "0.3.7",
   "private": true,
-  "description": "FlyCode local AI agent workspace",
-  "author": "FlyCode",
-  "homepage": "https://github.com/xpf0000/FlyCode",
+  "description": "FlyADE local AI agent workspace",
+  "author": "FlyADE",
+  "homepage": "https://github.com/xpf0000/FlyADE",
   "type": "module",
   "main": "desktop/main.mjs",
   "engines": {
@@ -58,8 +58,8 @@
     "vue": "3.5.46"
   },
   "build": {
-    "appId": "com.flycode.workbench",
-    "productName": "FlyCode",
+    "appId": "com.flyade.workbench",
+    "productName": "FlyADE",
     "afterExtract": "scripts/prepare-pty.mjs",
     "directories": {
       "output": "release"
@@ -76,7 +76,7 @@
     ],
     "mac": {
       "category": "public.app-category.developer-tools",
-      "artifactName": "FlyCode-${version}-mac-${arch}.${ext}",
+      "artifactName": "FlyADE-${version}-mac-${arch}.${ext}",
       "icon": "assets/flycode-desktop.png"
     },
     "win": {
@@ -84,18 +84,18 @@
     },
     "linux": {
       "category": "Development",
-      "maintainer": "FlyCode <xpf0000@users.noreply.github.com>",
-      "artifactName": "FlyCode-${version}-linux-${arch}.${ext}",
+      "maintainer": "FlyADE <xpf0000@users.noreply.github.com>",
+      "artifactName": "FlyADE-${version}-linux-${arch}.${ext}",
       "icon": "assets/flycode-desktop.png"
     },
     "nsis": {
-      "artifactName": "FlyCode-Setup-${version}.${ext}",
+      "artifactName": "FlyADE-Setup-${version}.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "allowElevation": true
     },
     "portable": {
-      "artifactName": "FlyCode-Portable-${version}-win-${arch}.${ext}"
+      "artifactName": "FlyADE-Portable-${version}-win-${arch}.${ext}"
     },
     "asarUnpack": [
       "**/node_modules/node-pty/**"

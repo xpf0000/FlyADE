@@ -749,12 +749,12 @@ function App({ initialSettings }) {
   const filesRoot = fileLocation ? { id: filesScope, name: t(fileLocation.rootLabel ?? fileLocation.label) }
     : worktreeFiles && project ? { ...worktreeFiles, name: t('{0} · Worktree', project.name) } : project;
 
-  if (!api) return <div className="unsupported"><Logo /><h1>{t("请在 FlyCode 桌面应用中打开")}</h1><p>{t("本地项目、原生会话和终端由桌面应用提供。")}</p></div>;
+  if (!api) return <div className="unsupported"><Logo /><h1>{t("请在 FlyADE 桌面应用中打开")}</h1><p>{t("本地项目、原生会话和终端由桌面应用提供。")}</p></div>;
   return <div className="app-frame" onClick={event => {
     if (menu && !event.target.closest('.session-actions') && !event.target.closest('.attention-list')) setMenu(null);
   }}>
     <header className="appbar">
-      <div className="brand"><Logo /><strong>FlyCode</strong></div>
+      <div className="brand"><Logo /><strong>FlyADE</strong></div>
       <div className="breadcrumb"><span>{t("工作台")}</span>{project && <><ChevronRight size={13} /><strong className="truncate">{project.name}</strong></>}</div>
       <div className="top-actions">
         <ToolbarButton icon={Camera} label={t('截图')} onClick={() => run(() => api.captureDesktop({
@@ -777,7 +777,7 @@ function App({ initialSettings }) {
       <main className="main-area">
         <FilesWorkbench project={filesRoot} open={Boolean(filesScope && filesRoot)} theme={appearance} onClose={() => toggleFiles(null)}
           terminalActive={!!selectedTerminal} workspaceKey={workspaceKey} reveal={filesScope === 'project' ? fileReveal : null}>
-          {!ready ? <div className="loading">{t("正在打开 FlyCode…")}</div>
+          {!ready ? <div className="loading">{t("正在打开 FlyADE…")}</div>
             : !selectedTerminal && (project ? <ProjectHome project={project} agents={agents} sessions={sessions} terminals={data.terminals} launch={beginLaunch}
               shell={() => setModal({ kind: 'shell' })} edit={() => setModal({ kind: 'project', project })}
               reveal={() => run(() => api.revealProject(project.id))} select={chooseSession} menu={setMenu} activeMenu={menu}

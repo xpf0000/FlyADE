@@ -1,6 +1,6 @@
-# FlyCode 记忆规则
+# FlyADE 记忆规则
 
-在 FlyCode 中启用五个兼容 FlyEnv 的记忆工具后使用。数据保存在本机并按项目隔离，FlyCode 运行时可用。
+在 FlyADE 中启用五个兼容 FlyEnv 的记忆工具后使用。数据保存在本机并按项目隔离，FlyADE 运行时可用。
 
 ## 读取
 

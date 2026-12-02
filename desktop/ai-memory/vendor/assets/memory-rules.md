@@ -1,6 +1,6 @@
-# FlyCode Memory Rules
+# FlyADE Memory Rules
 
-Use these rules after enabling the five FlyEnv-compatible memory tools through FlyCode. The tools share local data while FlyCode is running.
+Use these rules after enabling the five FlyEnv-compatible memory tools through FlyADE. The tools share local data while FlyADE is running.
 
 ## Read for the current task
 

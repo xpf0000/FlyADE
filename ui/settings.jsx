@@ -76,7 +76,7 @@ export function Settings({ settings, save, close, openFolder, clearFolder, suspe
     <section className="settings-section" aria-label={t('截图')}>
       <h3>{t('截图')}</h3>
       <div className="settings-row settings-shortcut">
-        <div><strong>{t('全局截图快捷键')}</strong><p>{t('FlyCode 在后台时也可使用。')}</p></div>
+        <div><strong>{t('全局截图快捷键')}</strong><p>{t('FlyADE 在后台时也可使用。')}</p></div>
         <div className="settings-buttons">
           <button type="button" className="button secondary" aria-label={t('录制截图快捷键')} aria-pressed={recording} disabled={busy}
             onClick={() => setRecording(value => !value)} onBlur={() => setRecording(false)} onKeyDown={event => {
@@ -93,14 +93,14 @@ export function Settings({ settings, save, close, openFolder, clearFolder, suspe
         </div>
       </div>
       <div className="settings-row">
-        <div><strong>{t('截图文件夹')}</strong><p>{t('管理由 FlyCode 保存的截图。')}</p></div>
+        <div><strong>{t('截图文件夹')}</strong><p>{t('管理由 FlyADE 保存的截图。')}</p></div>
         <div className="settings-buttons">
           <button type="button" className="button secondary" disabled={busy} onClick={() => act(openFolder)}><FolderOpen size={15} />{t('打开文件夹')}</button>
           <button type="button" className="button quiet danger-text" disabled={busy} onClick={() => setConfirmClear(true)}><Trash2 size={14} />{t('清理截图')}</button>
         </div>
       </div>
       {confirmClear && <div className="settings-confirm" role="group" aria-label={t('确认清理截图')}>
-        <p>{t('将移除截图文件夹中由 FlyCode 保存的截图。')}</p>
+        <p>{t('将移除截图文件夹中由 FlyADE 保存的截图。')}</p>
         <div className="settings-buttons">
           <button type="button" className="button quiet" disabled={busy} onClick={() => setConfirmClear(false)}>{t('取消')}</button>
           <button type="button" className="button danger" disabled={busy} onClick={() => act(async () => {

@@ -15,7 +15,7 @@ let app;
 
 async function open() {
   app = await electron.launch({ executablePath, args: executablePath ? [] : ['.'], env: {
-    ...process.env, FLYCODE_DATA_DIR: profile, ZDOTDIR: root,
+    ...process.env, FLYADE_DATA_DIR: profile, ZDOTDIR: root,
     ...(windows ? { PATH: [root, process.env.PATH].join(delimiter), CODEX_HOME: join(root, 'codex-home') } : {}),
   } });
   const page = await app.firstWindow();
@@ -68,7 +68,7 @@ try {
   await page.getByLabel('界面语言').selectOption('en');
   let dialog = page.getByRole('dialog', { name: 'Settings' });
   await dialog.waitFor();
-  assert.match(await page.evaluate(() => window.flycode.memory.rules()), /^# FlyCode Memory Rules/);
+  assert.match(await page.evaluate(() => window.flycode.memory.rules()), /^# FlyADE Memory Rules/);
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0].webContents.send('capture:result', { error: 'Global notification in Settings' });
   });
@@ -78,7 +78,7 @@ try {
   await dialogToast.waitFor({ state: 'detached' });
   assert.equal(await dialog.isVisible(), true);
   assert.deepEqual(await app.evaluate(() => globalThis.flycodeTrayMenu.items.filter(item => item.id).map(item => item.label)),
-    ['Show FlyCode', 'Quit FlyCode']);
+    ['Show FlyADE', 'Quit FlyADE']);
   const appAppearance = dialog.getByRole('group', { name: 'App appearance' });
   await appAppearance.getByRole('button', { name: 'System' }).click();
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -94,7 +94,7 @@ try {
   await recorder.press('Control+Alt+Shift+8');
   await dialog.getByRole('button', { name: 'Clear shortcut', exact: true }).waitFor();
   assert.equal(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+Shift+8')), true);
-  assert.equal(await dialog.getByLabel('Hide FlyCode before capturing').count(), 0);
+  assert.equal(await dialog.getByLabel('Hide FlyADE before capturing').count(), 0);
   const captures = join(profile, 'captures');
   const screenshot = join(captures, 'FlyCode-Screenshot-1800000000000.png');
   await mkdir(captures, { recursive: true });

@@ -1,10 +1,10 @@
 const en = {
-  title: 'FlyCode Screenshot',
+  title: 'FlyADE Screenshot',
   busy: 'Finish the current screenshot or press Esc to cancel.',
   invalidShortcut: 'Choose a key and hold Command, Control, or Alt.',
   shortcutUnavailable: 'This global shortcut is unavailable. Choose another combination.',
   displayError: 'Could not capture the screen.',
-  macPermission: 'Check the Screen Recording permission for FlyCode in macOS System Settings → Privacy & Security.',
+  macPermission: 'Check the Screen Recording permission for FlyADE in macOS System Settings → Privacy & Security.',
   sharePermission: 'Check that screen sharing is allowed and try again.',
   windowError: 'Could not capture this window. Try selecting it again.',
   invalidPng: 'The screenshot is invalid or too large.',
@@ -36,12 +36,12 @@ const en = {
 };
 
 const zh = {
-  title: 'FlyCode 截图',
+  title: 'FlyADE 截图',
   busy: '正在截图，请先完成选择或按 Esc 取消。',
   invalidShortcut: '请按住 Command、Control 或 Alt，再选择一个按键。',
   shortcutUnavailable: '此全局快捷键不可用，请换一个组合。',
   displayError: '无法取得屏幕画面。',
-  macPermission: '请在 macOS「系统设置 → 隐私与安全性」中检查 FlyCode 的屏幕录制权限。',
+  macPermission: '请在 macOS「系统设置 → 隐私与安全性」中检查 FlyADE 的屏幕录制权限。',
   sharePermission: '请确认系统已允许屏幕共享，然后重试。',
   windowError: '无法截取此窗口，请重新选择。',
   invalidPng: '截图文件无效或过大。',

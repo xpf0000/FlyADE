@@ -93,7 +93,7 @@ while IFS= read -r line; do [ "$line" = exit ] && exit 0; done
     env: {
       PATH: [bin, dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
       HOME: fixture, LANG: 'en_US.UTF-8', SHELL: shell, TMPDIR: fixture,
-      FLYCODE_DATA_DIR: profile, CODEX_HOME: nativeHome, GEMINI_HOME: join(fixture, 'gemini'),
+      FLYADE_DATA_DIR: profile, CODEX_HOME: nativeHome, GEMINI_HOME: join(fixture, 'gemini'),
     },
   });
   const page = await app.firstWindow();

@@ -51,7 +51,7 @@ async function directoryEntries(path, limit) {
       if (entries.length >= limit) break;
     }
   } catch {
-    // A CLI can remove its local directory while FlyCode refreshes.
+    // A CLI can remove its local directory while FlyADE refreshes.
   }
   return entries;
 }

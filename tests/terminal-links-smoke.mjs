@@ -44,7 +44,7 @@ done
   const executablePath = process.env.FLYCODE_TEST_EXECUTABLE;
   app = await electron.launch({
     executablePath, args: executablePath ? [] : ['.'],
-    env: { ...process.env, FLYCODE_DATA_DIR: profile, SHELL: command },
+    env: { ...process.env, FLYADE_DATA_DIR: profile, SHELL: command },
   });
   const page = await app.firstWindow();
   await page.evaluate(() => {

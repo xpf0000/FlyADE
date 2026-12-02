@@ -23,7 +23,7 @@ export async function loadWindowState(path, screen, minimum) {
   let saved;
   try { saved = JSON.parse(await readFile(path, 'utf8')); }
   catch (error) {
-    if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) console.warn('FlyCode window state:', error.message);
+    if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) console.warn('FlyADE window state:', error.message);
   }
   let bounds;
   if (validBounds(saved?.bounds)) {
@@ -43,7 +43,7 @@ export async function loadWindowState(path, screen, minimum) {
       if (persisted === next) return;
       await new AtomicFile().replace(path, next);
       persisted = next;
-    }).catch(error => console.warn('FlyCode window state:', error.message));
+    }).catch(error => console.warn('FlyADE window state:', error.message));
     return writes;
   }
 

@@ -48,7 +48,7 @@ if (windows) {
 let app;
 async function open() {
   app = await electron.launch({ executablePath, args: executablePath ? [] : ['.'], env: {
-    ...process.env, FLYCODE_DATA_DIR: dataDir, LC_ALL: 'C', LANG: 'C', ZDOTDIR: base,
+    ...process.env, FLYADE_DATA_DIR: dataDir, LC_ALL: 'C', LANG: 'C', ZDOTDIR: base,
     CODEX_HOME: join(base, 'codex-history'), CLAUDE_CONFIG_DIR: join(base, 'claude-history'),
     KIMI_CODE_HOME: join(base, 'kimi-history'), COPILOT_HOME: join(base, 'copilot-history'),
     OPENCODE_DB: join(base, 'opencode-history.sqlite'),
@@ -62,7 +62,7 @@ async function open() {
     dialog.showMessageBoxSync = () => 1;
   }, { downloads, desktop });
   window.on('pageerror', error => console.error(error));
-  await window.getByText('FlyCode', { exact: true }).first().waitFor();
+  await window.getByText('FlyADE', { exact: true }).first().waitFor();
   return window;
 }
 

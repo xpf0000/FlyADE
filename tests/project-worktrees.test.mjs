@@ -24,6 +24,8 @@ test('worktrees use separate branches and preserve the project subdirectory', as
   const [first, second] = await Promise.all([createProjectWorktree(options), createProjectWorktree(options)]);
   assert.notEqual(first.cwd, second.cwd);
   assert.notEqual(first.branch, second.branch);
+  assert.ok(first.branch.startsWith('flyade/'));
+  assert.ok(second.branch.startsWith('flyade/'));
   assert.equal(relative(first.root, first.cwd), 'nested project');
   assert.equal(await readFile(join(first.cwd, 'data.txt'), 'utf8'), 'committed');
   assert.equal(await readFile(join(working, 'data.txt'), 'utf8'), 'local changes');

@@ -21,7 +21,7 @@ export const CLIENTS = {
   kiro: 'kiro',
 };
 
-const serverName = 'flycode-memory';
+const serverName = 'flyade-memory';
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 const own = (value, key) => Object.hasOwn(value, key) ? value[key] : undefined;
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);

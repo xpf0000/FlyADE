@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { access } from 'node:fs/promises';
 import { AtomicFile } from './vendor/fork/AtomicFile.mjs';
 
-const source = { kind: 'document', agent: 'FlyCode', description: 'Saved in FlyCode local project memory.' };
+const source = { kind: 'document', agent: 'FlyADE', description: 'Saved in FlyADE local project memory.' };
 
 const draft = (scope, title, content, pinned, request_id) => ({
   ...scope,
@@ -173,7 +173,7 @@ export class LegacyMemory {
         expected_revision: previous.result.data.revision,
         changes: { title, content, pinned },
         request_id: randomUUID(),
-        reason: 'Updated from the FlyCode workbench.',
+        reason: 'Updated from the FlyADE workbench.',
       });
     } else {
       const project = scope.scope === 'project' ? await this.#findProject(path) : undefined;

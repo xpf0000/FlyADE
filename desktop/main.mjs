@@ -28,15 +28,15 @@ import { loadWindowState } from './window-state.mjs';
 
 const resolveProjectPath = promisify(process.platform === 'win32' ? realpath.native : realpath);
 
-app.setName('FlyCode');
-if (process.env.FLYCODE_DATA_DIR && isAbsolute(process.env.FLYCODE_DATA_DIR)) {
-  app.setPath('userData', process.env.FLYCODE_DATA_DIR);
+app.setName('FlyADE');
+if (process.env.FLYADE_DATA_DIR && isAbsolute(process.env.FLYADE_DATA_DIR)) {
+  app.setPath('userData', process.env.FLYADE_DATA_DIR);
 }
 if (!app.requestSingleInstanceLock()) {
   app.exit();
 } else {
   app.whenReady().then(boot).catch(error => {
-    dialog.showErrorBox('FlyCode 启动失败', error.message);
+    dialog.showErrorBox('FlyADE 启动失败', error.message);
     app.exit(1);
   });
 }
@@ -165,7 +165,7 @@ async function boot() {
 
   function removeInstallStage(stage) {
     if (stage) void rm(stage, { recursive: true, force: true, maxRetries: 3 })
-      .catch(error => console.error('FlyCode CLI install cleanup:', error.message));
+      .catch(error => console.error('FlyADE CLI install cleanup:', error.message));
   }
 
   async function startAgentInstall(agentId) {
@@ -183,7 +183,7 @@ async function boot() {
     try {
       const installEnv = await loginEnvironment(agentBin);
       const requirements = await checkAgentInstall(agentId, installEnv);
-      if (quitting || closingTerminals) throw new Error('FlyCode 正在退出。');
+      if (quitting || closingTerminals) throw new Error('FlyADE 正在退出。');
       if (requirements.issues.length) return { issues: requirements.issues };
       const { file, args, staged } = agentInstallCommand(agentId, process.platform, process.arch, requirements);
       const id = randomUUID();
@@ -383,7 +383,7 @@ async function boot() {
 
   async function startSession(input, historical = null) {
     await getEnvironment();
-    if (closingTerminals || quitting) throw new Error('FlyCode 正在退出。');
+    if (closingTerminals || quitting) throw new Error('FlyADE 正在退出。');
     const { projectId } = input;
     const project = attachedProjectPath(projectId);
     const known = input.id ? db.session(input.id) : historical ? db.linkedNativeSession(projectId, historical.agent, historical.nativeId) : null;
@@ -423,7 +423,7 @@ async function boot() {
         const worktree = isolated ? await createProjectWorktree({ ...options, env: await loginEnvironment(agentBin), t: message }) : existing;
         const cwd = worktree?.cwd ?? project;
         reservation.cwd = cwd;
-        if (closingTerminals || quitting) throw new Error('FlyCode 正在退出。');
+        if (closingTerminals || quitting) throw new Error('FlyADE 正在退出。');
         if (attachedProjectPath(projectId) !== project) throw new Error('项目的文件夹已经更改，请重试。');
         if (session) return openAgentSession(input, { session, project, cwd, file, nativeId, newId, worktree, fork });
         terminals.start({ id, projectId, agent, ...shellCommand(env), cwd, env });
@@ -478,7 +478,7 @@ async function boot() {
           },
         })
         : await agentNotifications(agent, app.getPath('temp'), onAlert, { env: launchEnv, version, file });
-      if (closingTerminals || quitting) throw new Error('FlyCode 正在退出。');
+      if (closingTerminals || quitting) throw new Error('FlyADE 正在退出。');
       if (attachedProjectPath(projectId) !== project) throw new Error('项目的文件夹已经更改，请重试。');
       const args = prepareOpenCode && notifications ? notifications.args : [...(notifications?.args ?? []), ...spec.args];
       const launch = agentLaunch(file, args, { ...launchEnv, ...notifications?.env });
@@ -688,7 +688,7 @@ async function boot() {
       }
       const { response } = await dialog.showMessageBox(window, {
         type: 'question',
-        title: 'FlyCode',
+        title: 'FlyADE',
         message: message('在默认浏览器中打开这个链接？'),
         detail: url.href,
         buttons: [message('取消'), message('在浏览器中打开')],
@@ -859,7 +859,7 @@ async function boot() {
   function createWindow() {
     const previous = windowState.get();
     window = new BrowserWindow({
-      title: 'FlyCode',
+      title: 'FlyADE',
       icon: join(assetPath, process.platform === 'win32' ? 'flycode-app.png' : 'flycode-desktop.png'),
       width: 1440,
       height: 940,
@@ -911,9 +911,9 @@ async function boot() {
 
   function refreshTrayMenu() {
     tray?.setContextMenu(Menu.buildFromTemplate([
-      { id: 'show', label: message('显示 FlyCode'), click: showWindow },
+      { id: 'show', label: message('显示 FlyADE'), click: showWindow },
       { type: 'separator' },
-      { id: 'quit', label: message('退出 FlyCode'), click: () => app.quit() },
+      { id: 'quit', label: message('退出 FlyADE'), click: () => app.quit() },
     ]));
   }
 
@@ -932,7 +932,7 @@ async function boot() {
     if (running.length && !closingTerminals) {
       event.preventDefault();
       const choice = dialog.showMessageBoxSync({
-        type: 'warning', title: message('退出 FlyCode'), message: message('退出将结束正在运行的终端和 Agent。'),
+        type: 'warning', title: message('退出 FlyADE'), message: message('退出将结束正在运行的终端和 Agent。'),
         detail: message('Agent 已保存的原生会话可以在下次打开时继续。'),
         buttons: [message('取消'), message('结束并退出')], defaultId: 0, cancelId: 0,
       });
@@ -967,7 +967,7 @@ async function boot() {
     event.preventDefault();
     void Promise.all([
       windowState.flush(),
-      memoryLoading?.then(service => service.close()).catch(error => console.error('FlyCode memory shutdown:', error.message)),
+      memoryLoading?.then(service => service.close()).catch(error => console.error('FlyADE memory shutdown:', error.message)),
     ]).finally(() => {
       db.close();
       app.quit();
@@ -990,7 +990,7 @@ async function boot() {
     if (!app.isPackaged) app.dock?.setIcon(join(assetPath, 'flycode-desktop.png'));
   }
   tray = new Tray(trayIcon);
-  tray.setToolTip('FlyCode');
+  tray.setToolTip('FlyADE');
   tray.on('click', showWindow);
   refreshTrayMenu();
   createWindow();
@@ -1002,7 +1002,7 @@ async function boot() {
     if (startup || quitting) return;
     clearTimeout(startupTimer);
     refreshProjectAvailability();
-    void getMemory().catch(error => console.error('FlyCode memory startup:', error.message));
+    void getMemory().catch(error => console.error('FlyADE memory startup:', error.message));
     startup = (async () => {
       await (agentRefresh ?? refreshAgents(false));
       if (quitting) return;
@@ -1016,6 +1016,6 @@ async function boot() {
         job.remaining = 1;
         await job.tick();
       }
-    })().catch(error => console.error('FlyCode agent startup:', error.message));
+    })().catch(error => console.error('FlyADE agent startup:', error.message));
   }
 }

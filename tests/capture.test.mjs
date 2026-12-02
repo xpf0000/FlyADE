@@ -60,7 +60,7 @@ test('captures the display under the cursor and saves the selector’s PNG priva
   const { service } = desktop();
   const file = await service(dataPath);
   assert.equal(dirname(file), join(dataPath, 'captures'));
-  assert.match(basename(file), /^FlyCode-Screenshot-\d{13}\.png$/);
+  assert.match(basename(file), /^FlyADE-Screenshot-\d{13}\.png$/);
   if (process.platform !== 'win32') {
     assert.equal((await stat(dirname(file))).mode & 0o777, 0o700);
     assert.equal((await stat(file)).mode & 0o777, 0o600);
@@ -75,10 +75,10 @@ test('timestamp collisions keep existing screenshots intact', async t => {
   await mkdir(root);
   const stamp = 1_800_000_000_000;
   t.mock.method(Date, 'now', () => stamp);
-  const occupied = join(root, `FlyCode-Screenshot-${stamp}.png`);
+  const occupied = join(root, `FlyADE-Screenshot-${stamp}.png`);
   await writeFile(occupied, 'previous image');
   const next = await desktop().service(dataPath);
-  assert.equal(next, join(root, `FlyCode-Screenshot-${stamp + 1}.png`));
+  assert.equal(next, join(root, `FlyADE-Screenshot-${stamp + 1}.png`));
   assert.equal(await readFile(occupied, 'utf8'), 'previous image');
   assert.deepEqual(await readFile(next), png);
 });

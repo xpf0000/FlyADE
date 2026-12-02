@@ -1,8 +1,8 @@
-# FlyCode
+# FlyADE
 
 [English](README.md)
 
-FlyCode 是给在终端里使用 AI 编程助手的开发者做的桌面工作台。打开一个本地项目，就能在同一个窗口里启动或继续 Agent 会话、查看文件、使用终端和查阅项目记忆。
+FlyADE 是给在终端里使用 AI 编程助手的开发者做的桌面工作台。打开一个本地项目，就能在同一个窗口里启动或继续 Agent 会话、查看文件、使用终端和查阅项目记忆。
 
 ## 能帮你做什么
 
@@ -16,13 +16,13 @@ FlyCode 是给在终端里使用 AI 编程助手的开发者做的桌面工作�
 
 ## 开始使用
 
-在「本机 Agent」中点击「安装」，FlyCode 会在内置终端运行官方安装命令，结束后刷新 PATH 并检测 CLI。首次启动 Agent 时按提示登录。从源码运行 FlyCode 需要 Node.js 24 和 npm。
+在「本机 Agent」中点击「安装」，FlyADE 会在内置终端运行官方安装命令，结束后刷新 PATH 并检测 CLI。首次启动 Agent 时按提示登录。从源码运行 FlyADE 需要 Node.js 24 和 npm。
 
 ### CLI 安装环境
 
-FlyCode 在启动安装命令前重新读取 PATH。缺少必需工具时，弹窗会列出检测结果，提供 [FlyEnv 下载](https://flyenv.com/download)，并可在配置好环境后重新检测并安装。
+FlyADE 在启动安装命令前重新读取 PATH。缺少必需工具时，弹窗会列出检测结果，提供 [FlyEnv 下载](https://flyenv.com/download)，并可在配置好环境后重新检测并安装。
 
-Windows 安装使用系统自带的 Windows PowerShell。macOS 和 Linux 安装使用 `/bin/bash`。下表列出 FlyCode 所用安装方式的额外要求。
+Windows 安装使用系统自带的 Windows PowerShell。macOS 和 Linux 安装使用 `/bin/bash`。下表列出 FlyADE 所用安装方式的额外要求。
 
 | CLI | Windows | macOS / Linux |
 | --- | --- | --- |
@@ -37,16 +37,16 @@ Windows 安装使用系统自带的 Windows PowerShell。macOS 和 Linux 安装�
 | [Pi](https://pi.dev/) | 官方 PowerShell 脚本按需安装 Node.js。Git Bash 可选 | `curl`、`sh`、`tar`。安装脚本按需安装 Node.js |
 | [Kiro CLI](https://kiro.dev/docs/getting-started/installation/) | Windows 11，官方 MSI 安装包 | `curl`、`unzip`，以及 macOS 的 `shasum` 或 Linux 的 `sha256sum` |
 
-### 从源码运行 FlyCode
+### 从源码运行 FlyADE
 
 ```sh
-git clone https://github.com/xpf0000/FlyCode.git
-cd FlyCode
+git clone https://github.com/xpf0000/FlyADE.git
+cd FlyADE
 npm ci
 npm run dev
 ```
 
-在 FlyCode 里选择「打开文件夹」，添加一个已有项目。选一个 Agent 开始新会话，或从「原生历史」接着上次的对话做。
+在 FlyADE 里选择「打开文件夹」，添加一个已有项目。选一个 Agent 开始新会话，或从「原生历史」接着上次的对话做。
 
 <details>
 <summary>构建桌面安装包</summary>
@@ -66,8 +66,8 @@ npm.cmd run package:win:installer
 
 ### GitHub 发布
 
-推送与 `package.json` 版本匹配的标签（例如 `v0.3.7`），GitHub Actions 会构建三个平台的安装包，并统一发布到 [Releases](https://github.com/xpf0000/FlyCode/releases)。也可以在分支上手动运行 **Build and release FlyCode** 验证打包，从运行记录下载产物。
+发布新版本时，先更新 `package.json` 的版本号，再推送匹配的 `v<版本号>` 标签。GitHub Actions 会构建三个平台的安装包，并统一发布到 [Releases](https://github.com/xpf0000/FlyADE/releases)。也可以在分支上手动运行 **Build and release FlyADE** 验证打包，从运行记录下载产物。
 
 ## 许可与鸣谢
 
-FlyCode 使用 MIT 许可，并包含来自 FlyEnv 的组件。 [MIT 许可](LICENSE) · [FlyEnv 许可](ui/flyenv-capture/LICENSE.flyenv.txt) · [JetBrains Mono 字体许可](assets/fonts/OFL-JetBrains-Mono.txt) · [Noto Sans Mono CJK 字体许可](assets/fonts/OFL-Noto-CJK.txt)
+FlyADE 使用 MIT 许可，并包含来自 FlyEnv 的组件。 [MIT 许可](LICENSE) · [FlyEnv 许可](ui/flyenv-capture/LICENSE.flyenv.txt) · [JetBrains Mono 字体许可](assets/fonts/OFL-JetBrains-Mono.txt) · [Noto Sans Mono CJK 字体许可](assets/fonts/OFL-Noto-CJK.txt)

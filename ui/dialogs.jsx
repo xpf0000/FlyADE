@@ -47,7 +47,7 @@ function Form({ children, submit, close, label, disabled, danger, remove, remove
 export function ProjectDialog({ project, close, chosen, save, remove }) {
   const [path, setPath] = useState(project?.path ?? '');
   const [error, setError] = useState('');
-  return <Modal title={project ? t("项目设置") : t("添加项目")} subtitle={project ? null : t("选择一个本地文件夹，FlyCode 会记住它的位置。")} close={close}>
+  return <Modal title={project ? t("项目设置") : t("添加项目")} subtitle={project ? null : t("选择一个本地文件夹，FlyADE 会记住它的位置。")} close={close}>
     <Form close={close} label={project ? t("保存项目") : t("添加到工作台")} disabled={!path.trim()}
       remove={project && remove} removeLabel={t('移除项目')} submit={data => save({
       id: project?.id, path, name: data.get('name'), description: data.get('description'),

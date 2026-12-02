@@ -65,7 +65,7 @@ async function accept(req, res, server, token, call) {
   }
 
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-  const mcp = new Server({ name: 'flycode-memory', version: '1.0.0' }, { capabilities: { tools: {} } });
+  const mcp = new Server({ name: 'flyade-memory', version: '1.0.0' }, { capabilities: { tools: {} } });
   mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
   mcp.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     const method = methodByTool.get(params.name);

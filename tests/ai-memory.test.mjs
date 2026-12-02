@@ -93,13 +93,14 @@ test('agent connection keeps comments, other server definitions and malformed co
   const memory = await open();
   const config = join(root, 'home', '.config', 'opencode', 'opencode.jsonc');
   await mkdir(join(root, 'home', '.config', 'opencode'), { recursive: true });
-  await writeFile(config, '{\n  // keep this comment\n  "mcp": { "flyenv": { "type": "local", "command": ["flyenv"] }, },\n}\n');
+  await writeFile(config, '{\n  // keep this comment\n  "mcp": { "flyenv": { "type": "local", "command": ["flyenv"] }, "flycode-memory": { "type": "remote", "url": "http://127.0.0.1:9876/mcp" }, },\n}\n');
   assert.equal((await memory.configureClient('opencode')).outcome, 'success');
   const configured = await readFile(config, 'utf8');
   assert.match(configured, /keep this comment/);
   const parsed = parseJsonc(configured);
   assert.deepEqual(parsed.mcp.flyenv, { type: 'local', command: ['flyenv'] });
-  assert.equal(parsed.mcp['flycode-memory']?.type, 'remote');
+  assert.deepEqual(parsed.mcp['flycode-memory'], { type: 'remote', url: 'http://127.0.0.1:9876/mcp' });
+  assert.equal(parsed.mcp['flyade-memory']?.type, 'remote');
   assert.equal((await memory.configureClient('opencode')).data.changed, false);
   const codexHome = join(root, 'home', '.codex');
   const codexPath = join(codexHome, 'config.toml');
@@ -120,7 +121,7 @@ test('installing memory rules preserves existing FlyEnv blocks and user-owned in
   assert.equal((await memory.installRules('codex', 'en')).outcome, 'success');
   const withForeignBlock = await readFile(instructions, 'utf8');
   assert.ok(withForeignBlock.startsWith(prior));
-  assert.match(withForeignBlock, /<!-- flycode-ai-memory:start -->\n# FlyCode Memory Rules/);
+  assert.match(withForeignBlock, /<!-- flycode-ai-memory:start -->\n# FlyADE Memory Rules/);
 
   const project = join(root, 'project');
   await mkdir(project);
@@ -129,13 +130,13 @@ test('installing memory rules preserves existing FlyEnv blocks and user-owned in
   assert.equal((await memory.installRules('codex', 'en', project)).outcome, 'success');
   const installed = await readFile(projectInstructions, 'utf8');
   assert.match(installed, /^# Project-owned content\n/);
-  assert.match(installed, /<!-- flycode-ai-memory:start -->\n# FlyCode Memory Rules/);
+  assert.match(installed, /<!-- flycode-ai-memory:start -->\n# FlyADE Memory Rules/);
   assert.ok(!installed.includes('flyenv-ai-memory:start'));
   assert.equal((await memory.installRules('codex', 'en', project)).data.unchanged, true);
   assert.equal(await readFile(projectInstructions, 'utf8'), installed);
   await memory.installRules('codex', 'zh', project);
   const localized = await readFile(projectInstructions, 'utf8');
-  assert.match(localized, /<!-- flycode-ai-memory:start -->\n# FlyCode 记忆规则/);
+  assert.match(localized, /<!-- flycode-ai-memory:start -->\n# FlyADE 记忆规则/);
   assert.ok(localized.endsWith('\n\n# After\n'));
 });
 
@@ -148,7 +149,7 @@ test('one-click setup starts MCP, configures supported clients, and preserves co
 
   const codex = join(root, 'home', '.codex');
   await mkdir(codex, { recursive: true });
-  const custom = '[mcp_servers."flycode-memory"]\nurl = "http://localhost:9876/mcp"\n';
+  const custom = '[mcp_servers."flyade-memory"]\nurl = "http://localhost:9876/mcp"\n';
   await writeFile(join(codex, 'config.toml'), custom);
   const result = await memory.quickSetup(['codex', 'opencode', 'opencode', 'unsupported'], 'en');
   assert.deepEqual(result.data.map(row => [row.client, row.connected, row.error_code]), [
@@ -163,7 +164,7 @@ test('one-click setup starts MCP, configures supported clients, and preserves co
   assert.equal(await readFile(rulesPath, 'utf8'), rules);
   assert.deepEqual(await memory.configuredClients('zh'), []);
   await memory.quickSetup(['opencode'], 'zh');
-  assert.match(await readFile(rulesPath, 'utf8'), /# FlyCode 记忆规则/);
+  assert.match(await readFile(rulesPath, 'utf8'), /# FlyADE 记忆规则/);
   assert.deepEqual(await memory.configuredClients('zh'), ['opencode']);
   await memory.stopService();
   assert.equal(changes[0], true);
@@ -181,9 +182,9 @@ test('Antigravity quick setup uses serverUrl and installs the selected memory ru
   assert.deepEqual(result.data?.map(({ client, connected, error_code }) => [client, connected, error_code]), [['antigravity', true, undefined]]);
   const data = JSON.parse(await readFile(config, 'utf8'));
   assert.deepEqual(data.mcpServers.other, { command: 'keep-me' });
-  assert.equal(data.mcpServers['flycode-memory'].serverUrl, memory.serviceStatus().url);
-  assert.match(data.mcpServers['flycode-memory'].headers.Authorization, /^Bearer /);
-  assert.match(await readFile(join(gemini, 'GEMINI.md'), 'utf8'), /^<!-- flycode-ai-memory:start -->\r?\n# FlyCode 记忆规则/);
+  assert.equal(data.mcpServers['flyade-memory'].serverUrl, memory.serviceStatus().url);
+  assert.match(data.mcpServers['flyade-memory'].headers.Authorization, /^Bearer /);
+  assert.match(await readFile(join(gemini, 'GEMINI.md'), 'utf8'), /^<!-- flycode-ai-memory:start -->\r?\n# FlyADE 记忆规则/);
   assert.deepEqual(await memory.configuredClients('zh'), ['antigravity']);
 });
 
@@ -200,7 +201,7 @@ test('ZCode quick setup preserves its config and writes MCP servers and AGENTS.m
   const snippet = JSON.parse(memory.configSnippet('zcode'));
   const data = JSON.parse(await readFile(config, 'utf8'));
   assert.deepEqual(data.mcp.servers, { other: { type: 'stdio', command: 'keep-me' }, ...snippet.mcp.servers });
-  assert.equal(data.mcp.servers['flycode-memory'].url, memory.serviceStatus().url);
+  assert.equal(data.mcp.servers['flyade-memory'].url, memory.serviceStatus().url);
   assert.match(await readFile(join(zcode, 'AGENTS.md'), 'utf8'), /flycode_memory_search/);
   assert.deepEqual(await memory.configuredClients('zh'), ['zcode']);
 });
@@ -230,7 +231,7 @@ test('authenticated MCP exposes five tools and persists an audit without bodies 
   const memory = await open();
   assert.equal((await memory.serviceStatus()).running, false);
   const status = await memory.startService();
-  const details = JSON.parse(await memory.configSnippet('claude')).mcpServers['flycode-memory'];
+  const details = JSON.parse(await memory.configSnippet('claude')).mcpServers['flyade-memory'];
   assert.match(status.url, /^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
   assert.equal((await fetch(status.url, { method: 'POST' })).status, 401);
   assert.equal((await fetch(status.url, { method: 'POST', headers: { ...details.headers, Origin: 'https://example.invalid' } })).status, 403);

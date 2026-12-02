@@ -23,7 +23,7 @@ try {
   await writeFile(fixture, windows ? '@echo off\r\necho codex fixture\r\n' : '#!/bin/sh\necho codex fixture\n');
   if (!windows) await chmod(fixture, 0o755);
   app = await electron.launch({ executablePath, args: executablePath ? [] : ['.'], env: {
-    ...process.env, FLYCODE_DATA_DIR: profile, CODEX_HOME: codexHome, ZDOTDIR: base, LC_ALL: 'C', LANG: 'C',
+    ...process.env, FLYADE_DATA_DIR: profile, CODEX_HOME: codexHome, ZDOTDIR: base, LC_ALL: 'C', LANG: 'C',
     PATH: [bin, process.env.PATH].join(delimiter), CLAUDE_CONFIG_DIR: join(base, 'claude'), KIMI_CODE_HOME: join(base, 'kimi'),
     COPILOT_HOME: join(base, 'copilot'), OPENCODE_CONFIG_DIR: join(base, 'opencode'), OPENCODE_CONFIG: join(base, 'opencode', 'opencode.json'),
     GEMINI_HOME: join(base, 'gemini'),
@@ -163,7 +163,7 @@ try {
   await center.getByText('Codex 配置已就绪。 记忆规则已安装。', { exact: true }).waitFor();
   const configuration = await readFile(join(codexHome, 'config.toml'), 'utf8');
   assert.match(configuration, /existing-test-model/);
-  assert.match(await readFile(join(codexHome, 'AGENTS.md'), 'utf8'), /# FlyCode 记忆规则[\s\S]*flycode_memory_search/);
+  assert.match(await readFile(join(codexHome, 'AGENTS.md'), 'utf8'), /# FlyADE 记忆规则[\s\S]*flycode_memory_search/);
   const endpoint = configuration.match(/url = "(http:\/\/127\.0\.0\.1:\d+\/mcp)"/)[1];
   const token = configuration.match(/Authorization = "(Bearer [A-Za-z0-9_-]+)"/)[1];
   const response = await fetch(endpoint, { method: 'POST', headers: {
@@ -228,7 +228,7 @@ try {
   const englishCenter = page.getByRole('dialog', { name: 'AI Memory', exact: true });
   await englishCenter.getByRole('button', { name: 'Agent setup', exact: true }).click();
   await englishCenter.getByRole('button', { name: 'Show instructions', exact: true }).click();
-  await englishCenter.locator('pre').filter({ hasText: '# FlyCode Memory Rules' }).waitFor();
+  await englishCenter.locator('pre').filter({ hasText: '# FlyADE Memory Rules' }).waitFor();
   assert.deepEqual(errors, []);
   console.log('Memory center passed in Electron with WebGL, scoped CRUD, Agent setup, MCP logs, backup restore, and English localization.');
 } catch (error) {
