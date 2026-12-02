@@ -1,0 +1,199 @@
+name: Build and release FlyCode
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.platform }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: mac
+            arch: arm64
+            runner: macos-15
+          - platform: mac
+            arch: x64
+            runner: macos-15-intel
+          - platform: win
+            arch: x64
+            runner: windows-2022
+          - platform: linux
+            arch: x64
+            runner: ubuntu-22.04
+          - platform: linux
+            arch: arm64
+            runner: ubuntu-22.04-arm
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Check release tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            printf 'Expected tag v%s, got %s\n' "$version" "$GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+
+      - name: Configure Windows build tools
+        if: matrix.platform == 'win'
+        run: |
+          'LINK=runtimeobject.lib windowsapp.lib' >> $env:GITHUB_ENV
+          'CL=/utf-8' >> $env:GITHUB_ENV
+
+      - name: Install Linux packaging tools
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fakeroot rpm
+
+      - run: npm ci
+      - run: npm run build
+
+      - name: Sign, notarize, and package macOS
+        if: matrix.platform == 'mac'
+        shell: bash
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+          AUTH_KEY_BASE64: ${{ secrets.MACOS_AUTH_KEY_BASE64 }}
+          CSC_LINK: ${{ secrets.MACOS_CERTIFICATE }}
+          CSC_KEY_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          : "${AUTH_KEY_BASE64:?MACOS_AUTH_KEY_BASE64 is required}"
+          : "${CSC_LINK:?MACOS_CERTIFICATE is required}"
+          : "${CSC_KEY_PASSWORD:?MACOS_CERTIFICATE_PWD is required}"
+          : "${APPLE_API_KEY_ID:?APPLE_API_KEY_ID is required}"
+          : "${APPLE_API_ISSUER:?APPLE_API_ISSUER is required}"
+
+          export APPLE_API_KEY="$RUNNER_TEMP/AuthKey.p8"
+          trap 'rm -f "$APPLE_API_KEY"' EXIT
+          (umask 077; printf '%s' "$AUTH_KEY_BASE64" | base64 --decode -o "$APPLE_API_KEY")
+          unset AUTH_KEY_BASE64
+
+          npm exec -- electron-builder --mac dmg zip "--$TARGET_ARCH" --publish never --config.mac.forceCodeSigning=true
+          app=$(find release -maxdepth 2 -name FlyCode.app -type d)
+          codesign --verify --deep --strict "$app"
+          codesign --display --verbose=2 "$app" 2>&1 | grep '^Authority=Developer ID Application:'
+          xcrun stapler validate "$app"
+
+      - name: Package Windows
+        if: matrix.platform == 'win'
+        run: npm exec -- electron-builder --win nsis portable --x64 --publish never
+
+      - name: Package Linux
+        if: matrix.platform == 'linux'
+        env:
+          TARGET_ARCH: ${{ matrix.arch }}
+        run: npm exec -- electron-builder --linux deb rpm "--$TARGET_ARCH" --publish never
+
+      - name: Check installer outputs
+        shell: bash
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+        run: |
+          shopt -s nullglob
+          case "$TARGET_PLATFORM" in
+            mac) installers=(release/*.dmg release/*.zip) ;;
+            win) installers=(release/FlyCode-Setup-*.exe release/FlyCode-Portable-*.exe) ;;
+            linux) installers=(release/*.deb release/*.rpm) ;;
+          esac
+          [[ ${#installers[@]} -eq 2 ]]
+          for installer in "${installers[@]}"; do
+            test -s "$installer"
+          done
+
+      - name: Upload installers for release
+        uses: actions/upload-artifact@v7
+        with:
+          name: flycode-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/FlyCode-Setup-*.exe
+            release/FlyCode-Portable-*.exe
+            release/*.deb
+            release/*.rpm
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: flycode-*
+          path: artifacts
+
+      - name: Publish installers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          shopt -s nullglob
+          tag="$GITHUB_REF_NAME"
+          installers=(artifacts/*/*)
+          [[ ${#installers[@]} -eq 10 ]]
+
+          declare -A names
+          for installer in "${installers[@]}"; do
+            name="${installer##*/}"
+            test -s "$installer"
+            if [[ -v 'names[$name]' ]]; then
+              printf 'Duplicate release asset: %s\n' "$name" >&2
+              exit 1
+            fi
+            names["$name"]=1
+          done
+
+          if ! release=$(gh release view "$tag" --json isDraft,assets 2>/dev/null); then
+            flags=()
+            if [[ "$tag" == *-* ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "$tag" "${installers[@]}" --verify-tag --generate-notes --title "FlyCode $tag" "${flags[@]}"
+            exit
+          fi
+
+          missing=()
+          for installer in "${installers[@]}"; do
+            name="${installer##*/}"
+            if ! jq -e --arg name "$name" 'any(.assets[]; .name == $name and .state == "uploaded")' <<< "$release" >/dev/null; then
+              missing+=("$installer")
+            fi
+          done
+          if (( ${#missing[@]} > 0 )); then
+            gh release upload "$tag" --clobber "${missing[@]}"
+          fi
+          if [[ $(jq -r '.isDraft' <<< "$release") == true ]]; then
+            gh release edit "$tag" --draft=false
+          fi

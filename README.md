@@ -64,6 +64,10 @@ npm.cmd run package:win:installer
 
 </details>
 
+### GitHub Releases
+
+Push a tag matching the version in `package.json` (for example, `v0.3.7`). GitHub Actions builds all installers and publishes them together on [Releases](https://github.com/xpf0000/FlyCode/releases). Run **Build and release FlyCode** manually on a branch to test packaging and download the installers from the workflow run.
+
 ## License and credits
 
 FlyCode is available under the MIT License and includes components from FlyEnv. [MIT License](LICENSE) · [FlyEnv license](ui/flyenv-capture/LICENSE.flyenv.txt) · [JetBrains Mono font license](assets/fonts/OFL-JetBrains-Mono.txt) · [Noto Sans Mono CJK font license](assets/fonts/OFL-Noto-CJK.txt)

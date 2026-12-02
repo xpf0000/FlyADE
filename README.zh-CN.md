@@ -64,6 +64,10 @@ npm.cmd run package:win:installer
 
 </details>
 
+### GitHub 发布
+
+推送与 `package.json` 版本匹配的标签（例如 `v0.3.7`），GitHub Actions 会构建三个平台的安装包，并统一发布到 [Releases](https://github.com/xpf0000/FlyCode/releases)。也可以在分支上手动运行 **Build and release FlyCode** 验证打包，从运行记录下载产物。
+
 ## 许可与鸣谢
 
 FlyCode 使用 MIT 许可，并包含来自 FlyEnv 的组件。 [MIT 许可](LICENSE) · [FlyEnv 许可](ui/flyenv-capture/LICENSE.flyenv.txt) · [JetBrains Mono 字体许可](assets/fonts/OFL-JetBrains-Mono.txt) · [Noto Sans Mono CJK 字体许可](assets/fonts/OFL-Noto-CJK.txt)

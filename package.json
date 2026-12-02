@@ -4,6 +4,7 @@
   "private": true,
   "description": "FlyCode local AI agent workspace",
   "author": "FlyCode",
+  "homepage": "https://github.com/xpf0000/FlyCode",
   "type": "module",
   "main": "desktop/main.mjs",
   "engines": {
@@ -15,7 +16,7 @@
     "build": "vite build",
     "test": "node --test tests/*.test.mjs",
     "test:desktop": "node tests/desktop-smoke.mjs",
-    "package:mac": "npm run build && electron-builder --mac --arm64 --dir",
+    "package:mac": "npm run build && electron-builder --mac --arm64 --dir --config.mac.identity=null",
     "package:win": "npm run build && electron-builder --win --x64 --dir",
     "package:win:installer": "npm run build && electron-builder --win nsis --x64 --publish never",
     "postinstall": "node scripts/prepare-pty.mjs",
@@ -75,13 +76,16 @@
     ],
     "mac": {
       "category": "public.app-category.developer-tools",
-      "identity": null,
+      "artifactName": "FlyCode-${version}-mac-${arch}.${ext}",
       "icon": "assets/flycode-desktop.png"
     },
     "win": {
       "icon": "assets/flycode-app.png"
     },
     "linux": {
+      "category": "Development",
+      "maintainer": "FlyCode <xpf0000@users.noreply.github.com>",
+      "artifactName": "FlyCode-${version}-linux-${arch}.${ext}",
       "icon": "assets/flycode-desktop.png"
     },
     "nsis": {
@@ -89,6 +93,9 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "allowElevation": true
+    },
+    "portable": {
+      "artifactName": "FlyCode-Portable-${version}-win-${arch}.${ext}"
     },
     "asarUnpack": [
       "**/node_modules/node-pty/**"
