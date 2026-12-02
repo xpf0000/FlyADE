@@ -51,7 +51,7 @@ export async function createProjectWorktree({ dataPath, projectId, project, sour
   return { root, cwd, branch };
 }
 
-export async function listProjectWorktrees({ dataPath, projectId, project }) {
+export async function listProjectWorktrees({ dataPath, projectId, project, worktreeId }) {
   const parent = folder(dataPath, projectId);
   const entries = await readdir(parent, { withFileTypes: true }).catch(error => {
     if (error.code === 'ENOENT') return [];
@@ -61,6 +61,7 @@ export async function listProjectWorktrees({ dataPath, projectId, project }) {
   for (const entry of entries) {
     const id = entry.name.slice(0, -5);
     if (!entry.isFile() || !entry.name.endsWith('.json') || !validNativeId(id)) continue;
+    if (worktreeId && id !== worktreeId) continue;
     try {
       const record = JSON.parse(await readFile(join(parent, entry.name), 'utf8'));
       if (record.project !== project || typeof record.subdirectory !== 'string') continue;

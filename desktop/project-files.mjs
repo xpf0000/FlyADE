@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants, lstatSync, mkdirSync, renameSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { access, cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rm, rmdir, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -62,6 +62,26 @@ function errorFor(error) {
 async function metadata(path) {
   const info = await lstat(path, { bigint: true });
   return { path, info, kind: type(info) };
+}
+
+async function existingItem(path) {
+  try { return await metadata(path); }
+  catch (error) { if (error.code !== 'ENOENT') throw error; }
+}
+
+function sameItem(left, right) {
+  return left.kind === right.kind && left.info.dev === right.info.dev && left.info.ino === right.info.ino;
+}
+
+function versionAfterRename(info) {
+  return `${info.dev}/${info.ino}/${info.size}/${info.mtimeNs}`;
+}
+
+async function stageCopy(item, target) {
+  await cp(item.path, target, {
+    recursive: true, force: false, errorOnExist: true, mode: constants.COPYFILE_EXCL,
+    filter: async source => Boolean(assertUsable(await metadata(source))),
+  });
 }
 
 function assertUsable(item) {
@@ -159,6 +179,7 @@ async function captureEntry(folder, entry, atRoot) {
 
 export function createProjectFiles({ getProjectRoot, getCaptureRoot, trashItem, revealItem }) {
   let pendingMutation = Promise.resolve();
+  let pendingCopy;
   const action = fn => async input => {
     try { return await fn(input); } catch (error) { throw errorFor(error); }
   };
@@ -190,6 +211,131 @@ export function createProjectFiles({ getProjectRoot, getCaptureRoot, trashItem, 
     return item;
   }
 
+  function startCopy(projectId, destination, items, load) {
+    if (!items.length) return { paths: [] };
+    const first = assertUsable(items[0]);
+    const id = randomUUID();
+    pendingCopy = { id, projectId, destination, load };
+    return { copy: { id, count: items.length, name: basename(first.path), kind: first.kind } };
+  }
+
+  function stagedCopy(id) {
+    if (pendingCopy?.id !== id) throw new Error('复制请求已失效，请重试。');
+    return pendingCopy;
+  }
+
+  async function planCopy(copy, name) {
+    const { projectId, destination, load } = copy;
+    const folder = await directory(projectId, destination);
+    const sources = await load();
+    if (name !== undefined && (sources.length !== 1 || !validName(name))) {
+      throw new Error('请输入有效的文件或文件夹名称。');
+    }
+    const conflicts = [];
+    const entries = [];
+    const planned = new Map();
+    const parents = new Map([[folder.path, folder]]);
+    const add = async (item, path, target) => {
+      assertUsable(item);
+      const key = process.platform === 'win32' ? target.toLowerCase() : target;
+      const existing = await existingItem(target);
+      const earlier = planned.get(key);
+      if (!earlier && existing?.kind === 'directory' && item.kind === 'directory' && !sameItem(item, existing)) {
+        parents.set(target, existing);
+        for (const child of await readdir(item.path)) {
+          await add(await metadata(join(item.path, child)), joined(path, child), join(target, child));
+        }
+        return;
+      }
+      const entry = { item, path, target, key, existing };
+      if (existing || earlier) {
+        entry.conflict = conflicts.length;
+        const canOverwrite = item.kind === 'file'
+          && (!existing || (existing.kind === 'file' && !sameItem(item, existing)))
+          && (!earlier || earlier.item.kind === 'file');
+        conflicts.push({ path, canOverwrite });
+        if (canOverwrite) planned.set(key, entry);
+      } else {
+        planned.set(key, entry);
+      }
+      entries.push(entry);
+    };
+    for (const item of sources) {
+      if (within(folder.path, item.path)) throw new Error('文件夹无法复制或移动到自身或其子目录。');
+      const targetName = name ?? basename(item.path);
+      await add(item, joined(destination, targetName), join(folder.path, targetName));
+    }
+    return { folder, sources, parents, entries, conflicts };
+  }
+
+  async function commitCopy(copy, choices) {
+    const plan = copy.plan;
+    if (!plan || !Array.isArray(choices) || choices.length !== plan.conflicts.length
+      || plan.conflicts.some(({ canOverwrite }, index) => choices[index] !== 'skip' && (choices[index] !== 'overwrite' || !canOverwrite))) {
+      throw new Error('请选择如何处理同名文件。');
+    }
+    const winners = new Map();
+    for (const entry of plan.entries) {
+      if (entry.conflict === undefined || choices[entry.conflict] === 'overwrite') winners.set(entry.key, entry);
+    }
+    const entries = [...winners.values()];
+    if (!entries.length) return { paths: [], overwritten: [] };
+
+    const changed = () => new Error('目标位置或源文件已更改，请重新复制。');
+    const currentFolder = await directory(copy.projectId, copy.destination);
+    if (relative(currentFolder.path, plan.folder.path) || !sameItem(currentFolder, plan.folder)) throw changed();
+    const sources = await copy.load();
+    if (sources.length !== plan.sources.length || sources.some((source, index) => {
+      const before = plan.sources[index];
+      return relative(before.path, source.path) || !sameItem(before, source);
+    })) throw changed();
+    const stage = await mkdtemp(join(currentFolder.path, '.flycode-copy-'));
+    const applied = [];
+    let preserveStage = false;
+    try {
+      for (const [index, entry] of entries.entries()) {
+        entry.staged = join(stage, `new-${index}`);
+        await stageCopy(entry.item, entry.staged);
+      }
+      const verified = await directory(copy.projectId, copy.destination);
+      if (copy !== pendingCopy || relative(verified.path, currentFolder.path) || !sameItem(verified, currentFolder)) throw changed();
+      for (const [path, parent] of plan.parents) {
+        const info = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+        if (!info?.isDirectory() || !sameItem(parent, { kind: 'directory', info })) throw changed();
+      }
+      for (const [index, entry] of entries.entries()) {
+        const current = lstatSync(entry.target, { bigint: true, throwIfNoEntry: false });
+        if ((current && fingerprint(current)) !== (entry.existing && fingerprint(entry.existing.info))) throw changed();
+        const backup = entry.existing ? join(stage, `original-${index}`) : null;
+        if (backup) renameSync(entry.target, backup);
+        const step = { entry, backup, installed: null };
+        applied.push(step);
+        if (backup && versionAfterRename(lstatSync(backup, { bigint: true })) !== versionAfterRename(current)) throw changed();
+        const stagedVersion = versionAfterRename(lstatSync(entry.staged, { bigint: true }));
+        moveNew({ ...entry.item, path: entry.staged }, entry.target);
+        step.installed = stagedVersion;
+      }
+      return { paths: entries.map(entry => entry.path), overwritten: entries.filter(entry => entry.existing).map(entry => entry.path) };
+    } catch (error) {
+      for (const { entry, backup, installed } of applied.reverse()) {
+        try {
+          if (installed) {
+            const info = lstatSync(entry.target, { bigint: true, throwIfNoEntry: false });
+            if (info && versionAfterRename(info) !== installed) throw changed();
+            if (info) renameSync(entry.target, entry.staged);
+          }
+          if (backup) moveNew({ kind: 'file', path: backup }, entry.target);
+        } catch {
+          preserveStage = true;
+        }
+      }
+      if (preserveStage) throw new Error(`复制未能完整回滚，原文件备份位于：${stage}`);
+      throw error;
+    } finally {
+      if (!preserveStage) await rm(stage, { recursive: true, force: true });
+    }
+  }
+
   async function transferItems(projectId, destination, sources, move) {
     const folder = await directory(projectId, destination);
     const entries = sources.map(item => {
@@ -211,10 +357,7 @@ export function createProjectFiles({ getProjectRoot, getCaptureRoot, trashItem, 
     try {
       if (stage) {
         for (const { item, name } of entries) {
-          await cp(item.path, join(stage, name), {
-            recursive: true, force: false, errorOnExist: true, mode: constants.COPYFILE_EXCL,
-            filter: async source => Boolean(assertUsable(await metadata(source))),
-          });
+          await stageCopy(item, join(stage, name));
         }
       }
       for (const { item, name, target } of entries) {
@@ -323,28 +466,44 @@ export function createProjectFiles({ getProjectRoot, getCaptureRoot, trashItem, 
       }
       return { path: newPath };
     }),
-    transfer: mutate(async ({ projectId, destination, operation, sources }) => {
+    transfer: mutate(async ({ projectId, destination, operation, sources, interactive }) => {
       if (!['copy', 'move'].includes(operation) || !Array.isArray(sources) || !sources.length || sources.length > maxBatchEntries) {
         throw new Error('请选择要复制或移动的文件。');
       }
       if (operation === 'move' && sources.some(source => source.projectId !== projectId)) {
         throw new Error('跨项目操作可使用复制。');
       }
-      const items = await Promise.all(sources.map(source => locate(source.projectId, source.path)));
+      const load = () => Promise.all(sources.map(source => locate(source.projectId, source.path)));
+      const items = await load();
       if (operation === 'move' && items.some((item, index) => items.some((other, i) => i !== index && within(item.path, other.path)))) {
         throw new Error('请单独选择要移动的文件夹。');
       }
+      if (operation === 'copy' && interactive === true) return startCopy(projectId, destination, items, load);
       return transferItems(projectId, destination, items, operation === 'move');
     }),
-    importFiles: mutate(async ({ projectId, destination, paths }) => {
+    importFiles: mutate(async ({ projectId, destination, paths, interactive }) => {
       if (!Array.isArray(paths) || paths.length > maxBatchEntries || paths.some(path => typeof path !== 'string' || !isAbsolute(path))) {
         throw new Error('请选择要导入的本机文件。');
       }
-      const items = await Promise.all([...new Set(paths)].map(async path => {
+      const load = () => Promise.all([...new Set(paths)].map(async path => {
         return metadata(join(await realpath(dirname(path)), basename(path)));
       }));
+      const items = await load();
+      if (interactive === true) return startCopy(projectId, destination, items, load);
       return transferItems(projectId, destination, items, false);
     }),
+    reviewCopy: mutate(async ({ id, name }) => {
+      const copy = stagedCopy(id);
+      copy.plan = await planCopy(copy, name);
+      return { conflicts: copy.plan.conflicts };
+    }),
+    applyCopy: mutate(async ({ id, choices }) => {
+      const copy = stagedCopy(id);
+      const result = await commitCopy(copy, choices);
+      if (pendingCopy === copy) pendingCopy = null;
+      return result;
+    }),
+    cancelCopy: ({ id }) => { if (pendingCopy?.id === id) pendingCopy = null; },
     trash: mutate(async ({ projectId, path, confirmed }) => {
       if (confirmed !== true) throw new Error('请确认是否移到废纸篓。');
       const item = await locate(projectId, path, { allowSpecial: true });

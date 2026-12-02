@@ -75,7 +75,7 @@ async function clearGeneratedCaptures(root) {
 export function createCaptureController({
   captureScreen, getWindow, getUserDataPath, globalShortcut, shell,
   onShortcut, getLanguage = () => 'zh-CN', focusWindow = window => window.focus(),
-  revealItem = path => shell.showItemInFolder(path),
+  onSaved,
 }) {
   let request;
   let clearing = false;
@@ -101,7 +101,7 @@ export function createCaptureController({
           target.moveTop();
           focusWindow(target);
         }
-        revealItem(path, target);
+        onSaved?.(path);
         return path;
       } catch (error) {
         if (signal.aborted && error.name === 'AbortError') return null;

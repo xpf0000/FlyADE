@@ -43,6 +43,8 @@ test('projects, notes and native session metadata survive reopening', () => {
     db.saveNote({ scope: 'global', title: '偏好', body: '全局约定' });
     const session = db.createSession(project.id, 'codex', '我的任务');
     db.updateSession(session.id, { nativeId: '12345678-1234-4234-8234-123456789abc', attention: 1, userStopped: true });
+    const delivery = { cwd: project.path, completedAt: Date.now(), paths: ['docs/report.md'] };
+    assert.equal(db.saveSessionDelivery(session.id, delivery), true);
     db.close();
 
     db = new Workspace(file);
@@ -54,7 +56,7 @@ test('projects, notes and native session metadata survive reopening', () => {
       memoryNotes: db.notes(project.id),
     }).text;
     assert.match(selected, /### Other/);
-    assert.ok(selected.includes(other));
+    assert.ok(selected.includes(second.path));
     assert.match(selected, /详细的其他项目说明/);
     assert.match(selected, /项目内部/);
     assert.doesNotMatch(selected, /全局约定|其他项目隐私/);
@@ -62,6 +64,7 @@ test('projects, notes and native session metadata survive reopening', () => {
     assert.equal(db.session(session.id).attention, true);
     assert.equal(db.session(session.id).userStopped, true);
     assert.equal(db.session(session.id).nativeId, '12345678-1234-4234-8234-123456789abc');
+    assert.deepEqual(db.session(session.id).delivery, delivery);
   } finally {
     db?.close();
     rmSync(dir, { force: true, recursive: true, maxRetries: 3 });

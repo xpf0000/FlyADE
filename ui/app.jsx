@@ -6,7 +6,7 @@ import {
   Clock3, Code2, Command, Download, Folder, FolderOpen, FolderPlus, GitBranch, History, Monitor, MoreHorizontal, PanelRight,
   Pin, Plus, Power, RefreshCw, Settings2, Sparkles, Terminal, Volume2, VolumeX, X, Zap,
 } from 'lucide-react';
-import { ImportDialog, InstallEnvironmentDialog, LaunchDialog, Modal, NoteDialog, PreviewDialog, ProjectDialog, SimpleDialog, WorktreeOption } from './dialogs.jsx';
+import { ImportDialog, InstallEnvironmentDialog, LaunchDialog, Modal, NoteDialog, PreviewDialog, ProjectDialog, SessionFilesDialog, SimpleDialog, WorktreeOption } from './dialogs.jsx';
 import { HistoryDialog } from './history.jsx';
 import { FilesWorkbench } from './files.jsx';
 import { Settings } from './settings.jsx';
@@ -204,6 +204,7 @@ function Sessions({ sessions, terminals, agents, select, menu, activeMenu, actio
               <button onClick={() => action('rename', session)}>{t("重命名")}</button>
               <button onClick={() => action('import', session)} disabled={terminal?.running}>{t("关联原生 ID")}</button>
               {terminal && <button onClick={() => action('output', session)}>{t("查看终端输出")}</button>}
+              {session.delivery && <button onClick={() => action('delivery', session)}>{t('查看交付文件')}</button>}
               {session.nativeId && <button onClick={() => action('resume-worktree', session)} disabled={terminal?.running || !projectAvailable}>{t('在新 worktree 中续接')}</button>}
               {session.nativeId && agents.some(agent => agent.id === session.agent && agent.yolo) &&
                 <button onClick={() => action('resume-yolo', session)} disabled={terminal?.running || !projectAvailable}>{t("使用 YOLO 续接")}</button>}
@@ -253,7 +254,7 @@ function ProjectHome({ project, agents, sessions, terminals, launch, shell, edit
   </div>;
 }
 
-function Inspector({ project, notes, mode, setMode, scope, changeScope, attention, attentionSound, toggleAttentionSound, addNote, editNote, preview, open, close }) {
+function Inspector({ project, notes, mode, setMode, scope, changeScope, attention, attentionSound, toggleAttentionSound, addNote, editNote, preview, open, showFiles, close }) {
   const list = notes[scope] ?? [];
   return <aside className="inspector" aria-label={t("工作台侧栏")}>
     <div className="inspector-tabs">
@@ -285,9 +286,14 @@ function Inspector({ project, notes, mode, setMode, scope, changeScope, attentio
           {attentionSound ? <Volume2 size={16} /> : <VolumeX size={16} />}
         </IconButton>
       </div>
-      {attention.length ? <div className="attention-list">{attention.map(item => <button type="button" key={item.id} onClick={() => open(item)}>
-        <i className="status-dot orange" /><span><strong className="truncate">{item.title}</strong><small>{item.projectName} · {t(item.reason)}</small></span><ArrowRight size={15} />
-      </button>)}</div> : <div className="empty-memory"><p>{t("目前没有待处理会话")}</p><small>{t("支持的 Agent 会自动报告审批、回复和本轮完成等动态。你也可以手动标为等我。")}</small></div>}
+      {attention.length ? <div className="attention-list">{attention.map(item => <div className="attention-item" key={item.id}>
+        <button type="button" onClick={() => open(item)}>
+          <i className="status-dot orange" /><span><strong className="truncate">{item.title}</strong><small>{item.projectName} · {t(item.reason)}</small></span><ArrowRight size={15} />
+        </button>
+        {item.alert?.hasDelivery && item.delivery && <button type="button" className="attention-files" onClick={() => showFiles(item)}>
+          <FolderOpen size={15} />{t('查看交付文件（{0}）', item.delivery.paths.length)}
+        </button>}
+      </div>)}</div> : <div className="empty-memory"><p>{t("目前没有待处理会话")}</p><small>{t("支持的 Agent 会自动报告审批、回复和本轮完成等动态。你也可以手动标为等我。")}</small></div>}
     </div>}
   </aside>;
 }
@@ -355,6 +361,7 @@ function App({ initialSettings }) {
   const [menu, setMenu] = useState(null);
   const showNotice = useToast();
   const [filesScope, setFilesScope] = useState(() => initialValue('flycode.files-open') ? 'project' : null);
+  const [fileReveal, setFileReveal] = useState(null);
   const [workspaceKey, setWorkspaceKey] = useState(0);
   const [drafts, setDrafts] = useState({});
   const appearance = settings.theme === 'system' ? (systemDark ? 'dark' : 'light') : settings.theme;
@@ -554,6 +561,7 @@ function App({ initialSettings }) {
   }
 
   function chooseProject(id) {
+    setFileReveal(null);
     setActive(id);
     storeSelection('flycode.project', id);
     hideTerminal();
@@ -572,6 +580,7 @@ function App({ initialSettings }) {
     if (!item) return;
     setWorkspaceKey(value => value + 1);
     if (!item.installation && item.projectId !== activeId) {
+      setFileReveal(null);
       setActive(item.projectId);
       storeSelection('flycode.project', item.projectId);
       changeScope('project');
@@ -614,8 +623,20 @@ function App({ initialSettings }) {
   function toggleFiles(scope) {
     if (scope === 'project' && !project) return;
     const next = scope === filesScope ? null : scope;
+    setFileReveal(null);
     setFilesScope(next);
     storeSelection('flycode.files-open', next === 'project' ? 'true' : null);
+  }
+
+  function revealDelivery(session, path) {
+    return run(async () => {
+      const target = await api.revealSessionFile({ id: session.id, path });
+      if (target.projectId !== activeId) chooseProject(target.projectId);
+      setFileReveal(target);
+      setFilesScope('project');
+      storeSelection('flycode.files-open', 'true');
+      closeModal();
+    });
   }
 
   function beginLaunch(preferred) {
@@ -729,7 +750,9 @@ function App({ initialSettings }) {
     notes, selection: contextSelection, toggle: toggleContextItem,
   } : null;
   const fileLocation = fileLocations.get(filesScope);
-  const filesRoot = fileLocation ? { id: filesScope, name: t(fileLocation.rootLabel ?? fileLocation.label) } : project;
+  const worktreeFiles = filesScope === 'project' && fileReveal?.projectId === activeId ? fileReveal.worktreeFiles : null;
+  const filesRoot = fileLocation ? { id: filesScope, name: t(fileLocation.rootLabel ?? fileLocation.label) }
+    : worktreeFiles && project ? { ...worktreeFiles, name: t('{0} · Worktree', project.name) } : project;
 
   if (!api) return <div className="unsupported"><Logo /><h1>{t("请在 FlyCode 桌面应用中打开")}</h1><p>{t("本地项目、原生会话和终端由桌面应用提供。")}</p></div>;
   return <div className="app-frame" onClick={event => {
@@ -758,7 +781,7 @@ function App({ initialSettings }) {
         change={chooseProject} showAgents={() => setModal({ kind: 'agents' })} open={showTerminal} labelFor={labelFor} />
       <main className="main-area">
         <FilesWorkbench project={filesRoot} open={Boolean(filesScope && filesRoot)} theme={appearance} onClose={() => toggleFiles(null)}
-          terminalActive={!!selectedTerminal} workspaceKey={workspaceKey}>
+          terminalActive={!!selectedTerminal} workspaceKey={workspaceKey} reveal={filesScope === 'project' ? fileReveal : null}>
           {!ready ? <div className="loading">{t("正在打开 FlyCode…")}</div>
             : !selectedTerminal && (project ? <ProjectHome project={project} agents={agents} sessions={sessions} terminals={data.terminals} launch={beginLaunch}
               shell={() => setModal({ kind: 'shell' })} edit={() => setModal({ kind: 'project', project })}
@@ -785,7 +808,7 @@ function App({ initialSettings }) {
         <Inspector project={project} notes={notes} mode={mode} setMode={setMode} scope={scope} changeScope={changeScope}
           attention={attention} attentionSound={settings.attentionSound} toggleAttentionSound={() => run(() => saveSettings({ attentionSound: !settings.attentionSound }))}
           addNote={() => setModal({ kind: 'note', scope })} editNote={note => setModal({ kind: 'note', scope, note })}
-          preview={() => setModal({ kind: 'preview' })} open={onAttention} close={() => showPanel(false)} />
+          preview={() => setModal({ kind: 'preview' })} open={onAttention} showFiles={session => action('delivery', session)} close={() => showPanel(false)} />
       </div>
     </div>
     <footer className="app-footer">
@@ -850,6 +873,8 @@ function App({ initialSettings }) {
         showNotice(t("已删除共享记忆。"));
       }} /> }
     {currentModal === 'preview' && project && <PreviewDialog project={project} context={context} contextOptions={contextOptions} close={closeModal} copy={api.copy} />}
+    {currentModal === 'delivery' && <SessionFilesDialog session={modal.session} close={closeModal}
+      reveal={path => revealDelivery(modal.session, path)} />}
     {currentModal === 'import' && <ImportDialog agents={agents} session={modal.session} close={closeModal} save={async input => {
       await api.importSession({ ...input, projectId: modal.session?.projectId ?? activeId });
       closeModal();

@@ -1,9 +1,9 @@
-import { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, screen, shell, Tray } from 'electron';
+import { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, screen, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, realpath } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { Workspace, isAvailable, projectPath, validNativeId } from './workspace.mjs';
 import { agentCommand, agentExecutable, agentLaunch, agents, codexHome, detectAgents, findCodexSession, loginEnvironment, shellCommand, validAgentNativeId } from './agents.mjs';
@@ -12,15 +12,16 @@ import { checkAgentInstall } from './agent-install-environment.mjs';
 import { isWindowsScript } from './windows.mjs';
 import { Terminals } from './terminals.mjs';
 import { agentNotifications, antigravityBellEnabled } from './agent-notifications.mjs';
+import { resolveAgentFile, trackAgentFiles } from './agent-files.mjs';
 import { prepareOpenCodeSession } from './opencode-notifications.mjs';
 import { listNativeHistory } from './history.mjs';
 import { createProjectFiles } from './project-files.mjs';
 import { createProjectWorktree, listProjectWorktrees } from './project-worktrees.mjs';
-import { fileLocations } from './file-locations.mjs';
+import { fileLocations, worktreeFileLocation } from './file-locations.mjs';
 import { createScreenCapture } from './capture.mjs';
-import { createCaptureSelector, flyenvWindowBounds, flyenvWindowManager, focusCapturedWindow, revealCapturedFile } from './capture-selector.mjs';
+import { createCaptureSelector, flyenvWindowBounds, flyenvWindowManager, focusCapturedWindow } from './capture-selector.mjs';
 import { captureFolder, createCaptureController, normalizeCaptureShortcut } from './capture-controller.mjs';
-import { clipboardFiles, copyFinderFiles } from './finder-clipboard.mjs';
+import { clipboardFiles, copyClipboardFiles } from './finder-clipboard.mjs';
 import { createPreferences } from './preferences.mjs';
 import { loadLocale, translator } from './locales/index.mjs';
 import { loadWindowState } from './window-state.mjs';
@@ -76,7 +77,14 @@ async function boot() {
     selectRegion: createCaptureSelector({ BrowserWindow, dialog, nativeImage, screen }),
   });
   const files = createProjectFiles({
-    getProjectRoot: id => {
+    getProjectRoot: async id => {
+      const scope = worktreeFileLocation(id);
+      if (scope) {
+        const project = db.project(scope.projectId).path;
+        const [worktree] = await listProjectWorktrees({ dataPath, project, ...scope });
+        if (!worktree) throw new Error('交付文件所在的工作目录不可用。');
+        return worktree.cwd;
+      }
       const location = fileLocations.get(id);
       if (!location?.systemPath) return attachedProjectPath(id);
       try { return projectPath(app.getPath(location.systemPath)); }
@@ -230,20 +238,31 @@ async function boot() {
     } else if (previous?.reason === reason) {
       if (managed) previous.managed = true;
     } else if (reason !== 'update' || !previous) {
-      sessionAlerts.set(id, { reason, sequence: ++alertSequence, managed });
+      const alert = { reason, sequence: ++alertSequence, managed };
+      sessionAlerts.set(id, alert);
+      if (reason === 'completed') {
+        const options = runtimeOptions.get(id);
+        if (options?.files) {
+          const completedAt = Date.now();
+          void options.files.finish().then(paths => {
+            if (quitting || closingTerminals || runtimeOptions.get(id) !== options || !paths.length) return;
+            if (!db.saveSessionDelivery(id, { cwd: options.cwd, completedAt, paths })) return;
+            alert.hasDelivery = true;
+            changed();
+          }).catch(error => console.warn('Unable to record Agent files:', error.message));
+        }
+      }
       changed();
       if (preferences.get().attentionSound) shell.beep();
     }
+    if (reason === 'failed') runtimeOptions.get(id)?.files?.cancel();
   }
   const canCaptureTo = id => typeof id === 'string' && terminals.running().some(item => item.id === id && !item.stopping);
   const capture = createCaptureController({
     captureScreen, getWindow: () => window, getUserDataPath: () => dataPath, globalShortcut, shell,
     getLanguage: () => preferences.get().language,
     focusWindow: focusCapturedWindow,
-    revealItem: (path, target) => {
-      revealCapturedFile(shell, path, target);
-      send('files:captures-changed');
-    },
+    onSaved: () => send('files:captures-changed'),
     onShortcut: async () => {
       try {
         await captureFromWorkbench({ terminalId: captureTarget }, true);
@@ -326,7 +345,10 @@ async function boot() {
   terminals.on('end', terminal => {
     const options = runtimeOptions.get(terminal.id);
     options?.notifications?.dispose();
-    if (options) options.notifications = null;
+    if (options) {
+      options.notifications = null;
+      options.files?.cancel();
+    }
     if (quitting) return;
     if (options) options.draft = null;
     const retained = new Set(terminals.list().map(item => item.id));
@@ -422,6 +444,7 @@ async function boot() {
     const prepareOpenCode = agent === 'opencode' && openCodeMajor < 2;
     let notifications;
     let draft;
+    const agentFiles = trackAgentFiles(cwd, error => console.warn('Unable to watch Agent files:', error.message));
     try {
       const prompt = typeof input.prompt === 'string' ? input.prompt.trim().slice(0, 10000) : '';
       const context = prompt && input.includeContext ? (await projectContext(projectId, input.contextSelection, cwd)).text : '';
@@ -450,8 +473,10 @@ async function boot() {
       if (attachedProjectPath(projectId) !== project) throw new Error('项目的文件夹已经更改，请重试。');
       const args = prepareOpenCode && notifications ? notifications.args : [...(notifications?.args ?? []), ...spec.args];
       const launch = agentLaunch(file, args, { ...launchEnv, ...notifications?.env });
+      if (nativePrompt && !draft) agentFiles.start();
       terminals.start({ id: session.id, projectId, agent, ...launch, cwd, legacyBell });
     } catch (error) {
+      agentFiles.cancel();
       notifications?.dispose();
       throw error;
     }
@@ -460,7 +485,7 @@ async function boot() {
       ...(notifications?.nativeId ? { nativeId: notifications.nativeId } : {}),
     });
     sessionAlerts.delete(session.id);
-    runtimeOptions.set(session.id, { yolo, notifications, draft: draft || null, worktree });
+    runtimeOptions.set(session.id, { yolo, notifications, draft: draft || null, worktree, cwd, files: agentFiles });
     notifications?.start?.();
     historyCache.delete(projectId);
     scheduleCodex(live);
@@ -615,6 +640,20 @@ async function boot() {
       const current = sessionAlerts.get(id);
       if (current && current.sequence === sequence && ['completed', 'failed', 'update'].includes(current.reason)) recordAlert(id, 'clear');
     },
+    'session:reveal-file': async ({ id, path }) => {
+      const { projectId, delivery } = db.session(id);
+      const target = await resolveAgentFile(delivery, path);
+      const project = db.project(projectId).path;
+      let worktreeFiles = null;
+      if (relative(project, delivery.cwd)) {
+        const worktrees = await listProjectWorktrees({ dataPath, projectId, project });
+        const worktree = worktrees.find(item => !relative(item.cwd, delivery.cwd));
+        if (!worktree) throw new Error('交付文件所在的工作目录不可用。');
+        worktreeFiles = { id: `@worktree/${projectId}/${basename(worktree.root)}`, path: worktree.cwd };
+      }
+      shell.showItemInFolder(target);
+      return { projectId, worktreeFiles, path };
+    },
     'session:remove': id => {
       if (preparingSessions.has(id) || terminals.running().some(terminal => terminal.id === id)) throw new Error('请先结束此会话。');
       clearDiscovery(id);
@@ -656,6 +695,9 @@ async function boot() {
     'files:create': input => files.create(input),
     'files:rename': input => files.rename(input),
     'files:transfer': input => files.transfer(input),
+    'files:review-copy': input => files.reviewCopy(input),
+    'files:apply-copy': input => files.applyCopy(input),
+    'files:cancel-copy': input => files.cancelCopy(input),
     'files:trash': input => files.trash(input),
     'files:reveal': input => files.reveal(input),
     'files:resolve': input => files.resolve(input),
@@ -666,13 +708,13 @@ async function boot() {
     'files:import': input => files.importFiles(input),
     'files:clipboard': async input => {
       const paths = await clipboardFiles(clipboard);
-      if (!paths.length) throw new Error('系统剪贴板里没有文件。请在 Finder 中复制后重试。');
+      if (!paths.length) return { paths: [] };
       return files.importFiles({ ...input, paths });
     },
     'files:write-clipboard': async ({ projectId, paths }) => {
       if (!Array.isArray(paths) || !paths.length || paths.length > 128) throw new Error('请选择要复制的文件。');
       const absolute = await Promise.all(paths.map(path => files.resolve({ projectId, path })));
-      await copyFinderFiles(clipboard, absolute);
+      await copyClipboardFiles(clipboard, ClipboardItem, absolute);
     },
     'terminal:stop': id => { terminals.stop(id); changed(); },
     'memory:list': id => memory.legacyList(id ? db.project(id).path : undefined),
@@ -744,7 +786,9 @@ async function boot() {
       return response === 1 ? memory.restoreBackup(selected.filePaths[0]) : null;
     },
     'context:get': ({ projectId, selection }) => projectContext(projectId, selection),
-    'util:copy': value => { if (typeof value === 'string' && value.length <= 6_000_000) clipboard.writeText(value); },
+    'util:copy': value => {
+      if (typeof value === 'string' && value.length <= 6_000_000) return clipboard.writeText(value);
+    },
   };
 
   const trusted = event => event.sender === window?.webContents && event.senderFrame === event.sender.mainFrame;
@@ -768,10 +812,11 @@ async function boot() {
     dirtyFiles = payload.total;
     dirtyProjects = new Set(payload.projects.filter(item => typeof item?.id === 'string' && item.count > 0).map(item => item.id));
   });
-  ipcMain.on('terminal:write', (event, { id, data }) => {
+  ipcMain.on('terminal:write', (event, { id, data, submit }) => {
     if (!trusted(event)) return;
     const alert = sessionAlerts.get(id);
     const waiting = alert?.managed && ['approval', 'input', 'auth'].includes(alert.reason);
+    if (submit === true && data === '\r') runtimeOptions.get(id)?.files?.start();
     if (alert && !waiting && typeof data === 'string' && (/[\r\n]$/.test(data) && !data.includes('\x1b') || data === '\x03')) {
       recordAlert(id, 'clear');
     }
@@ -891,7 +936,10 @@ async function boot() {
     quitting = true;
     clearTimeout(startupTimer);
     if (window && !window.isDestroyed()) windowState.remember(window);
-    for (const options of runtimeOptions.values()) options.notifications?.dispose();
+    for (const options of runtimeOptions.values()) {
+      options.notifications?.dispose();
+      options.files?.cancel();
+    }
     tray?.destroy();
     tray = null;
     for (const id of discoveries.keys()) clearDiscovery(id);

@@ -1,6 +1,6 @@
 import { t } from './i18n.mjs';
-import { useId, useRef, useState } from 'react';
-import { ArrowRight, ArrowUpRight, Check, ChevronDown, Copy, FolderOpen, Pin, Terminal, X, Zap } from 'lucide-react';
+import { useId, useMemo, useRef, useState } from 'react';
+import { ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, Copy, File, Folder, FolderOpen, Pin, Terminal, X, Zap } from 'lucide-react';
 import { useModalToastHost } from './toast.jsx';
 import ScrollArea from './scroll-area.jsx';
 
@@ -93,14 +93,14 @@ export function WorktreeOption({ required, change }) {
   </div>;
 }
 
-function ContextPreview({ context, options, standalone = false }) {
+function ContextPreview({ context, options }) {
   const { projects, notes, selection, toggle } = options;
   const groups = [
     { key: 'relatedProjectIds', label: '关联项目', items: projects.map(({ id, name, path }) => ({ id, title: name, path })) },
     { key: 'projectMemoryIds', label: '项目记忆', items: notes.project },
     { key: 'globalMemoryIds', label: '全局记忆', items: notes.global },
   ];
-  return <div className={`context-content${standalone ? ' standalone' : ''}`}>
+  return <div className="context-content">
     {groups.filter(group => group.items.length).map(({ key, label, items }) => <fieldset className="context-choices" key={key}>
       <legend>{t(label)}</legend>
       <div className="context-choice-items">
@@ -205,13 +205,64 @@ export function ImportDialog({ session, agents, close, save }) {
 export function PreviewDialog({ context, contextOptions, project, close, copy }) {
   const [copiedText, setCopiedText] = useState(null);
   const copied = copiedText === context?.text;
-  return <Modal title={t("项目上下文")} subtitle={project.name} close={close}>
-    <ContextPreview context={context} options={contextOptions} standalone />
+  return <Modal title={t("项目上下文")} subtitle={project.name} close={close} className="context-modal">
+    <ScrollArea className="context-scroll" label={t("项目上下文")}>
+      <ContextPreview context={context} options={contextOptions} />
+    </ScrollArea>
     <div className="modal-actions">
       <button type="button" className="button primary" disabled={!context} onClick={async () => {
         await copy(context.text); setCopiedText(context.text);
       }}>{copied ? <Check size={16} /> : <Copy size={16} />}{copied ? t("已复制") : t("复制上下文")}</button>
     </div>
+  </Modal>;
+}
+
+const deliveryOrder = new Intl.Collator(undefined, { numeric: true });
+
+function deliveryDirectory(paths) {
+  const root = new Map();
+  for (const path of paths) {
+    const parts = path.split('/');
+    const file = parts.pop();
+    let directory = root;
+    for (const name of parts) {
+      if (!directory.has(name)) directory.set(name, new Map());
+      directory = directory.get(name);
+    }
+    directory.set(file, path);
+  }
+  return root;
+}
+
+function DeliveryFolder({ name, entries, reveal }) {
+  const [opened, setOpened] = useState(false);
+  return <details onToggle={event => setOpened(event.currentTarget.open)}>
+    <summary className="delivery-row">
+      <ChevronRight size={13} className="delivery-chevron" aria-hidden="true" />
+      <Folder size={15} aria-hidden="true" /><span>{name}</span>
+    </summary>
+    {opened && <DeliveryEntries entries={entries} reveal={reveal} />}
+  </details>;
+}
+
+function DeliveryEntries({ entries, reveal }) {
+  const ordered = [...entries].sort(([a, left], [b, right]) =>
+    Number(right instanceof Map) - Number(left instanceof Map) || deliveryOrder.compare(a, b));
+  return <ul className="delivery-files">{ordered.map(([name, entry]) => <li key={name}>
+    {entry instanceof Map ? <DeliveryFolder name={name} entries={entry} reveal={reveal} />
+      : <button type="button" className="delivery-row delivery-file" title={entry}
+        aria-label={t('在文件管理器中定位 {0}', entry)} onClick={() => reveal(entry)}>
+        <File size={15} aria-hidden="true" /><span>{name}</span>
+      </button>}
+  </li>)}</ul>;
+}
+
+export function SessionFilesDialog({ session, close, reveal }) {
+  const entries = useMemo(() => deliveryDirectory(session.delivery.paths), [session.delivery.paths]);
+  return <Modal title={t('交付文件')} subtitle={session.title} close={close} className="context-modal">
+    <ScrollArea className="context-scroll" label={t('交付文件')}>
+      <DeliveryEntries entries={entries} reveal={reveal} />
+    </ScrollArea>
   </Modal>;
 }
 

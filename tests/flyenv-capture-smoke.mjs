@@ -94,10 +94,8 @@ try {
     dialog.showMessageBoxSync = () => 1;
     shell.trashItem = path => process.getBuiltinModule('node:fs/promises').rename(path, discardedCapture);
     globalThis.flycodeRevealedScreenshots = [];
-    const reveal = shell.showItemInFolder;
     shell.showItemInFolder = path => {
       globalThis.flycodeRevealedScreenshots.push(path);
-      if (process.env.FLYCODE_TEST_REAL_REVEAL === '1') reveal(path);
     };
 
     // All capture backends in this Electron process use fixtures before opening the selector.
@@ -310,7 +308,7 @@ try {
   const png = join(captureDir, fileName);
   await shots.first().locator('time').waitFor();
   assert.equal(await shots.first().getAttribute('title'), fileName);
-  assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), [png]);
+  assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), []);
   const expectedInput = `${quote(png)} `;
   const input = await waitForTerminalInput(expectedInput.length);
   assert.equal(input, expectedInput, 'The PTY must receive only a quoted path and a space.');
@@ -362,7 +360,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.terminal-capture')?.disabled === false);
   assert.deepEqual(await readdir(captureDir), shotsOnDisk);
   assert.equal(await readFile(inputLog, 'utf8'), sentPaths);
-  assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), [png, saveCopy]);
+  assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), []);
 
   const nativeFixture = await app.evaluate(() => globalThis.flycodeHasNativeFixture);
   if (nativeFixture) {
@@ -407,7 +405,7 @@ try {
     assert.deepEqual(windowResult, {
       width: 513, height: 257, pixel: [32, 44, 205, 255], annotated: true, wasVisible: true, visibleAfter: true,
     });
-    assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), [png, saveCopy, windowPng]);
+    assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), []);
   }
   if (windows) {
     await page.evaluate(() => window.flycode.updateSettings({ shortcut: 'Control+Alt+Shift+F9' }));
@@ -455,24 +453,9 @@ try {
     assert.match(shortcutFile, /^FlyCode-Screenshot-\d{13}\.png$/);
     const shortcutPath = join(captureDir, shortcutFile);
     await shots.first().and(captureTree.locator(`[title="${shortcutFile}"]`)).waitFor();
-    assert.equal(await app.evaluate(() => globalThis.flycodeRevealedScreenshots.at(-1)), shortcutPath);
+    assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), []);
     const shortcutInput = `${sentPaths}${quote(shortcutPath)} `;
     assert.equal(await waitForTerminalInput(shortcutInput.length), shortcutInput);
-    if (process.env.FLYCODE_TEST_REAL_REVEAL === '1') {
-      await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
-        $fileManager = New-Object -ComObject Shell.Application
-        $deadline = [DateTime]::UtcNow.AddSeconds(5)
-        do {
-          foreach ($folder in $fileManager.Windows()) {
-            foreach ($file in $folder.Document.SelectedItems()) {
-              if ($file.Path -eq $env:FLYCODE_EXPECTED_SCREENSHOT) { exit 0 }
-            }
-          }
-          Start-Sleep -Milliseconds 100
-        } while ([DateTime]::UtcNow -lt $deadline)
-        throw 'Explorer did not select the saved screenshot'
-      `], { env: { ...process.env, FLYCODE_EXPECTED_SCREENSHOT: shortcutPath }, windowsHide: true, timeout: 12_000 });
-    }
     await page.waitForFunction(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea'));
     assert.deepEqual(await app.evaluate(({ BrowserWindow }, id) => {
       const workbench = BrowserWindow.fromId(id);
@@ -493,7 +476,7 @@ try {
   await renamed.waitFor({ state: 'detached' });
   assert.equal((await readFile(discardedCapture)).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   assert.equal(await app.evaluate(() => globalThis.flycodeCaptureClipboardWrites), 0);
-  console.log('FlyEnv capture smoke passed: overlay, native selection, exact pixels, file reveal, terminal input, and screenshot management.');
+  console.log('FlyEnv capture smoke passed: overlay, native selection, exact pixels, terminal input, and screenshot management.');
 } finally {
   await app?.close().catch(() => {});
   await rm(base, { recursive: true, force: true, maxRetries: 3 });

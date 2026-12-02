@@ -167,6 +167,52 @@ test('imports trusted native files and rejects folder trees with symlinks', asyn
   assert.equal(await readFile(join(root, '图.png'), 'utf8'), 'asset');
 });
 
+test('interactive copy can rename a file in place and resolves a batch before modifying the destination', async t => {
+  const { root, other, api, input } = await fixture(t);
+  for (const [base, files] of [[root, { 'one.md': 'old one', 'two.md': 'old two' }], [other, { 'one.md': 'new one', 'two.md': 'new two', 'three.md': 'new three' }]]) {
+    for (const [name, contents] of Object.entries(files)) await writeFile(join(base, name), contents);
+  }
+  const destination = { projectId: 'project', destination: '', interactive: true };
+  const { copy: single } = await api.transfer({ ...destination, operation: 'copy', sources: [input('one.md')] });
+  assert.equal(single.name, 'one.md');
+  const { conflicts: same } = await api.reviewCopy({ id: single.id, name: 'one.md' });
+  assert.equal(same[0].canOverwrite, false);
+  assert.deepEqual((await api.reviewCopy({ id: single.id, name: 'copy.md' })).conflicts, []);
+  assert.deepEqual((await api.applyCopy({ id: single.id, choices: [] })).paths, ['copy.md']);
+  assert.equal(await readFile(join(root, 'copy.md'), 'utf8'), 'old one');
+
+  const { copy: batch } = await api.importFiles({ ...destination, paths: ['one.md', 'two.md', 'three.md'].map(name => join(other, name)) });
+  const { conflicts } = await api.reviewCopy({ id: batch.id });
+  assert.deepEqual(conflicts.map(item => item.path), ['one.md', 'two.md']);
+  assert.deepEqual((await readdir(root)).sort(), ['copy.md', 'one.md', 'two.md']);
+  const choices = ['overwrite', 'skip'];
+  assert.deepEqual((await api.applyCopy({ id: batch.id, choices })).paths, ['one.md', 'three.md']);
+  for (const [name, contents] of [['one.md', 'new one'], ['two.md', 'old two'], ['three.md', 'new three']]) {
+    assert.equal(await readFile(join(root, name), 'utf8'), contents);
+  }
+});
+
+test('interactive folder copy merges children and refuses to overwrite a changed destination', async t => {
+  const { root, other, api } = await fixture(t);
+  await Promise.all([mkdir(join(root, 'assets')), mkdir(join(other, 'assets'))]);
+  await writeFile(join(root, 'assets', 'both.txt'), 'before');
+  await writeFile(join(root, 'assets', 'keep.txt'), 'destination only');
+  await writeFile(join(other, 'assets', 'both.txt'), 'replacement');
+  await writeFile(join(other, 'assets', 'additional.txt'), 'source only');
+  const { copy } = await api.importFiles({ projectId: 'project', destination: '', paths: [join(other, 'assets')], interactive: true });
+  const review = () => api.reviewCopy({ id: copy.id, name: 'assets' });
+  assert.deepEqual((await review()).conflicts.map(item => item.path), ['assets/both.txt']);
+  await writeFile(join(root, 'assets', 'both.txt'), 'changed after review');
+  const apply = () => api.applyCopy({ id: copy.id, choices: ['overwrite'] });
+  await assert.rejects(apply(), /目标位置.*更改/);
+  assert.deepEqual((await readdir(join(root, 'assets'))).sort(), ['both.txt', 'keep.txt']);
+  await review();
+  await apply();
+  assert.equal(await readFile(join(root, 'assets', 'both.txt'), 'utf8'), 'replacement');
+  assert.equal(await readFile(join(root, 'assets', 'keep.txt'), 'utf8'), 'destination only');
+  assert.equal(await readFile(join(root, 'assets', 'additional.txt'), 'utf8'), 'source only');
+});
+
 
 test('an open revision remains valid after renaming its project file', async t => {
   const { root, api, input } = await fixture(t);

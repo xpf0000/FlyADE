@@ -56,7 +56,7 @@ test('an unavailable global shortcut preserves the existing capture shortcut', a
   assert.equal(bindings.size, 0);
 });
 
-test('a successful capture raises and focuses a minimized workbench even without a terminal', async () => {
+test('a successful capture restores focus and reports the saved file without opening the file manager', async () => {
   const calls = [];
   const window = {
     isDestroyed: () => false,
@@ -76,9 +76,10 @@ test('a successful capture raises and focuses a minimized workbench even without
     getUserDataPath: () => '/unused',
     getWindow: () => window,
     shell: { showItemInFolder: path => calls.push(['reveal', path]) },
+    onSaved: path => calls.push(['saved', path]),
   });
   assert.equal(await app.run({ toTerminal: false }), 'Screenshot.png');
-  assert.deepEqual(calls, ['restore', 'show', 'raise', 'focus', ['reveal', 'Screenshot.png']]);
+  assert.deepEqual(calls, ['restore', 'show', 'raise', 'focus', ['saved', 'Screenshot.png']]);
 });
 
 test('cleanup removes generated screenshot files and preserves unrelated files and symlinks', async t => {

@@ -220,6 +220,8 @@
 .files-binary-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px; }
 .files-save-error { flex: none; padding: 8px 11px; border-bottom: 1px solid light-dark(#ebd8cd, #63473a); background: light-dark(#f9ebe6, #3e261f); }
 .files-dialog-warning { color: light-dark(#8b3327, #ffa594); line-height: 1.55; }
+.files-conflict-path { margin: 0; font-family: var(--mono); overflow-wrap: anywhere; }
+.files-conflict-actions { flex-wrap: wrap; }
 @media (max-width: 760px) {
   .files-workbench-open { grid-template-columns: 156px minmax(0, 1fr); }
   .files-editor-head { flex-wrap: wrap; }

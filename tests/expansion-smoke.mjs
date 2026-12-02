@@ -3,8 +3,8 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { _electron as electron } from 'playwright';
-import { fileListPlist } from '../desktop/finder-clipboard.mjs';
 
 const fixture = await realpath(await mkdtemp(join(tmpdir(), 'flycode-expansion-')));
 const profile = join(fixture, 'profile');
@@ -101,11 +101,10 @@ while IFS= read -r line; do [ "$line" = exit ] && exit 0; done
   page.on('pageerror', error => errors.push(error.message));
   await app.evaluate(({ dialog, clipboard, ipcMain }, { fileList, capture }) => {
     dialog.showMessageBoxSync = () => 1;
-    clipboard.availableFormats = () => ['NSFilenamesPboardType'];
-    clipboard.readBuffer = () => Buffer.from(fileList);
+    clipboard.read = async () => [{ types: ['text/uri-list'], getType: async () => new Blob([fileList]) }];
     ipcMain.removeHandler('terminal:capture');
     ipcMain.handle('terminal:capture', () => ({ value: capture }));
-  }, { fileList: [...fileListPlist([join(other, 'Finder & sample.txt')])], capture: join(other, 'Capture.png') });
+  }, { fileList: pathToFileURL(join(other, 'Finder & sample.txt')).href, capture: join(other, 'Capture.png') });
   await page.getByRole('heading', { name: '打开一个项目' }).waitFor();
   const projectId = await page.evaluate(async path => (await window.flycode.openProject(path)).id, project);
   await page.getByRole('navigation', { name: '本地项目' }).getByRole('button', { name: '项目 with spaces' }).click();

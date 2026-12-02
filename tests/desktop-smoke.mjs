@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFile, mkdir, mkdtemp, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -26,7 +26,19 @@ const executablePath = process.env.FLYCODE_TEST_EXECUTABLE;
 const windows = process.platform === 'win32';
 const agentFixture = join(base, 'claude.cmd');
 if (windows) {
-  await writeFile(agentFixture, '@echo off\r\nif "%~1"=="--version" (echo fixture-cli 1.0.0& exit /b 0)\r\necho AGENT_FIXTURE_READY\r\nset /p reply=\r\nexit /b 0\r\n');
+  await writeFile(agentFixture, [
+    '@echo off',
+    'if "%~1"=="--version" (echo fixture-cli 1.0.0& exit /b 0)',
+    'echo AGENT_FIXTURE_READY',
+    'set /p reply=',
+    'if /I "%reply%"=="deliver" (',
+    '  mkdir .deliverables',
+    '  >.deliverables\\agent-report.md echo Agent delivery',
+    '  >>"%FLYCODE_AGENT_EVENTS%" echo completed',
+    ')',
+    'exit /b 0',
+    '',
+  ].join('\r\n'));
 }
 let app;
 async function open() {
@@ -173,6 +185,95 @@ try {
   await page.getByLabel('项目说明').fill('这里负责咖啡菜单。');
   await page.getByRole('button', { name: '保存项目' }).click();
   await page.getByRole('heading', { name: '咖啡工坊', exact: true }).waitFor();
+  if (windows) {
+    const putClipboard = paths => app.evaluate(({ clipboard }, paths) => {
+      const { pathToFileURL } = process.getBuiltinModule('node:url');
+      const read = clipboard.read;
+      clipboard.read = async () => {
+        clipboard.read = read;
+        const list = paths.map(path => pathToFileURL(path).href).join('\r\n');
+        return [{ types: ['text/uri-list'], getType: async () => new Blob([list]) }];
+      };
+    }, paths);
+    const pasteFromSystem = async paths => {
+      await putClipboard(paths);
+      await page.locator('.files-root-label').click();
+      await page.keyboard.press('Control+Shift+v');
+    };
+    const incoming = [join(downloads, '下载示例.txt'), join(desktop, '桌面示例.txt')];
+    await page.getByRole('button', { name: '项目文件', exact: true }).click();
+    await putClipboard(incoming);
+    await page.locator('.files-root-label').click();
+    await page.keyboard.press('Control+v');
+    const projectTree = page.getByRole('tree', { name: '项目文件树' });
+    for (const name of ['下载示例.txt', '桌面示例.txt']) {
+      await projectTree.getByRole('treeitem', { name, exact: true }).waitFor();
+      assert.ok((await stat(join(projectDir, name))).isFile());
+    }
+
+    await pasteFromSystem([incoming[0]]);
+    const copyName = page.getByRole('dialog', { name: '复制到文件夹' });
+    const copyNameField = copyName.getByRole('textbox', { name: '名称' });
+    await copyNameField.press('Control+a');
+    await page.keyboard.insertText('重新命名.txt');
+    assert.equal(await copyNameField.inputValue(), '重新命名.txt');
+    await copyName.getByRole('button', { name: '复制', exact: true }).click();
+    await projectTree.getByRole('treeitem', { name: '重新命名.txt', exact: true }).waitFor();
+    assert.equal(await readFile(join(projectDir, '重新命名.txt'), 'utf8'), 'Downloaded file');
+
+    await writeFile(incoming[0], 'New download');
+    await writeFile(incoming[1], 'New desktop');
+    const conflict = page.getByRole('dialog', { name: '复制冲突' });
+    await pasteFromSystem(incoming);
+    await conflict.getByRole('button', { name: '跳过', exact: true }).click();
+    await conflict.getByText('桌面示例.txt', { exact: true }).waitFor();
+    await conflict.getByRole('button', { name: '覆盖', exact: true }).click();
+    await page.getByText('已复制 1 项', { exact: true }).waitFor();
+    assert.equal(await readFile(join(projectDir, '下载示例.txt'), 'utf8'), 'Downloaded file');
+    assert.equal(await readFile(join(projectDir, '桌面示例.txt'), 'utf8'), 'New desktop');
+
+    await writeFile(incoming[1], 'Newer desktop');
+    await pasteFromSystem(incoming);
+    await conflict.getByRole('button', { name: '全部跳过' }).click();
+    await page.getByText('已跳过所有同名项。', { exact: true }).waitFor();
+    assert.equal(await readFile(join(projectDir, '桌面示例.txt'), 'utf8'), 'New desktop');
+
+    await pasteFromSystem(incoming);
+    await conflict.getByRole('button', { name: '全部覆盖' }).click();
+    await page.getByText('已复制 2 项', { exact: true }).waitFor();
+    assert.equal(await readFile(join(projectDir, '下载示例.txt'), 'utf8'), 'New download');
+    assert.equal(await readFile(join(projectDir, '桌面示例.txt'), 'utf8'), 'Newer desktop');
+
+    await page.getByRole('button', { name: '新建文件夹', exact: true }).click();
+    await newFolder.getByRole('textbox', { name: '名称' }).fill('批量副本');
+    await newFolder.getByRole('button', { name: '创建', exact: true }).click();
+    const copies = projectTree.getByRole('treeitem', { name: '批量副本' });
+    await copies.waitFor();
+    const downloadRow = projectTree.getByRole('treeitem', { name: '下载示例.txt', exact: true });
+    const desktopRow = projectTree.getByRole('treeitem', { name: '桌面示例.txt', exact: true });
+    const renameRow = projectTree.getByRole('treeitem', { name: '重新命名.txt', exact: true });
+    const selectedRows = projectTree.getByRole('treeitem', { selected: true });
+    await page.locator('.files-root-label').click();
+    await downloadRow.click({ modifiers: ['Control'] });
+    await renameRow.click({ modifiers: ['Shift'] });
+    assert.equal(await selectedRows.count(), 3);
+    await desktopRow.click({ modifiers: ['Shift'] });
+    assert.deepEqual(await selectedRows.allTextContents(), ['下载示例.txt', '桌面示例.txt']);
+    await page.keyboard.press('Shift+ArrowUp');
+    assert.deepEqual(await selectedRows.allTextContents(), ['下载示例.txt']);
+    await renameRow.click({ modifiers: ['Control'] });
+    assert.deepEqual(await selectedRows.allTextContents(), ['下载示例.txt', '重新命名.txt']);
+    await renameRow.click({ modifiers: ['Control'] });
+    await desktopRow.click({ modifiers: ['Control'] });
+    assert.deepEqual(await selectedRows.allTextContents(), ['下载示例.txt', '桌面示例.txt']);
+    await page.keyboard.press('Control+c');
+    await copies.click();
+    await page.keyboard.press('Control+v');
+    await projectTree.getByRole('treeitem', { name: '桌面示例.txt', exact: true }).nth(1).waitFor();
+    assert.equal(await readFile(join(projectDir, '批量副本', '下载示例.txt'), 'utf8'), 'New download');
+    assert.equal(await readFile(join(projectDir, '批量副本', '桌面示例.txt'), 'utf8'), 'Newer desktop');
+    await page.getByRole('button', { name: '关闭文件栏', exact: true }).click();
+  }
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600));
   await page.getByRole('button', { name: /启动会话/ }).click();
   const launchDialog = page.getByRole('dialog', { name: '启动 Agent' });
@@ -189,13 +290,33 @@ try {
   await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), initialSize);
   await page.getByRole('button', { name: '添加记忆' }).click();
   await page.getByLabel('记忆标题').fill('默认规则');
-  await page.getByLabel('记忆内容').fill('先检查菜单再修改。');
+  await page.getByLabel('记忆内容').fill(`先检查菜单再修改。\n${'逐项检查项目说明。\n'.repeat(50)}`);
   await page.getByRole('button', { name: '保存记忆' }).click();
   await page.getByText('默认规则', { exact: true }).waitFor();
   await page.getByRole('button', { name: '预览上下文' }).click();
-  const preview = page.getByRole('dialog').locator('pre');
+  const contextDialog = page.getByRole('dialog', { name: '项目上下文', exact: true });
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600));
+  const preview = contextDialog.locator('pre');
+  await contextDialog.locator('pre[aria-busy="false"]').waitFor();
+  assert.doesNotMatch(await preview.textContent(), /先检查菜单再修改。/);
+  await contextDialog.getByRole('checkbox', { name: '默认规则', exact: true }).check();
   await preview.getByText('先检查菜单再修改。', { exact: false }).waitFor();
+  const contextViewport = contextDialog.getByRole('region', { name: '项目上下文' });
+  await contextViewport.waitFor({ timeout: 4000 });
+  await contextDialog.locator('.scroll-area-thumb').waitFor();
+  assert.equal(await contextDialog.evaluate(dialog => getComputedStyle(dialog).overflowY), 'hidden');
+  assert.equal(await contextViewport.evaluate(viewport => getComputedStyle(viewport).scrollbarWidth), 'none');
+  assert.equal(await preview.evaluate(element => getComputedStyle(element).overflowY), 'visible');
+  const copyContext = contextDialog.getByRole('button', { name: '复制上下文' });
+  const copyPosition = await copyContext.boundingBox();
+  await contextViewport.hover();
+  await page.mouse.wheel(0, 600);
+  await page.waitForFunction(() => document.querySelector('dialog[open] .scroll-area-viewport')?.scrollTop > 0);
+  assert.deepEqual(await copyContext.boundingBox(), copyPosition);
+  await copyContext.click();
+  await contextDialog.getByRole('button', { name: '已复制' }).waitFor();
   await page.keyboard.press('Escape');
+  await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), initialSize);
   if (artifacts) {
     await page.screenshot({ path: join(artifacts, 'project.png') });
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(840, 730));
@@ -329,6 +450,31 @@ try {
   await page.getByRole('button', { name: '分屏查看' }).click();
   assert.equal(await page.locator('.terminal-panes.split .xterm-screen:visible').count(), 2);
   await page.locator('.terminal-panes.split .xterm-screen > canvas:not([class])').nth(1).waitFor();
+  const layoutSize = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
+  await page.getByRole('button', { name: '项目文件', exact: true }).click();
+  await page.locator('.top-actions').getByRole('button', { name: '关注' }).click();
+  for (const width of [1320, 900]) {
+    await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 775), width);
+    await page.waitForFunction(() => {
+      const center = document.querySelector('.files-main-content');
+      const inspector = document.querySelector('.inspector-wrap');
+      const panes = document.querySelectorAll('.terminal-pane:not([data-position="0"])');
+      if (!center || !inspector?.clientWidth || panes.length !== 2 || center.scrollWidth > center.clientWidth + 1) return false;
+      const edge = inspector.getBoundingClientRect().left;
+      return [...panes].every(pane => {
+        const host = pane.querySelector('.xterm-host');
+        const screen = pane.querySelector('.xterm-screen');
+        const lastControl = pane.querySelector('.terminal-pane-actions button:last-child');
+        if (!screen?.clientWidth || !lastControl) return false;
+        const paneRight = pane.getBoundingClientRect().right;
+        return paneRight <= edge + 1 && lastControl.getBoundingClientRect().right <= paneRight + 1
+          && screen.clientWidth <= host.clientWidth && host.clientWidth - screen.clientWidth <= 24;
+      });
+    }, undefined, { timeout: 6000 });
+  }
+  await page.getByRole('button', { name: '关闭侧栏' }).click();
+  await page.getByRole('button', { name: '关闭文件栏', exact: true }).click();
+  await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), layoutSize);
   if (artifacts) await page.screenshot({ path: join(artifacts, 'split.png') });
   const activeIds = await page.evaluate(async () => (await window.flycode.workspace()).terminals
     .filter(item => item.running).map(item => item.id));
@@ -457,9 +603,9 @@ try {
       syncBuiltinESMExports();
     }, { folder: base, commands: ['claude', ...addedAgents.map(([, command]) => command)] });
     const liveRail = page.locator('.running-list');
-    const launchFixture = async title => {
-      const id = await page.evaluate(({ projectId, title }) => window.flycode.start({ projectId, title, agent: 'claude' }),
-        { projectId: snapshot.projects[0].id, title });
+    const launchFixture = async (title, worktree = false) => {
+      const id = await page.evaluate(input => window.flycode.start(input),
+        { projectId: snapshot.projects[0].id, title, agent: 'claude', worktree });
       await liveRail.getByRole('button', { name: `${title} · 咖啡工坊` }).click();
       await page.locator('.terminal-pane-header').getByText(`${title} · 咖啡工坊`, { exact: true }).waitFor();
       const until = Date.now() + 8000;
@@ -580,17 +726,58 @@ try {
     await terminalCanvas(otherLabel).waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: '返回终端', exact: true }).click();
     await terminalCanvas(otherLabel).waitFor();
-    const id = await launchFixture('自然退出测试');
-    await page.evaluate(id => window.flycode.write(id, 'done\r'), id);
+    const id = await launchFixture('自然退出测试', true);
+    const deliveryInput = page.locator('.terminal-pane[data-position="1"] .xterm-helper-textarea');
+    await deliveryInput.focus();
+    await page.keyboard.type('deliver');
+    await page.keyboard.press('Enter');
     await otherTab.and(liveRail.locator('[aria-current="true"]')).waitFor({ timeout: 6000 });
     await terminalCanvas(otherLabel).waitFor();
     assert.ok(await terminalCanvas(otherLabel).evaluate((element, original) => element === original, otherCanvas),
       'Switching across projects should preserve the other terminal canvas');
+    await app.evaluate(({ shell }) => {
+      globalThis.originalReveal = shell.showItemInFolder;
+      shell.showItemInFolder = path => { globalThis.revealedDelivery = path; };
+    });
+    await page.locator('.top-actions').getByRole('button', { name: '关注' }).click();
+    const attentionItem = page.locator('.attention-item').filter({ hasText: '自然退出测试' });
+    await attentionItem.getByRole('button', { name: '查看交付文件（1）' }).click();
+    const delivery = page.getByRole('dialog', { name: '交付文件' });
+    const deliveryFolder = delivery.locator('summary').filter({ hasText: '.deliverables' });
+    const deliveryFile = delivery.getByRole('button', { name: '在文件管理器中定位 .deliverables/agent-report.md' });
+    await deliveryFolder.waitFor({ timeout: 4000 });
+    assert.equal(await deliveryFile.isVisible(), false);
+    await deliveryFolder.click();
+    await deliveryFile.waitFor();
+    assert.equal(await deliveryFile.innerText(), 'agent-report.md');
+    await deliveryFolder.click();
+    await deliveryFile.waitFor({ state: 'hidden' });
+    await deliveryFolder.click();
+    await deliveryFile.click();
+    const deliveryRoot = await page.evaluate(async id => (await window.flycode.workspace()).sessions.find(session => session.id === id).cwd, id);
+    assert.notEqual(deliveryRoot, await realpath(projectDir));
+    const expectedDelivery = await realpath(join(deliveryRoot, '.deliverables', 'agent-report.md'));
+    const revealed = await app.evaluate(async () => {
+      const deadline = Date.now() + 4000;
+      while (!globalThis.revealedDelivery && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+      return globalThis.revealedDelivery;
+    });
+    assert.equal(revealed, expectedDelivery);
+    await app.evaluate(({ shell }) => { shell.showItemInFolder = globalThis.originalReveal; });
+    await delivery.waitFor({ state: 'detached', timeout: 4000 });
+    const deliveryTree = page.getByRole('tree', { name: '项目文件树' });
+    await deliveryTree.getByRole('treeitem', { name: '.deliverables', expanded: true }).waitFor();
+    const selectedDelivery = deliveryTree.getByRole('treeitem', { name: 'agent-report.md', selected: true });
+    await selectedDelivery.waitFor();
+    assert.equal(await selectedDelivery.getAttribute('title'), '.deliverables/agent-report.md');
+    await page.getByRole('button', { name: '关闭文件栏', exact: true }).click();
+    await page.getByRole('button', { name: '上下文', exact: true }).click();
     await exitShell(otherId);
     await page.locator('.terminal-deck').waitFor({ state: 'detached', timeout: 6000 });
     await page.getByRole('button', { name: '咖啡工坊', exact: true }).click();
     const row = page.locator('.session-row').filter({ hasText: '自然退出测试' });
     await row.getByRole('button', { name: '会话选项' }).click();
+    await row.getByRole('button', { name: '查看交付文件' }).waitFor();
     await row.getByRole('button', { name: '查看终端输出' }).click();
     await page.getByText('已退出 · 0', { exact: true }).waitFor();
     assert.ok(await page.evaluate(async id => (await window.flycode.attach(id)).chunks.map(chunk => chunk.data).join('').includes('AGENT_FIXTURE_READY'), id));

@@ -14,7 +14,7 @@
 .terminal-capture-spinner { animation: terminal-capture-spin 1s linear infinite; }
 @keyframes terminal-capture-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .terminal-capture-spinner { animation: none; } }
-.terminal-surface { position: relative; display: grid; min-width: 0; min-height: 0; }
+.terminal-surface { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; }
 .terminal-drop-target {
   position: absolute;
   z-index: 10;
@@ -37,4 +37,7 @@
   .terminal-pane-header { padding-inline: 7px; gap: 5px; }
   .terminal-pane-actions { gap: 4px; }
   .terminal-pane-header:has(.terminal-pane-actions button) .terminal-result { overflow: hidden; text-overflow: ellipsis; }
+}
+@container (max-width: 200px) {
+  .terminal-pane-header > svg, .terminal-mode { display: none; }
 }

@@ -39,11 +39,11 @@ export function validNativeId(id) {
 }
 
 const projectFields = 'id, path, name, description, version, kind, updated_at AS updatedAt';
-const sessionFields = 'id, project_id AS projectId, agent, title, cwd, native_id AS nativeId, attention, exit_code AS exitCode, created_at AS createdAt, opened_at AS openedAt, ended_at AS endedAt, user_stopped AS userStopped';
+const sessionFields = 'id, project_id AS projectId, agent, title, cwd, native_id AS nativeId, attention, exit_code AS exitCode, created_at AS createdAt, opened_at AS openedAt, ended_at AS endedAt, user_stopped AS userStopped, delivery';
 const noteFields = 'id, project_id AS projectId, scope, title, body, pinned, updated_at AS updatedAt';
 
 function sessionData(row) {
-  return row && { ...row, attention: Boolean(row.attention), userStopped: Boolean(row.userStopped) };
+  return row && { ...row, attention: Boolean(row.attention), userStopped: Boolean(row.userStopped), delivery: JSON.parse(row.delivery) };
 }
 
 function noteData(row) {
@@ -55,7 +55,7 @@ export class Workspace {
     this.db = new DatabaseSync(path);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     const { user_version: version } = this.db.prepare('PRAGMA user_version').get();
-    if (version > 4) throw new Error('工作台数据由较新版本创建，请使用较新版本的 FlyCode。');
+    if (version > 5) throw new Error('工作台数据由较新版本创建，请使用较新版本的 FlyCode。');
     if (version === 0) this.db.exec(`
       BEGIN;
       CREATE TABLE projects (
@@ -82,6 +82,7 @@ export class Workspace {
     if (version < 2) this.db.exec('BEGIN; ALTER TABLE sessions ADD COLUMN ended_at INTEGER; PRAGMA user_version = 2; COMMIT;');
     if (version < 3) this.db.exec('BEGIN; ALTER TABLE sessions ADD COLUMN user_stopped INTEGER NOT NULL DEFAULT 0; PRAGMA user_version = 3; COMMIT;');
     if (version < 4) this.db.exec('BEGIN; ALTER TABLE projects ADD COLUMN removed_at INTEGER; PRAGMA user_version = 4; COMMIT;');
+    if (version < 5) this.db.exec('BEGIN; ALTER TABLE sessions ADD COLUMN delivery TEXT; PRAGMA user_version = 5; COMMIT;');
   }
 
   close() { this.db.close(); }
@@ -184,6 +185,10 @@ export class Workspace {
 
   removeSession(id) {
     this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
+  }
+
+  saveSessionDelivery(id, delivery) {
+    return this.db.prepare('UPDATE sessions SET delivery = ? WHERE id = ?').run(JSON.stringify(delivery), id).changes > 0;
   }
 
   notes(projectId = null) {

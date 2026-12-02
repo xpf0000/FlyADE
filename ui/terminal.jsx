@@ -140,7 +140,15 @@ function TerminalPane({ item, position, active, label, select, attention, markAt
       }
       return true;
     });
-    const input = term.onData(data => { if (attached) api.write(id, data); });
+    let submitKey = false;
+    const keyInput = term.onKey(({ key, domEvent }) => {
+      submitKey = key === '\r' && domEvent.key === 'Enter' && !domEvent.isComposing
+        && !domEvent.shiftKey && !domEvent.ctrlKey && !domEvent.altKey && !domEvent.metaKey;
+    });
+    const input = term.onData(data => {
+      if (attached) api.write(id, data, submitKey && data === '\r');
+      submitKey = false;
+    });
     let lastSize;
     const syncSize = () => {
       const size = `${term.cols}:${term.rows}`;
@@ -213,6 +221,7 @@ function TerminalPane({ item, position, active, label, select, attention, markAt
       fitCurrent.current = null;
       detach();
       observer.disconnect();
+      keyInput.dispose();
       input.dispose();
       resize.dispose();
       oscClipboard.dispose();
@@ -354,6 +363,10 @@ export function TerminalDeck({
   const otherFirst = other && other.id === firstPaneId;
   const firstId = otherFirst ? other.id : primaryId;
   const secondId = otherFirst ? primaryId : other?.id;
+  const shortcuts = [
+    ...(platform === 'win32' ? ['Ctrl+J 换行', 'Ctrl+V 粘贴', '鼠标模式下 Shift 拖选'] : []),
+    'Ctrl+C 复制选中文字或中断进程',
+  ].map(label => t(label)).join(' · ');
   async function capture(id) {
     if (captureLock.current) return null;
     captureLock.current = true;
@@ -386,8 +399,8 @@ export function TerminalDeck({
           attention={attentionFor(item.id)} markAttention={markAttention} stop={stop} draft={draftFor(item.id)}
           onDraftApplied={onDraftApplied} capture={capture} capturing={capturing} notice={notice} theme={theme} />)}
     </div>
-    <div className="terminal-foot">{platform === 'win32' && <>{t("Ctrl+J 换行")} · {t("Ctrl+V 粘贴")} · {t("鼠标模式下 Shift 拖选")} · </>}
-      {t("Ctrl+C 复制选中文字或中断进程")}
+    <div className="terminal-foot">
+      <span className="truncate" title={shortcuts}>{shortcuts}</span>
       <span>{t(mac ? "⌘K 启动新会话" : "Ctrl+K 启动新会话")}</span></div>
   </div>;
 }

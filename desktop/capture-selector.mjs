@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { decodeCapturePng } from './capture.mjs';
 import { captureText } from './capture-language.mjs';
 import { captureFileName } from './capture-paths.mjs';
@@ -28,27 +28,6 @@ export function focusCapturedWindow(window) {
     const handle = windowHandle(window);
     if (Number.isSafeInteger(handle) && handle > 0) require('@xpf0000/node-window-manager').addon.bringWindowToTop(handle);
   } catch { /* Window activation is still attempted through Electron when the native add-on is unavailable. */ }
-}
-
-export function revealCapturedFile(shell, path, window) {
-  if (process.platform === 'win32' && window) {
-    const manager = flyenvWindowManager();
-    if (manager) {
-      // Electron opens Explorer asynchronously. Restore focus once if that
-      // reveal activates Explorer after the workbench has already been raised.
-      function restore() {
-        clearTimeout(timeout);
-        setImmediate(() => {
-          if (window.isDestroyed() || !window.isVisible() || window.isMinimized() || window.isFocused()) return;
-          const active = manager.getActiveWindow();
-          if (basename(active?.path ?? '').toLowerCase() === 'explorer.exe') focusCapturedWindow(window);
-        });
-      }
-      const timeout = setTimeout(() => window.removeListener('blur', restore), 2000).unref();
-      window.once('blur', restore);
-    }
-  }
-  shell.showItemInFolder(path);
 }
 
 function coverWindowsTaskbar(selector, primary) {
