@@ -138,6 +138,8 @@ try {
     await page.getByRole('button', { name: 'Composer fixture · Example' }).click();
   } else {
     await page.getByRole('button', { name: 'Open terminal', exact: true }).click();
+    const terminalDialog = page.getByRole('dialog', { name: 'Open terminal' });
+    await terminalDialog.getByRole('button', { name: 'Start terminal', exact: true }).click();
   }
   const viewport = page.locator('.xterm .xterm-viewport');
   await viewport.waitFor();

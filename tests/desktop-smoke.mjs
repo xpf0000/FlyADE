@@ -449,7 +449,7 @@ try {
   const secondShell = '终端 2 · 咖啡工坊';
   await terminalCanvas(secondShell).waitFor();
   const isolated = await page.evaluate(async () => (await window.flycode.workspace()).terminals.find(item => item.running && item.title === '终端 2'));
-  assert.match(isolated.worktree.branch, /^flycode\//);
+  assert.match(isolated.worktree.branch, /^flyade\//);
   assert.notEqual(isolated.cwd, projectDir);
   assert.equal(execFileSync('git', ['-C', isolated.cwd, 'branch', '--show-current'], { encoding: 'utf8' }).trim(), isolated.worktree.branch);
   const canvas = await terminalCanvas(secondShell).elementHandle();
