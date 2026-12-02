@@ -31,7 +31,7 @@
   pointer-events: none;
 }
 @container (max-width: 370px) {
-  .terminal-capture > span, .terminal-draft > span, .terminal-stop > span { display: none; }
+  .terminal-capture > span, .terminal-delivery > span, .terminal-draft > span, .terminal-stop > span { display: none; }
 }
 @container (max-width: 260px) {
   .terminal-pane-header { padding-inline: 7px; gap: 5px; }

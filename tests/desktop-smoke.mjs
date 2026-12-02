@@ -31,6 +31,11 @@ if (windows) {
     'if "%~1"=="--version" (echo fixture-cli 1.0.0& exit /b 0)',
     'echo AGENT_FIXTURE_READY',
     'set /p reply=',
+    'if /I "%reply%"=="deliver-live" (',
+    '  >session-report.md echo Agent delivery',
+    '  >>"%FLYCODE_AGENT_EVENTS%" echo completed',
+    '  set /p next=',
+    ')',
     'if /I "%reply%"=="deliver" (',
     '  mkdir .deliverables',
     '  >.deliverables\\agent-report.md echo Agent delivery',
@@ -171,6 +176,15 @@ try {
   await newFolder.getByRole('button', { name: '创建', exact: true }).click();
   await downloadsTree.getByRole('treeitem', { name: '测试目录' }).waitFor();
   assert.ok((await stat(join(downloads, '测试目录'))).isDirectory());
+  await downloadsTree.getByRole('treeitem', { name: '下载示例.txt' }).click({ modifiers: ['ControlOrMeta'] });
+  assert.equal(await downloadsTree.getByRole('treeitem', { selected: true }).count(), 2);
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Backspace' : 'Delete');
+  const trashDialog = page.getByRole('dialog', { name: '移到废纸篓' });
+  await trashDialog.getByRole('button', { name: '移到废纸篓', exact: true }).click();
+  await trashDialog.waitFor({ state: 'detached' });
+  await assert.rejects(stat(join(downloads, '下载示例.txt')), { code: 'ENOENT' });
+  await assert.rejects(stat(join(downloads, '测试目录')), { code: 'ENOENT' });
+  await writeFile(join(downloads, '下载示例.txt'), 'Downloaded file');
   await page.getByRole('button', { name: '桌面', exact: true }).click();
   await page.getByRole('tree', { name: '桌面文件树' }).getByRole('treeitem', { name: '桌面示例.txt' }).waitFor();
   assert.equal(await downloadsTree.count(), 0);
@@ -549,6 +563,8 @@ try {
   await page.getByRole('button', { name: '会话选项' }).click();
   await page.getByRole('button', { name: '标为等我' }).click();
   await page.getByText('等我处理', { exact: true }).first().waitFor();
+  await page.getByRole('button', { name: '项目文件', exact: true }).click();
+  await page.getByRole('tree', { name: '项目文件树' }).waitFor();
   const geometry = windows ? await app.evaluate(({ BrowserWindow, screen }) => {
     const window = BrowserWindow.getAllWindows()[0];
     const previous = window.getBounds();
@@ -558,6 +574,8 @@ try {
   }) : null;
   await app.close();
   page = await open();
+  await page.getByRole('tree', { name: '项目文件树' }).waitFor();
+  await page.getByRole('button', { name: '关闭文件栏', exact: true }).click();
   if (geometry) {
     assert.deepEqual(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds()), geometry.expected);
     await app.evaluate(({ BrowserWindow }, bounds) => BrowserWindow.getAllWindows()[0].setBounds(bounds), geometry.previous);
@@ -642,6 +660,18 @@ try {
     assert.equal(await page.evaluate(({ id, projectId }) => window.flycode.start({ id, projectId }), parallel[0]), parallel[0].id);
     await split();
     assert.equal(await page.locator('.terminal-panes.split .xterm-screen:visible').count(), 2);
+    await page.evaluate(id => {
+      window.flycode.write(id, 'deliver-live');
+      window.flycode.write(id, '\r', true);
+    }, second);
+    const firstHeader = page.locator('.terminal-pane-header').filter({ hasText: '并行测试一 · 咖啡工坊' });
+    const secondHeader = page.locator('.terminal-pane-header').filter({ hasText: '并行测试二 · 咖啡工坊' });
+    const parallelDelivery = secondHeader.getByRole('button', { name: '查看交付文件（1）' });
+    await parallelDelivery.click();
+    const parallelFiles = page.getByRole('dialog', { name: '交付文件' });
+    await parallelFiles.getByRole('button', { name: '在文件管理器中定位 session-report.md' }).waitFor();
+    assert.equal(await firstHeader.getByRole('button', { name: /查看交付文件/ }).count(), 0);
+    await page.keyboard.press('Escape');
     await page.evaluate(async ids => { await Promise.all(ids.map(id => window.flycode.stop(id))); }, [first, second]);
     await page.locator('.terminal-deck').waitFor({ state: 'detached', timeout: 6000 });
     const waitForStops = async ids => {
@@ -740,8 +770,11 @@ try {
       shell.showItemInFolder = path => { globalThis.revealedDelivery = path; };
     });
     await page.locator('.top-actions').getByRole('button', { name: '关注' }).click();
-    const attentionItem = page.locator('.attention-item').filter({ hasText: '自然退出测试' });
-    await attentionItem.getByRole('button', { name: '查看交付文件（1）' }).click();
+    const completion = page.locator('.attention-list').getByRole('button', { name: /自然退出测试.*本轮已完成/ });
+    await completion.click();
+    await completion.waitFor({ state: 'detached' });
+    const deliveryPane = page.locator('.terminal-pane-header').filter({ hasText: '自然退出测试' });
+    await deliveryPane.getByRole('button', { name: '查看交付文件（1）' }).click({ timeout: 4000 });
     const delivery = page.getByRole('dialog', { name: '交付文件' });
     const deliveryFolder = delivery.locator('summary').filter({ hasText: '.deliverables' });
     const deliveryFile = delivery.getByRole('button', { name: '在文件管理器中定位 .deliverables/agent-report.md' });
@@ -773,15 +806,24 @@ try {
     await page.getByRole('button', { name: '关闭文件栏', exact: true }).click();
     await page.getByRole('button', { name: '上下文', exact: true }).click();
     await exitShell(otherId);
+    await backToProject();
     await page.locator('.terminal-deck').waitFor({ state: 'detached', timeout: 6000 });
     await page.getByRole('button', { name: '咖啡工坊', exact: true }).click();
     const row = page.locator('.session-row').filter({ hasText: '自然退出测试' });
     await row.getByRole('button', { name: '会话选项' }).click();
-    await row.getByRole('button', { name: '查看交付文件' }).waitFor();
+    await row.getByRole('button', { name: '查看交付文件' }).click();
+    await delivery.waitFor();
+    await page.keyboard.press('Escape');
+    await row.getByRole('button', { name: '会话选项' }).click();
     await row.getByRole('button', { name: '查看终端输出' }).click();
     await page.getByText('已退出 · 0', { exact: true }).waitFor();
     assert.ok(await page.evaluate(async id => (await window.flycode.attach(id)).chunks.map(chunk => chunk.data).join('').includes('AGENT_FIXTURE_READY'), id));
     await backToProject();
+    await app.close();
+    page = await open();
+    const reopened = await page.evaluate(async id => (await window.flycode.workspace()).sessions.find(item => item.id === id), id);
+    assert.equal(reopened.id, id);
+    assert.equal(reopened.delivery, undefined);
     console.log('Agent terminal closes on stop and natural exit, switches across projects, and retains output in session history.');
   }
   await page.getByRole('navigation', { name: '本地项目' }).getByRole('button', { name: '咖啡工坊', exact: true }).click();

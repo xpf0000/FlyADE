@@ -66,6 +66,11 @@ export class Terminals extends EventEmitter {
 
   running() { return this.list().filter(entry => entry.running); }
 
+  isWritable(id) {
+    const entry = this.#items.get(id);
+    return Boolean(entry?.process && !entry.stopping);
+  }
+
   discardProject(projectId) {
     for (const [id, item] of this.#items) if (item.projectId === projectId && !item.process) this.#items.delete(id);
   }
@@ -85,8 +90,7 @@ export class Terminals extends EventEmitter {
 
   write(id, data) {
     if (typeof data !== 'string' || data.length > 512 * 1024) return;
-    const entry = this.#items.get(id);
-    if (!entry?.stopping) entry?.process?.write(data);
+    if (this.isWritable(id)) this.#items.get(id).process.write(data);
   }
 
   resize(id, cols, rows) {

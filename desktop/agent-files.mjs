@@ -11,30 +11,38 @@ function workspacePath(cwd, path) {
   return !rel || isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`) ? null : target;
 }
 
-async function regularFile(target) {
+async function regularFile(target, modifiedSince = -Infinity) {
   try {
     const info = await lstat(target);
-    return info.isFile() && relative(target, await realpath(target)) === '';
+    return info.isFile() && info.mtimeMs >= modifiedSince && relative(target, await realpath(target)) === '';
   } catch { return false; }
 }
 
 export function trackAgentFiles(cwd, onError = () => {}) {
   let active;
+  let draining;
   return {
     start() {
       if (active) return;
+      // A new submission can write immediately. End the old turn's drain first.
+      draining?.watcher.close();
+      draining = undefined;
+      const startedAt = Date.now();
       const paths = new Set();
+      const renamed = new Set();
       try {
-        const watcher = watch(cwd, { recursive: true, persistent: false }, (_event, filename) => {
+        const watcher = watch(cwd, { recursive: true, persistent: false }, (event, filename) => {
           const path = filename?.split(sep).join('/');
           if (!path || path.split('/').some(part => excluded.has(part.toLowerCase())) || !workspacePath(cwd, path)) return;
+          if (event === 'rename') renamed.add(path);
           paths.delete(path);
           paths.add(path);
         });
-        const turn = { watcher, paths };
+        const turn = { watcher, paths, renamed, startedAt };
         active = turn;
         watcher.on('error', error => {
           watcher.close();
+          if (active === turn) active = undefined;
           onError(error);
         });
       } catch (error) {
@@ -46,14 +54,19 @@ export function trackAgentFiles(cwd, onError = () => {}) {
       active = undefined;
       if (!turn) return [];
       // Filesystem notifications and the terminal's completion message arrive independently.
+      draining = turn;
       await delay(100);
       turn.watcher.close();
+      if (draining === turn) draining = undefined;
       const candidates = [...turn.paths].reverse();
       const files = [];
       for (let offset = 0; offset < candidates.length; offset += 32) {
         const batch = candidates.slice(offset, offset + 32);
-        const exists = await Promise.all(batch.map(path => regularFile(workspacePath(cwd, path))));
-        files.push(...batch.filter((_path, index) => exists[index]));
+        // Reads can trigger change events on Windows. A rename can preserve an old mtime.
+        const changed = await Promise.all(batch.map(path => regularFile(
+          workspacePath(cwd, path), turn.renamed.has(path) ? undefined : turn.startedAt,
+        )));
+        files.push(...batch.filter((_path, index) => changed[index]));
       }
       return files;
     },

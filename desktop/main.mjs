@@ -69,6 +69,7 @@ async function boot() {
   const runtimeOptions = new Map();
   const preparingSessions = new Map();
   const sessionAlerts = new Map();
+  const sessionDeliveries = new Map();
   let alertSequence = 0;
   const historyCache = new Map();
   let captureTarget;
@@ -107,7 +108,9 @@ async function boot() {
   };
   const snapshot = () => ({
     projects: projectList(),
-    sessions: db.sessions().map(session => ({ ...session, alert: sessionAlerts.get(session.id) })),
+    sessions: db.sessions().map(session => ({
+      ...session, alert: sessionAlerts.get(session.id), delivery: sessionDeliveries.get(session.id),
+    })),
     terminals: terminals.list().map(terminalState),
     agents: available.length ? available : agents.map(agent => ({ ...agent, available: false })),
   });
@@ -229,6 +232,20 @@ async function boot() {
     }
   }
 
+  function finishAgentFiles(id, options = runtimeOptions.get(id)) {
+    if (!options?.files) return;
+    const completedAt = Date.now();
+    const sequence = (options.deliverySequence ?? 0) + 1;
+    options.deliverySequence = sequence;
+    void options.files.finish().then(paths => {
+      if (quitting || closingTerminals || runtimeOptions.get(id) !== options || !paths.length) return;
+      if (sequence < (options.savedDeliverySequence ?? 0)) return;
+      sessionDeliveries.set(id, { cwd: options.cwd, completedAt, paths });
+      options.savedDeliverySequence = sequence;
+      changed();
+    }).catch(error => console.warn('Unable to record Agent files:', error.message));
+  }
+
   function recordAlert(id, reason, managed = false) {
     if (quitting || closingTerminals) return;
     const previous = sessionAlerts.get(id);
@@ -238,20 +255,8 @@ async function boot() {
     } else if (previous?.reason === reason) {
       if (managed) previous.managed = true;
     } else if (reason !== 'update' || !previous) {
-      const alert = { reason, sequence: ++alertSequence, managed };
-      sessionAlerts.set(id, alert);
-      if (reason === 'completed') {
-        const options = runtimeOptions.get(id);
-        if (options?.files) {
-          const completedAt = Date.now();
-          void options.files.finish().then(paths => {
-            if (quitting || closingTerminals || runtimeOptions.get(id) !== options || !paths.length) return;
-            if (!db.saveSessionDelivery(id, { cwd: options.cwd, completedAt, paths })) return;
-            alert.hasDelivery = true;
-            changed();
-          }).catch(error => console.warn('Unable to record Agent files:', error.message));
-        }
-      }
+      sessionAlerts.set(id, { reason, sequence: ++alertSequence, managed });
+      if (reason === 'completed') finishAgentFiles(id);
       changed();
       if (preferences.get().attentionSound) shell.beep();
     }
@@ -347,7 +352,11 @@ async function boot() {
     options?.notifications?.dispose();
     if (options) {
       options.notifications = null;
-      options.files?.cancel();
+      if (!quitting && !closingTerminals && !terminal.userStopped && terminal.exitCode === 0) {
+        finishAgentFiles(terminal.id, options);
+      } else {
+        options.files?.cancel();
+      }
     }
     if (quitting) return;
     if (options) options.draft = null;
@@ -586,6 +595,7 @@ async function boot() {
       for (const session of sessions) {
         clearDiscovery(session.id);
         sessionAlerts.delete(session.id);
+        sessionDeliveries.delete(session.id);
       }
       for (const item of terminals.list()) if (item.projectId === id) runtimeOptions.delete(item.id);
       terminals.discardProject(id);
@@ -641,7 +651,8 @@ async function boot() {
       if (current && current.sequence === sequence && ['completed', 'failed', 'update'].includes(current.reason)) recordAlert(id, 'clear');
     },
     'session:reveal-file': async ({ id, path }) => {
-      const { projectId, delivery } = db.session(id);
+      const { projectId } = db.session(id);
+      const delivery = sessionDeliveries.get(id);
       const target = await resolveAgentFile(delivery, path);
       const project = db.project(projectId).path;
       let worktreeFiles = null;
@@ -659,6 +670,8 @@ async function boot() {
       clearDiscovery(id);
       db.removeSession(id);
       sessionAlerts.delete(id);
+      sessionDeliveries.delete(id);
+      runtimeOptions.delete(id);
       changed();
     },
     'terminal:attach': id => terminals.attach(id),
@@ -716,7 +729,11 @@ async function boot() {
       const absolute = await Promise.all(paths.map(path => files.resolve({ projectId, path })));
       await copyClipboardFiles(clipboard, ClipboardItem, absolute);
     },
-    'terminal:stop': id => { terminals.stop(id); changed(); },
+    'terminal:stop': id => {
+      runtimeOptions.get(id)?.files?.cancel();
+      terminals.stop(id);
+      changed();
+    },
     'memory:list': id => memory.legacyList(id ? db.project(id).path : undefined),
     'memory:save': input => memory.legacySave(input.projectId ? db.project(input.projectId).path : undefined, input),
     'memory:remove': id => memory.legacyRemove(id),
@@ -816,7 +833,9 @@ async function boot() {
     if (!trusted(event)) return;
     const alert = sessionAlerts.get(id);
     const waiting = alert?.managed && ['approval', 'input', 'auth'].includes(alert.reason);
-    if (submit === true && data === '\r') runtimeOptions.get(id)?.files?.start();
+    const files = runtimeOptions.get(id)?.files;
+    if (data === '\x03') files?.cancel();
+    else if (submit === true && data === '\r' && files && terminals.isWritable(id)) files.start();
     if (alert && !waiting && typeof data === 'string' && (/[\r\n]$/.test(data) && !data.includes('\x1b') || data === '\x03')) {
       recordAlert(id, 'clear');
     }

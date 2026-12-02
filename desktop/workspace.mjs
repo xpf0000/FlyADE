@@ -39,11 +39,11 @@ export function validNativeId(id) {
 }
 
 const projectFields = 'id, path, name, description, version, kind, updated_at AS updatedAt';
-const sessionFields = 'id, project_id AS projectId, agent, title, cwd, native_id AS nativeId, attention, exit_code AS exitCode, created_at AS createdAt, opened_at AS openedAt, ended_at AS endedAt, user_stopped AS userStopped, delivery';
+const sessionFields = 'id, project_id AS projectId, agent, title, cwd, native_id AS nativeId, attention, exit_code AS exitCode, created_at AS createdAt, opened_at AS openedAt, ended_at AS endedAt, user_stopped AS userStopped';
 const noteFields = 'id, project_id AS projectId, scope, title, body, pinned, updated_at AS updatedAt';
 
 function sessionData(row) {
-  return row && { ...row, attention: Boolean(row.attention), userStopped: Boolean(row.userStopped), delivery: JSON.parse(row.delivery) };
+  return row && { ...row, attention: Boolean(row.attention), userStopped: Boolean(row.userStopped) };
 }
 
 function noteData(row) {
@@ -185,10 +185,6 @@ export class Workspace {
 
   removeSession(id) {
     this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id);
-  }
-
-  saveSessionDelivery(id, delivery) {
-    return this.db.prepare('UPDATE sessions SET delivery = ? WHERE id = ?').run(JSON.stringify(delivery), id).changes > 0;
   }
 
   notes(projectId = null) {

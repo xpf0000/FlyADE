@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { ArrowLeft, Bell, Camera, ClipboardPaste, Columns2, FileInput, LoaderCircle, Square, Terminal as TerminalIcon } from 'lucide-react';
+import { ArrowLeft, Bell, Camera, ClipboardPaste, Columns2, FileInput, FolderOpen, LoaderCircle, Square, Terminal as TerminalIcon } from 'lucide-react';
 import { terminalDraftText, terminalPathText } from './terminal-input.mjs';
 import { activateWebgl, terminalFont } from './terminal-renderer.mjs';
 import { codexTerminalOutput, codexTerminalTheme } from './codex-terminal-colors.mjs';
@@ -56,7 +56,7 @@ function hasFilePaths(transfer) {
   return transfer?.types.includes('Files') || transfer?.types.includes(projectFileType);
 }
 
-function TerminalPane({ item, position, active, label, select, attention, markAttention, stop, draft, onDraftApplied, capture, capturing, notice, theme }) {
+function TerminalPane({ item, position, active, label, select, session, sessionAction, stop, draft, onDraftApplied, capture, capturing, notice, theme }) {
   const { id } = item;
   const api = window.flycode;
   const element = useRef(null);
@@ -317,6 +317,9 @@ function TerminalPane({ item, position, active, label, select, attention, markAt
   const result = item.stopping ? t("正在结束") : item.installation
     ? t(item.installation.error && item.installation.status === 'failed' ? '安装失败' : installResults[item.installation.status], item.exitCode ?? t('未知'))
     : item.running ? t("已连接") : item.userStopped ? t("已结束") : t("已退出 · {0}", item.exitCode ?? t('未知'));
+  const attention = session?.attention;
+  const deliveryCount = session?.delivery?.paths.length ?? 0;
+  const deliveryLabel = t('查看交付文件（{0}）', deliveryCount);
   return <section className="terminal-pane" data-position={position} inert={!visible}>
     <div className="terminal-pane-header">
       <TerminalIcon size={15} /><strong title={item.cwd ? `${label}\n${item.cwd}` : label}>{label}</strong>
@@ -333,8 +336,12 @@ function TerminalPane({ item, position, active, label, select, attention, markAt
           title={capturing ? t("正在选择截图区域，Esc 取消") : t("选择区域并插入截图路径")} aria-label={t("截图到终端")}>
           {capturing === id ? <LoaderCircle size={14} className="terminal-capture-spinner" /> : <Camera size={14} />}<span>{t("截图")}</span>
         </button>}
+        {deliveryCount > 0 && <button type="button" className="stop-button terminal-delivery"
+          title={deliveryLabel} aria-label={deliveryLabel} onClick={() => sessionAction('delivery', session)}>
+          <FolderOpen size={14} /><span>{t('交付文件')}</span>
+        </button>}
         {item.agent !== 'shell' && <button type="button" className="stop-button terminal-bell" aria-pressed={attention || false}
-          title={attention ? t("取消等我") : t("标为等我")} aria-label={attention ? t("取消等我") : t("标为等我")} onClick={() => markAttention(item)}>
+          title={attention ? t("取消等我") : t("标为等我")} aria-label={attention ? t("取消等我") : t("标为等我")} onClick={() => { if (session) sessionAction('attention', session); }}>
           <Bell size={13} />
         </button>}
         {canInput && <button type="button" className="stop-button terminal-stop" onClick={() => stop(item)} title={t("结束终端")} aria-label={t("结束")}>
@@ -354,7 +361,7 @@ function TerminalPane({ item, position, active, label, select, attention, markAt
 }
 
 export function TerminalDeck({
-  terminal, other, firstPaneId, variants, labelFor, choose, setSplit, back, stop, attentionFor, markAttention, theme,
+  terminal, other, firstPaneId, variants, labelFor, choose, setSplit, back, stop, sessionFor, sessionAction, theme,
   draftFor = () => null, onDraftApplied = () => {}, notice = () => {},
 }) {
   const captureLock = useRef(false);
@@ -396,7 +403,7 @@ export function TerminalDeck({
       {variants.map(item =>
         <TerminalPane key={`${item.id}:${item.startedAt}`} item={item} active={item.id === primaryId} label={labelFor(item)} select={() => choose(item)}
           position={item.id === firstId ? 1 : item.id === secondId ? 2 : 0}
-          attention={attentionFor(item.id)} markAttention={markAttention} stop={stop} draft={draftFor(item.id)}
+          session={sessionFor(item.id)} sessionAction={sessionAction} stop={stop} draft={draftFor(item.id)}
           onDraftApplied={onDraftApplied} capture={capture} capturing={capturing} notice={notice} theme={theme} />)}
     </div>
     <div className="terminal-foot">

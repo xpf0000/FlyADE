@@ -254,7 +254,7 @@ function ProjectHome({ project, agents, sessions, terminals, launch, shell, edit
   </div>;
 }
 
-function Inspector({ project, notes, mode, setMode, scope, changeScope, attention, attentionSound, toggleAttentionSound, addNote, editNote, preview, open, showFiles, close }) {
+function Inspector({ project, notes, mode, setMode, scope, changeScope, attention, attentionSound, toggleAttentionSound, addNote, editNote, preview, open, close }) {
   const list = notes[scope] ?? [];
   return <aside className="inspector" aria-label={t("工作台侧栏")}>
     <div className="inspector-tabs">
@@ -286,14 +286,9 @@ function Inspector({ project, notes, mode, setMode, scope, changeScope, attentio
           {attentionSound ? <Volume2 size={16} /> : <VolumeX size={16} />}
         </IconButton>
       </div>
-      {attention.length ? <div className="attention-list">{attention.map(item => <div className="attention-item" key={item.id}>
-        <button type="button" onClick={() => open(item)}>
-          <i className="status-dot orange" /><span><strong className="truncate">{item.title}</strong><small>{item.projectName} · {t(item.reason)}</small></span><ArrowRight size={15} />
-        </button>
-        {item.alert?.hasDelivery && item.delivery && <button type="button" className="attention-files" onClick={() => showFiles(item)}>
-          <FolderOpen size={15} />{t('查看交付文件（{0}）', item.delivery.paths.length)}
-        </button>}
-      </div>)}</div> : <div className="empty-memory"><p>{t("目前没有待处理会话")}</p><small>{t("支持的 Agent 会自动报告审批、回复和本轮完成等动态。你也可以手动标为等我。")}</small></div>}
+      {attention.length ? <div className="attention-list">{attention.map(item => <button type="button" key={item.id} onClick={() => open(item)}>
+        <i className="status-dot orange" /><span><strong className="truncate">{item.title}</strong><small>{item.projectName} · {t(item.reason)}</small></span><ArrowRight size={15} />
+      </button>)}</div> : <div className="empty-memory"><p>{t("目前没有待处理会话")}</p><small>{t("支持的 Agent 会自动报告审批、回复和本轮完成等动态。你也可以手动标为等我。")}</small></div>}
     </div>}
   </aside>;
 }
@@ -750,7 +745,7 @@ function App({ initialSettings }) {
     notes, selection: contextSelection, toggle: toggleContextItem,
   } : null;
   const fileLocation = fileLocations.get(filesScope);
-  const worktreeFiles = filesScope === 'project' && fileReveal?.projectId === activeId ? fileReveal.worktreeFiles : null;
+  const worktreeFiles = filesScope === 'project' && fileReveal && fileReveal.projectId === activeId ? fileReveal.worktreeFiles : null;
   const filesRoot = fileLocation ? { id: filesScope, name: t(fileLocation.rootLabel ?? fileLocation.label) }
     : worktreeFiles && project ? { ...worktreeFiles, name: t('{0} · Worktree', project.name) } : project;
 
@@ -800,15 +795,15 @@ function App({ initialSettings }) {
             draftFor={id => drafts[id]}
             onDraftApplied={id => run(() => api.draftApplied(id))}
             notice={showNotice}
-            attentionFor={id => data.sessions.find(session => session.id === id)?.attention}
-            markAttention={item => { const session = data.sessions.find(entry => entry.id === item.id); if (session) action('attention', session); }} /></Suspense>}
+            sessionFor={id => data.sessions.find(session => session.id === id)}
+            sessionAction={action} /></Suspense>}
         </FilesWorkbench>
       </main>
       <div className={panel ? 'inspector-wrap panel-open' : 'inspector-wrap'}>
         <Inspector project={project} notes={notes} mode={mode} setMode={setMode} scope={scope} changeScope={changeScope}
           attention={attention} attentionSound={settings.attentionSound} toggleAttentionSound={() => run(() => saveSettings({ attentionSound: !settings.attentionSound }))}
           addNote={() => setModal({ kind: 'note', scope })} editNote={note => setModal({ kind: 'note', scope, note })}
-          preview={() => setModal({ kind: 'preview' })} open={onAttention} showFiles={session => action('delivery', session)} close={() => showPanel(false)} />
+          preview={() => setModal({ kind: 'preview' })} open={onAttention} close={() => showPanel(false)} />
       </div>
     </div>
     <footer className="app-footer">

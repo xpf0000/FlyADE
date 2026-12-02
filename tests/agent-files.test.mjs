@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { resolveAgentFile, trackAgentFiles } from '../desktop/agent-files.mjs';
 
 test('detects new and changed files per turn without counting existing files or dependency caches', async t => {
@@ -25,6 +26,30 @@ test('detects new and changed files per turn without counting existing files or 
   tracker.start();
   await writeFile(join(root, 'output', '交付报告.pdf'), 'revised report');
   assert.deepEqual(await tracker.finish(), ['output/交付报告.pdf']);
+});
+
+test('ignores access-time changes while reporting edits and files renamed with an old modification time', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'flycode-agent-file-access-'));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const tracker = trackAgentFiles(root);
+  t.after(() => tracker.cancel());
+  const docs = join(root, 'docs');
+  await mkdir(docs);
+  const reference = join(docs, 'reference.md');
+  const edited = join(docs, 'edited.md');
+  const original = join(root, 'original.md');
+  const old = new Date('2020-01-01T00:00:00Z');
+  for (const path of [reference, edited, original]) {
+    await writeFile(path, 'existing content');
+    await utimes(path, old, old);
+  }
+  tracker.start();
+  await readFile(reference);
+  // Make the access-time update deterministic on filesystems without automatic access timestamps.
+  await utimes(reference, new Date(), old);
+  await writeFile(edited, 'new content');
+  await rename(original, join(root, 'renamed.md'));
+  assert.deepEqual(new Set(await tracker.finish()), new Set(['docs/edited.md', 'renamed.md']));
 });
 
 test('reveals only recorded regular files inside the original workspace, including a worktree', async t => {
@@ -82,4 +107,34 @@ test('retains every file reported during a turn with more than 50 changes', asyn
   const paths = Array.from({ length: 64 }, (_, index) => `reports/report-${index}.md`);
   await Promise.all(paths.map(path => writeFile(join(root, path), 'delivery')));
   assert.deepEqual(new Set(await tracker.finish()), new Set(paths));
+});
+
+test('a new turn cuts off the previous watcher before the next turn writes files', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'flycode-agent-turn-boundary-'));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const tracker = trackAgentFiles(root);
+  t.after(() => tracker.cancel());
+
+  tracker.start();
+  await writeFile(join(root, 'first.md'), 'first turn');
+  await delay(80);
+  const first = tracker.finish();
+  tracker.start();
+  await writeFile(join(root, 'second.md'), 'second turn');
+  assert.deepEqual(await first, ['first.md']);
+  assert.deepEqual(await tracker.finish(), ['second.md']);
+});
+
+test('cancelling a turn discards its changes and allows a clean restart', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'flycode-agent-turn-cancel-'));
+  t.after(() => rm(root, { force: true, recursive: true }));
+  const tracker = trackAgentFiles(root);
+  t.after(() => tracker.cancel());
+  tracker.start();
+  await writeFile(join(root, 'cancelled.md'), 'partial work');
+  tracker.cancel();
+  assert.deepEqual(await tracker.finish(), []);
+  tracker.start();
+  await writeFile(join(root, 'new.md'), 'second turn');
+  assert.deepEqual(await tracker.finish(), ['new.md']);
 });

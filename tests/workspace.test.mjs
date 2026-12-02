@@ -44,7 +44,7 @@ test('projects, notes and native session metadata survive reopening', () => {
     const session = db.createSession(project.id, 'codex', '我的任务');
     db.updateSession(session.id, { nativeId: '12345678-1234-4234-8234-123456789abc', attention: 1, userStopped: true });
     const delivery = { cwd: project.path, completedAt: Date.now(), paths: ['docs/report.md'] };
-    assert.equal(db.saveSessionDelivery(session.id, delivery), true);
+    db.db.prepare('UPDATE sessions SET delivery = ? WHERE id = ?').run(JSON.stringify(delivery), session.id);
     db.close();
 
     db = new Workspace(file);
@@ -64,7 +64,7 @@ test('projects, notes and native session metadata survive reopening', () => {
     assert.equal(db.session(session.id).attention, true);
     assert.equal(db.session(session.id).userStopped, true);
     assert.equal(db.session(session.id).nativeId, '12345678-1234-4234-8234-123456789abc');
-    assert.deepEqual(db.session(session.id).delivery, delivery);
+    assert.equal(db.session(session.id).delivery, undefined, 'Legacy deliveries must not be restored');
   } finally {
     db?.close();
     rmSync(dir, { force: true, recursive: true, maxRetries: 3 });

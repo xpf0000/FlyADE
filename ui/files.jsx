@@ -77,7 +77,8 @@ function FileActionDialog({ dialog, rootLabel, dirtyCount, close, submit }) {
   const title = create ? (dialog.type === 'directory' ? t("新建文件夹") : t("新建文件"))
     : rename ? t("重命名") : trash ? t("移到废纸篓") : reload ? t("重新读取文件") : t("关闭文件");
   const note = create ? t("位置：{0}", dialog.parent || rootLabel)
-    : trash ? t("「{0}」将移到系统废纸篓。", nameOf(dialog.path)) : t("文件：{0}", dialog.path);
+    : trash && dialog.paths.length > 1 ? t('选中的 {0} 项将移到系统废纸篓。', dialog.paths.length)
+    : trash ? t("「{0}」将移到系统废纸篓。", nameOf(dialog.paths[0])) : t("文件：{0}", dialog.path);
   const confirm = trash ? t("移到废纸篓") : needsName ? (create ? t("创建") : t("重命名")) : t("放弃修改");
   return <Modal title={title} subtitle={note} close={() => { if (!busy) close(); }}>
     <form className="modal-form" onSubmit={async event => {
@@ -306,9 +307,13 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
     setSelected(entry.path);
   }
 
-  function selectedPaths(entry) {
-    const paths = marked?.has(entry.path) ? visible.filter(item => marked.has(item.path) && transferable(item)).map(item => item.path) : [entry.path];
+  function selectedPaths(entry, eligible = transferable) {
+    const paths = marked?.has(entry.path) ? visible.filter(item => marked.has(item.path) && eligible(item)).map(item => item.path) : [entry.path];
     return paths.filter(path => !paths.some(other => other !== path && inPath(path, other)));
+  }
+
+  function confirmTrash(entry) {
+    setDialog({ kind: 'trash', path: entry.path, paths: selectedPaths(entry, item => Boolean(item.path)) });
   }
 
   function selectRow(event, entry) {
@@ -437,10 +442,11 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
       if (!inPath(path, from)) return [path];
       return to ? [`${to}${path.slice(from.length)}`] : [];
     })));
-    if (clipboard?.projectId === projectId && clipboard.paths.some(path => inPath(path, from))) {
-      const paths = clipboard.paths.flatMap(path => !inPath(path, from) ? [path] : to ? [`${to}${path.slice(from.length)}`] : []);
-      setClipboard(paths.length ? { ...clipboard, paths } : null);
-    }
+    setClipboard(previous => {
+      if (!previous || previous.projectId !== projectId || !previous.paths.some(path => inPath(path, from))) return previous;
+      const paths = previous.paths.flatMap(path => !inPath(path, from) ? [path] : to ? [`${to}${path.slice(from.length)}`] : []);
+      return paths.length ? { ...previous, paths } : null;
+    });
   }
 
   function checkSaving(path) {
@@ -640,11 +646,23 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
       selectOne(result.path);
       report(t("已重命名为 {0}", name));
     } else if (dialog.kind === 'trash') {
-      checkSaving(dialog.path);
-      await api.trash({ ...input(dialog.path), confirmed: true });
-      moveDocuments(dialog.path, null);
-      selectOne(parentOf(dialog.path));
-      report(t("已移到废纸篓：{0}", nameOf(dialog.path)));
+      const { paths } = dialog;
+      for (const path of paths) checkSaving(path);
+      const failures = [];
+      for (const path of paths) {
+        try {
+          checkSaving(path);
+          await api.trash({ ...input(path), confirmed: true });
+          moveDocuments(path, null);
+        } catch (reason) {
+          if (paths.length === 1) throw reason;
+          failures.push(`${path} (${reason.message})`);
+        }
+      }
+      const focusedPath = paths.find(path => inPath(dialog.path, path)) ?? paths[0];
+      selectOne(parentOf(focusedPath));
+      if (failures.length) report(t('已移到废纸篓 {0} 项，以下项目处理失败：{1}', paths.length - failures.length, failures.join(' · ')), true);
+      else report(paths.length === 1 ? t("已移到废纸篓：{0}", nameOf(paths[0])) : t('已将 {0} 项移到废纸篓', paths.length));
     } else if (dialog.kind === 'reload') {
       checkSaving(dialog.path);
       await readFile(dialog.path);
@@ -675,7 +693,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
     if (transferable(entry)) list.push({ label: t(revealLabel), icon: FolderOpen, run: () => run(() => api.reveal(input(entry.path))) });
     if (entry.path) list.push(
       { label: t("重命名"), icon: Pencil, run: () => setDialog({ kind: 'rename', path: entry.path, type: entry.kind }) },
-      { label: t("移到废纸篓…"), icon: Trash2, danger: true, run: () => setDialog({ kind: 'trash', path: entry.path }) },
+      { label: t("移到废纸篓…"), icon: Trash2, danger: true, run: () => confirmTrash(entry) },
     );
     return list;
   }
@@ -698,7 +716,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
       event.preventDefault();
       void run(() => copyInto({ projectId, paths: selectedPaths(selection) }, parentOf(selection.path)));
     } else if ((event.key === 'Delete' || (event.metaKey && event.key === 'Backspace')) && selection.path) {
-      event.preventDefault(); setDialog({ kind: 'trash', path: selection.path });
+      event.preventDefault(); confirmTrash(selection);
     } else if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
       showMenu(event, selection, true);
     } else if (event.key === 'ArrowDown') navigate = visible[index + 1];
@@ -846,7 +864,8 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
         </div>
     </section>}
     {menu && open && available && <FileMenu {...menu} actions={menuItems(menu.entry)} close={closeMenu} restoreFocus={() => tree.current?.focus()} />}
-    {dialog && open && (available || dialog.kind === 'close') && <FileActionDialog dialog={dialog} rootLabel={rootLabel} dirtyCount={[...docs].filter(([path, doc]) => inPath(path, dialog.path) && isDirty(doc)).length}
+    {dialog && open && (available || dialog.kind === 'close') && <FileActionDialog dialog={dialog} rootLabel={rootLabel} dirtyCount={dialog.kind === 'trash'
+      ? [...docs].filter(([path, doc]) => isDirty(doc) && dialog.paths.some(item => inPath(path, item))).length : 0}
       close={() => setDialog(null)} submit={handleDialog} />}
     {copyPrompt && open && available && <CopyPrompt prompt={copyPrompt} />}
   </>;
