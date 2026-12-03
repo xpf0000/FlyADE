@@ -199,6 +199,43 @@ try {
   await page.getByLabel('项目说明').fill('这里负责咖啡菜单。');
   await page.getByRole('button', { name: '保存项目' }).click();
   await page.getByRole('heading', { name: '咖啡工坊', exact: true }).waitFor();
+  const previewPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=', 'base64');
+  const logoUrl = 'https://markdown-preview.example/logo.png';
+  await page.route(logoUrl, route => route.fulfill({ contentType: 'image/png', body: previewPng }));
+  await writeFile(join(projectDir, 'preview image.png'), previewPng);
+  await writeFile(join(projectDir, 'preview.md'), [
+    '# 预览验证', '**正文**', '', 'FlyEnv 表情 :rocket:', '', '| 列名 |', '| --- |', '| 示例 |', '',
+    `<div align="center" onclick="void 0"><h2>HTML 小标题</h2><img src="${logoUrl}" alt="远程图片"></div>`, '',
+    '![本地图片](./preview%20image.png)', '',
+  ].join('\n'));
+  await page.getByRole('button', { name: '项目文件', exact: true }).click();
+  await page.getByRole('treeitem', { name: 'preview.md', exact: true }).click();
+  const markdownModes = page.getByRole('group', { name: 'Markdown 查看模式' });
+  const markdownSource = markdownModes.getByRole('button', { name: '源码', exact: true });
+  const markdownEditor = page.locator('.files-monaco');
+  const markdownPreview = page.locator('article.files-markdown-preview');
+  await markdownSource.waitFor();
+  assert.equal(await markdownSource.getAttribute('aria-pressed'), 'true');
+  await markdownEditor.waitFor();
+  await markdownModes.getByRole('button', { name: '分栏', exact: true }).click();
+  await markdownPreview.getByRole('heading', { name: '预览验证', exact: true }).waitFor();
+  assert.equal(await markdownEditor.isVisible(), true);
+  assert.equal(await markdownPreview.locator('strong').textContent(), '正文');
+  await markdownPreview.getByText('FlyEnv 表情 🚀', { exact: true }).waitFor({ timeout: 6000 });
+  await markdownPreview.getByRole('cell', { name: '示例', exact: true }).waitFor();
+  await markdownPreview.getByRole('heading', { name: 'HTML 小标题', exact: true }).waitFor({ timeout: 6000 });
+  assert.equal(await markdownPreview.locator('[align="center"]').getAttribute('onclick'), null);
+  await page.waitForFunction(() => ['远程图片', '本地图片'].every(alt =>
+    document.querySelector(`.files-markdown-preview img[alt="${alt}"]`)?.naturalWidth === 1));
+  await markdownModes.getByRole('button', { name: '预览', exact: true }).click();
+  await markdownEditor.waitFor({ state: 'hidden' });
+  assert.equal(await markdownPreview.isVisible(), true);
+  await markdownSource.click();
+  await markdownEditor.waitFor();
+  await markdownPreview.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: '关闭 preview.md', exact: true }).click();
+  await page.getByRole('button', { name: '关闭文件栏', exact: true }).click();
+  await page.unroute(logoUrl);
   if (windows) {
     const putClipboard = paths => app.evaluate(({ clipboard }, paths) => {
       const { pathToFileURL } = process.getBuiltinModule('node:url');
@@ -382,6 +419,68 @@ try {
   await gpuCanvas.waitFor({ state: 'detached' });
   await page.locator('.xterm-rows').getByText('WORKBENCH_OK', { exact: true }).waitFor();
   await page.locator('.xterm-rows').getByText(windows ? /^项目$/ : /^UTF-8$/i).waitFor({ timeout: 3500 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const editorPane = page.locator('.terminal-pane[data-position="1"]');
+  const terminalBounds = () => editorPane.locator('.xterm-host').boundingBox();
+  const initialBounds = await terminalBounds();
+  assert.ok(initialBounds);
+  await editorPane.evaluate(pane => {
+    pane.dataset.editorTransitions = '0';
+    pane.addEventListener('transitionrun', event => {
+      if (event.target.classList.contains('terminal-input-editor') && event.propertyName === 'opacity') {
+        pane.dataset.editorTransitions = String(Number(pane.dataset.editorTransitions) + 1);
+      }
+    });
+  });
+  await page.getByRole('button', { name: '输入框', exact: true }).click({ timeout: 6000 });
+  const editor = page.getByRole('textbox', { name: '终端输入' });
+  assert.deepEqual(await terminalBounds(), initialBounds);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.terminal-input-editor')).opacity === '1');
+  assert.equal(await editor.evaluate(element => element === document.activeElement), true);
+  await editor.fill('0123456789');
+  const selection = () => editor.evaluate(element => element.value.slice(element.selectionStart, element.selectionEnd));
+  await editor.press('ControlOrMeta+a');
+  assert.equal(await selection(), '0123456789');
+  await editor.press('ArrowLeft');
+  const drag = await editor.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const canvas = document.createElement('canvas').getContext('2d');
+    canvas.font = `${style.fontSize} ${style.fontFamily}`;
+    return {
+      x: bounds.left + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth),
+      y: bounds.top + parseFloat(style.paddingTop) + parseFloat(style.borderTopWidth) + parseFloat(style.fontSize) / 2,
+      width: canvas.measureText('0').width,
+    };
+  });
+  await page.mouse.move(drag.x + drag.width * 2, drag.y);
+  await page.mouse.down();
+  await page.mouse.move(drag.x + drag.width * 6, drag.y, { steps: 6 });
+  await page.mouse.up();
+  assert.equal(await selection(), '2345');
+  await page.getByRole('button', { name: '清空输入', exact: true }).click();
+  assert.equal(await editor.inputValue(), '');
+  assert.equal(await editor.evaluate(element => element === document.activeElement), true);
+  await editor.press('Enter');
+  assert.equal(await editor.inputValue(), '\n');
+  await editor.fill(windows ? "Write-Output ('EDITOR_' + 'SUBMITTED')" : "printf '%s%s\\n' EDITOR_ SUBMITTED");
+  await page.getByRole('button', { name: '插入终端', exact: true }).click();
+  await editorPane.locator('.terminal-input-editor').waitFor({ state: 'hidden' });
+  assert.deepEqual(await terminalBounds(), initialBounds);
+  assert.equal(await editorPane.getAttribute('data-editor-transitions'), '2');
+  const terminalRows = page.locator('.xterm-rows');
+  await terminalRows.getByText(/EDITOR_.*SUBMITTED/).waitFor();
+  assert.equal(await terminalRows.getByText('EDITOR_SUBMITTED', { exact: true }).count(), 0);
+  await page.keyboard.press('Enter');
+  await terminalRows.getByText('EDITOR_SUBMITTED', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '输入框', exact: true }).click();
+  const sendInput = page.getByRole('button', { name: '发送', exact: true });
+  await sendInput.waitFor({ timeout: 6000 });
+  assert.equal(await sendInput.isDisabled(), true);
+  await editor.fill(windows ? "Write-Output ('EDITOR_' + 'SENT')" : "printf '%s%s\\n' EDITOR_ SENT");
+  await sendInput.click();
+  await terminalRows.getByText('EDITOR_SENT', { exact: true }).waitFor();
+  await editorPane.locator('.terminal-input-editor').waitFor({ state: 'hidden' });
   if (windows) {
     const ttyOutput = () => page.evaluate(async id =>
       (await window.flyade.attach(id)).chunks.map(chunk => chunk.data).join(''), id);
@@ -621,16 +720,19 @@ try {
       syncBuiltinESMExports();
     }, { folder: base, commands: ['claude', ...addedAgents.map(([, command]) => command)] });
     const liveRail = page.locator('.running-list');
-    const launchFixture = async (title, worktree = false) => {
-      const id = await page.evaluate(input => window.flyade.start(input),
-        { projectId: snapshot.projects[0].id, title, agent: 'claude', worktree });
-      await liveRail.getByRole('button', { name: `${title} · 咖啡工坊` }).click();
+    const waitForFixture = async (title, id) => {
       await page.locator('.terminal-pane-header').getByText(`${title} · 咖啡工坊`, { exact: true }).waitFor();
       const until = Date.now() + 8000;
       while (!await page.evaluate(async id => (await window.flyade.attach(id))?.chunks.map(chunk => chunk.data).join('').includes('AGENT_FIXTURE_READY'), id)) {
         if (Date.now() >= until) throw new Error('Agent fixture did not start');
         await delay(100);
       }
+    };
+    const launchFixture = async (title, worktree = false) => {
+      const id = await page.evaluate(input => window.flyade.start(input),
+        { projectId: snapshot.projects[0].id, title, agent: 'claude', worktree });
+      await liveRail.getByRole('button', { name: `${title} · 咖啡工坊` }).click();
+      await waitForFixture(title, id);
       return id;
     };
     await openShell();
@@ -649,7 +751,24 @@ try {
     }
 
     const first = await launchFixture('并行测试一');
-    const second = await launchFixture('并行测试二');
+    await backToProject();
+    await page.getByRole('button', { name: /启动会话/ }).click();
+    const parallelLaunch = page.getByRole('dialog', { name: '启动 Agent' });
+    await parallelLaunch.waitFor({ timeout: 6000 });
+    const worktreeOption = parallelLaunch.getByRole('checkbox', { name: '新建 Git worktree' });
+    assert.equal(await worktreeOption.isChecked(), true);
+    assert.equal(await worktreeOption.isDisabled(), true);
+    await parallelLaunch.getByRole('radio', { name: /Claude Code/ }).check();
+    const secondTitle = '并行测试二';
+    await parallelLaunch.getByLabel(/会话名称/).fill(secondTitle);
+    await parallelLaunch.getByRole('button', { name: '启动会话', exact: true }).click();
+    await parallelLaunch.waitFor({ state: 'detached' });
+    const second = await page.evaluate(async title => {
+      const state = await window.flyade.workspace();
+      return state.sessions.find(item => item.title === title)?.id;
+    }, secondTitle);
+    assert.ok(second);
+    await waitForFixture(secondTitle, second);
     const parallel = await page.evaluate(async ids => {
       const state = await window.flyade.workspace();
       return state.sessions.filter(item => ids.includes(item.id) && state.terminals.some(terminal => terminal.id === item.id && terminal.running));

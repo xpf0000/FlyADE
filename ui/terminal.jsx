@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { ArrowLeft, Bell, Camera, ClipboardPaste, Columns2, FileInput, FolderOpen, LoaderCircle, Square, Terminal as TerminalIcon } from 'lucide-react';
+import { ArrowLeft, Bell, Camera, ClipboardPaste, Columns2, FileInput, FolderOpen, Keyboard, LoaderCircle, Send, Square, Terminal as TerminalIcon } from 'lucide-react';
 import { terminalDraftText, terminalPathText } from './terminal-input.mjs';
 import { activateWebgl, terminalFont } from './terminal-renderer.mjs';
 import { codexTerminalOutput, codexTerminalTheme } from './codex-terminal-colors.mjs';
@@ -18,6 +18,8 @@ const platform = navigator.platform.startsWith('Win') ? 'win32' : undefined;
 const mac = navigator.platform.startsWith('Mac');
 // ConPTY's Win32 input sequence carries the virtual key, scan code and Ctrl modifier.
 const windowsCtrlJ = '\x1b[74;36;10;1;8;1_';
+// Windows Codex can treat Enter as part of a paste burst for 120 ms after input.
+const windowsCodexPasteDelay = 180;
 const installResults = {
   running: '正在安装…', checking: '正在刷新 PATH 并检测…', success: '安装完成，已检测到 CLI',
   failed: '安装失败 · 退出码 {0}', cancelled: '安装已取消', undetected: '安装命令已完成，CLI 检测未通过',
@@ -60,6 +62,8 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
   const { id } = item;
   const api = window.flyade;
   const element = useRef(null);
+  const editor = useRef(null);
+  const submitTimer = useRef(null);
   const terminal = useRef(null);
   const fitCurrent = useRef(null);
   const available = useRef(false);
@@ -71,6 +75,8 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
   const [opened, setOpened] = useState(visible);
   const [ready, setReady] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [inputOpen, setInputOpen] = useState(false);
+  const [inputText, setInputText] = useState('');
   const canInput = item.running && !item.stopping;
   const interactive = visible && canInput && ready;
   useLayoutEffect(() => {
@@ -142,6 +148,7 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
     });
     let submitKey = false;
     const keyInput = term.onKey(({ key, domEvent }) => {
+      clearTimeout(submitTimer.current);
       submitKey = key === '\r' && domEvent.key === 'Enter' && !domEvent.isComposing
         && !domEvent.shiftKey && !domEvent.ctrlKey && !domEvent.altKey && !domEvent.metaKey;
     });
@@ -217,6 +224,7 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
     }).catch(() => { if (!disposed) term.writeln(t("无法连接终端，请返回工作台重试。")); });
     return () => {
       disposed = true;
+      clearTimeout(submitTimer.current);
       terminal.current = null;
       fitCurrent.current = null;
       detach();
@@ -237,12 +245,19 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
     if (isVisible.current && !document.querySelector('dialog[open]')) terminal.current?.focus();
   }
 
-  useEffect(() => { if (active && ready) focus(); }, [active, ready]);
+  useEffect(() => {
+    if (active && ready && document.activeElement !== editor.current) focus();
+  }, [active, ready]);
+
+  useEffect(() => {
+    if (inputOpen && interactive) editor.current?.focus();
+  }, [inputOpen, interactive]);
 
   function paste(text) {
     if (!terminal.current || !available.current) return false;
     if (text.length > 500_000) throw new Error(t("插入的内容过长，请分批粘贴。"));
     if (!text) return false;
+    clearTimeout(submitTimer.current);
     terminal.current.paste(text);
     focus();
     return true;
@@ -301,12 +316,33 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
     }
   }
 
+  function pasteEditedText(text) {
+    const bracketed = Boolean(terminal.current?.modes.bracketedPasteMode);
+    if (!paste(terminalDraftText(text, bracketed))) return false;
+    if (!bracketed && /[\r\n]/.test(text)) notice(t("已插入终端，换行已转换为空格。"));
+    return true;
+  }
+
   function insertDraft() {
     try {
-      const bracketed = Boolean(terminal.current?.modes.bracketedPasteMode);
-      if (paste(terminalDraftText(draft, bracketed))) {
-        onDraftApplied(id);
-        if (!bracketed && /[\r\n]/.test(draft)) notice(t("任务草稿已粘贴，换行已转换为空格。"));
+      if (pasteEditedText(draft)) onDraftApplied(id);
+    } catch (error) {
+      notice(error.message, true);
+    }
+  }
+
+  function insertInput(submit) {
+    try {
+      if (pasteEditedText(inputText)) {
+        if (submit) {
+          if (platform === 'win32' && codex) {
+            submitTimer.current = setTimeout(() => api.write(id, '\r', true), windowsCodexPasteDelay);
+          } else {
+            api.write(id, '\r', true);
+          }
+        }
+        setInputText('');
+        setInputOpen(false);
       }
     } catch (error) {
       notice(error.message, true);
@@ -327,6 +363,12 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
       {item.yolo && <span className="terminal-mode" title={t("YOLO 模式")}>YOLO</span>}
       <span className="terminal-result" data-install={Boolean(item.installation)} role={item.installation ? 'status' : undefined} title={item.installation ? result : undefined}>{result}</span>
       <div className="terminal-pane-actions">
+        {canInput && <button type="button" className="stop-button terminal-input-toggle" disabled={!interactive}
+          aria-expanded={inputOpen} aria-controls={`terminal-input-${id}`}
+          aria-label={t("输入框")} title={t("输入框")} onClick={() => {
+            if (inputOpen) focus();
+            setInputOpen(!inputOpen);
+          }}><Keyboard size={14} /><span>{t("输入框")}</span></button>}
         {canInput && draft && <button type="button" className="stop-button terminal-draft" onClick={insertDraft}
           disabled={!interactive} title={t("粘贴任务草稿")} aria-label={t("粘贴任务草稿")}>
           <ClipboardPaste size={14} /><span>{t("粘贴任务草稿")}</span>
@@ -357,6 +399,20 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
       <div className="xterm-host" aria-label={label} ref={element} />
       {interactive && dragging && <div className="terminal-drop-target"><FileInput size={19} />{t("放开以插入文件路径")}</div>}
     </div>
+    {canInput && <div className="terminal-input-editor" id={`terminal-input-${id}`} data-open={inputOpen} inert={!inputOpen}>
+      <textarea ref={editor} rows={2} value={inputText} aria-label={t("终端输入")} placeholder={t("编辑要插入终端的内容")}
+        spellCheck={false} onFocus={active ? undefined : select} onChange={event => setInputText(event.target.value)} />
+      <div className="terminal-input-actions">
+        <button type="button" className="stop-button" disabled={!inputText} onClick={() => {
+          setInputText('');
+          editor.current?.focus();
+        }}>{t("清空输入")}</button>
+        <button type="button" className="stop-button" disabled={!interactive || !inputText} onClick={() => insertInput(false)}>{t("插入终端")}</button>
+        <button type="button" className="stop-button" disabled={!interactive || !inputText.trim()} onClick={() => insertInput(true)}>
+          <Send size={13} />{t("发送")}
+        </button>
+      </div>
+    </div>}
   </section>;
 }
 

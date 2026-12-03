@@ -65,6 +65,8 @@ const server = createServer(async (request, response) => {
 
 let app;
 let page;
+const windows = process.platform === 'win32';
+const nativeAgents = windows ? ['codex'] : ['codex', 'claude'];
 const pathFor = cli => dirname(execFileSync('/usr/bin/which', [cli], { encoding: 'utf8' }).trim());
 const shell = join(base, 'fixture-shell');
 
@@ -74,8 +76,10 @@ async function open() {
     executablePath: process.env.FLYADE_TEST_EXECUTABLE,
     args: process.env.FLYADE_TEST_EXECUTABLE ? [] : ['.'],
     env: {
-      PATH: [pathFor('codex'), pathFor('claude'), dirname(process.execPath), '/usr/bin', '/bin', '/usr/local/bin'].join(':'),
-      HOME: home, LANG: 'en_US.UTF-8', SHELL: shell, TMPDIR: base,
+      ...(windows ? process.env : {
+        PATH: [...nativeAgents.map(pathFor), dirname(process.execPath), '/usr/bin', '/bin', '/usr/local/bin'].join(':'),
+        HOME: home, LANG: 'en_US.UTF-8', SHELL: shell, TMPDIR: base,
+      }),
       FLYADE_DATA_DIR: dataDir, CODEX_HOME: codexHome,
       ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`, ANTHROPIC_AUTH_TOKEN: 'loopback',
       ANTHROPIC_MODEL: 'claude-sonnet-4-5', CLAUDE_CONFIG_DIR: join(home, '.claude'),
@@ -87,8 +91,8 @@ async function open() {
   try {
     await eventually(async () => {
       status = (await page.evaluate(() => window.flyade?.workspace()))?.agents;
-      return ['codex', 'claude'].every(id => status?.some(agent => agent.id === id && agent.available));
-    });
+      return nativeAgents.every(id => status?.some(agent => agent.id === id && agent.available));
+    }, windows ? 25000 : 8000);
   } catch (error) {
     console.error('Native CLI detection:', status?.map(({ id, available, problem }) => ({ id, available, problem })));
     throw error;
@@ -141,13 +145,13 @@ name = "Loopback"
 base_url = "http://127.0.0.1:${port}/v1"
 wire_api = "responses"
 requires_openai_auth = false
-[projects."${project}"]
+[projects.${JSON.stringify(project)}]
 trust_level = "trusted"
 `);
   await open();
   const projectId = await page.evaluate(async path => (await window.flyade.openProject(path)).id, project);
   const sessions = {};
-  for (const agent of ['codex', 'claude']) {
+  for (const agent of nativeAgents) {
     try {
       sessions[agent] = await page.evaluate(({ projectId, agent }) => window.flyade.start({
         projectId, agent, title: agent, prompt: `FLYADE_${agent}_INITIAL`, includeContext: true,
@@ -168,6 +172,13 @@ trust_level = "trusted"
         if (stage === 'trust') await page.evaluate(id => window.flyade.write(id, '\r'), sessions[agent]);
       }
       await eventually(async () => (await terminal(sessions[agent])).includes(responseText), 20000);
+      if (agent === 'codex') {
+        const text = 'FLYADE_EDITOR_SEND abc 你好';
+        await page.getByRole('button', { name: '输入框', exact: true }).click();
+        await page.getByRole('textbox', { name: '终端输入' }).fill(text);
+        await page.getByRole('button', { name: '发送', exact: true }).click();
+        await eventually(() => requests.some(request => request.path.endsWith('/responses') && request.body.includes(text)));
+      }
       await eventually(() => page.evaluate(async id => (await window.flyade.workspace()).sessions.find(session => session.id === id)?.nativeId,
         sessions[agent]));
     } catch (error) {
@@ -183,11 +194,11 @@ trust_level = "trusted"
   }
   const codexSent = requests.find(request => request.path.endsWith('/responses') && request.body.includes('FLYADE_codex_INITIAL') && request.body.includes('当前项目'));
   assert.ok(codexSent, JSON.stringify(requests.map(({ path, body }) => [path, body.length, body.includes('FLYADE_codex_INITIAL'), body.includes('当前项目')])));
-  assert.ok(requests.some(request => request.path.endsWith('/messages') && request.body.includes('FLYADE_claude_INITIAL') && request.body.includes('当前项目')));
+  if (!windows) assert.ok(requests.some(request => request.path.endsWith('/messages') && request.body.includes('FLYADE_claude_INITIAL') && request.body.includes('当前项目')));
   await app.close();
   await open();
   const records = await page.evaluate(async () => (await window.flyade.workspace()).sessions);
-  assert.equal(records.length, 2);
+  assert.equal(records.length, nativeAgents.length);
   for (const { id, agent, nativeId } of records) {
     assert.match(nativeId, /^[0-9a-f-]{36}$/i);
     try {
@@ -204,7 +215,7 @@ trust_level = "trusted"
       await stop(id);
     }
   }
-  console.log('Both installed CLIs sent and rendered an initial turn, and resumed their own native history after FlyADE restarted. Model traffic was loopback only.');
+  console.log('Native CLI startup and resume passed. Codex sent the editor text to the loopback model.');
 } finally {
   await app?.close().catch(() => {});
   await new Promise(resolve => server.close(resolve));

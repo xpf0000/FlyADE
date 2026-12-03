@@ -77,6 +77,7 @@ async function boot() {
     desktopCapturer, screen, nativeImage, getWindowManager: flyenvWindowManager, getWindowBounds: flyenvWindowBounds,
     selectRegion: createCaptureSelector({ BrowserWindow, dialog, nativeImage, screen }),
   });
+  let markdownRenderer;
   const files = createProjectFiles({
     getProjectRoot: async id => {
       const scope = worktreeFileLocation(id);
@@ -704,6 +705,13 @@ async function boot() {
     'files:list': input => files.list(input),
     'files:read': input => files.read(input),
     'files:preview-image': input => files.previewImage(input),
+    'files:render-markdown': async text => {
+      if (typeof text !== 'string' || Buffer.byteLength(text) > 2 * 1024 * 1024) throw new Error(message('无法预览 Markdown。'));
+      markdownRenderer ??= import('./vendor/flyenv-markdown/markdown.mjs')
+        .then(({ createMarkdownRenderer }) => createMarkdownRenderer())
+        .catch(error => { markdownRenderer = undefined; throw error; });
+      return (await markdownRenderer).renderAsync(text);
+    },
     'files:save': input => files.save(input),
     'files:create': input => files.create(input),
     'files:rename': input => files.rename(input),

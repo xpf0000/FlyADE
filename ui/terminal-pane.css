@@ -1,7 +1,26 @@
-.terminal-pane { container-type: inline-size; }
+.terminal-pane { position: relative; container-type: inline-size; }
 .terminal-pane-header > svg, .terminal-pane-actions { flex-shrink: 0; }
 .terminal-pane-actions { display: flex; align-items: center; gap: 6px; }
 .terminal-pane-actions button { min-height: 25px; }
+.terminal-input-toggle[aria-expanded="true"] { background: var(--terminal-button-hover); }
+.terminal-input-editor {
+  position: absolute; z-index: 5; inset: auto 9px 9px;
+  display: grid; gap: 5px; min-width: 0; max-height: calc(100% - 56px); overflow: auto;
+  padding: 6px 9px; border: 1px solid var(--terminal-line); border-radius: 8px;
+  background: var(--terminal-chrome); box-shadow: 0 5px 18px #0003;
+  opacity: 0; transform: translateY(5px); visibility: hidden; pointer-events: none;
+  transition: opacity 160ms ease, transform 160ms ease, visibility 0s linear 160ms;
+}
+.terminal-input-editor[data-open="true"] {
+  opacity: 1; transform: none; visibility: visible; pointer-events: auto; transition-delay: 0s;
+}
+.terminal-input-editor textarea {
+  width: 100%; min-width: 0; padding: 5px 7px; resize: none; user-select: text;
+  border: 1px solid var(--terminal-button-line); border-radius: 5px;
+  background: var(--terminal); color: var(--terminal-text);
+  font: 13px/1.4 "JetBrains Mono", "FlyADE Terminal CJK", monospace;
+}
+.terminal-input-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; font-size: 11px; }
 .terminal-mode {
   flex: 0 0 auto;
   padding: 2px 4px;
@@ -13,7 +32,10 @@
 }
 .terminal-capture-spinner { animation: terminal-capture-spin 1s linear infinite; }
 @keyframes terminal-capture-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .terminal-capture-spinner { animation: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .terminal-capture-spinner { animation: none; }
+  .terminal-input-editor { transform: none; transition: none; }
+}
 .terminal-surface { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; }
 .terminal-drop-target {
   position: absolute;
@@ -31,7 +53,7 @@
   pointer-events: none;
 }
 @container (max-width: 370px) {
-  .terminal-capture > span, .terminal-delivery > span, .terminal-draft > span, .terminal-stop > span { display: none; }
+  .terminal-input-toggle > span, .terminal-capture > span, .terminal-delivery > span, .terminal-draft > span, .terminal-stop > span { display: none; }
 }
 @container (max-width: 260px) {
   .terminal-pane-header { padding-inline: 7px; gap: 5px; }

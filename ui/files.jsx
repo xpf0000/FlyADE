@@ -208,6 +208,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
   const [selected, setSelected] = useState('');
   const [marked, setMarked] = useState(null);
   const [activePath, setActivePath] = useState(null);
+  const [markdownMode, setMarkdownMode] = useState('source');
   const [sourcePath, setSourcePath] = useState(null);
   const [editorShown, setEditorShown] = useState(false);
   const [status, setStatus] = useState(null);
@@ -846,6 +847,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
             openExternal={available && api.open ? () => run(() => api.open(input(activePath))) : null} />}
           {!showImage && activeDoc?.kind === 'text' && <Suspense fallback={<div className="files-editor-empty">{t("正在打开编辑器…")}</div>}>
             <FileEditor key={`${activePath}:${activeDoc.editorKey}`} projectId={projectId} path={activePath} text={activeDoc.text} theme={theme}
+              mode={markdownMode} onModeChange={setMarkdownMode} previewImage={api.previewImage} renderMarkdown={api.renderMarkdown}
               onChange={text => setDoc(activePath, current => current?.kind === 'text' ? { ...current, text } : current)}
               onSave={() => void saveFile(activePath)} />
           </Suspense>}

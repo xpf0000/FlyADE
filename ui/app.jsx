@@ -636,12 +636,6 @@ function App({ initialSettings }) {
 
   function beginLaunch(preferred) {
     if (!project?.available) return;
-    const working = running.find(item => item.projectId === project.id && item.agent !== 'shell');
-    if (working) {
-      showTerminal(working);
-      showNotice(t("已回到此项目正在运行的 Agent。"));
-      return;
-    }
     setModal({ kind: 'launch', preferred });
   }
 
@@ -668,7 +662,7 @@ function App({ initialSettings }) {
     }
     window.addEventListener('keydown', shortcuts, true);
     return () => window.removeEventListener('keydown', shortcuts, true);
-  }, [project, modal, running, filesScope]);
+  }, [project, modal, filesScope]);
 
   async function start(input) {
     const projectId = input.projectId ?? activeId;

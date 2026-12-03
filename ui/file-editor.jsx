@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { editor, json, languages, Uri, KeyCode, KeyMod } from 'monaco-editor';
+import { t } from './i18n.mjs';
+import MarkdownPreview from './markdown-preview.jsx';
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker';
 import JsonWorker from 'monaco-editor/language/json/json.worker.js?worker';
 import CssWorker from 'monaco-editor/language/css/css.worker.js?worker';
@@ -52,7 +54,7 @@ function languageFor(path) {
   return registered.find(language => language.extensions?.some(extension => name.endsWith(extension)))?.id ?? 'plaintext';
 }
 
-export default function FileEditor({ projectId, path, text, onChange, onSave, theme }) {
+export default function FileEditor({ projectId, path, text, onChange, onSave, theme, mode = 'source', onModeChange, previewImage, renderMarkdown }) {
   const mount = useRef(null);
   const callbacks = useRef({ onChange, onSave });
   callbacks.current = { onChange, onSave };
@@ -76,5 +78,14 @@ export default function FileEditor({ projectId, path, text, onChange, onSave, th
 
   useEffect(() => editor.setTheme(theme === 'dark' ? 'flyade-files-dark' : 'flyade-files'), [theme]);
 
-  return <div className="files-monaco" ref={mount} />;
+  const isMarkdown = /\.md$/i.test(path);
+  return <div className={`files-editor-workspace${isMarkdown ? ` files-markdown-mode-${mode}` : ''}`}>
+    <div className="files-monaco" ref={mount} />
+    {isMarkdown && mode !== 'source' && <MarkdownPreview text={text} path={path} projectId={projectId}
+      previewImage={previewImage} renderMarkdown={renderMarkdown} />}
+    {isMarkdown && <div className="files-markdown-modes" role="group" aria-label={t('Markdown 查看模式')}>
+      {[['source', '源码'], ['split', '分栏'], ['preview', '预览']].map(([value, label]) => <button key={value} type="button" aria-pressed={mode === value}
+        onClick={() => onModeChange(value)}>{label}</button>)}
+    </div>}
+  </div>;
 }

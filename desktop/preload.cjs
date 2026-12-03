@@ -64,6 +64,7 @@ contextBridge.exposeInMainWorld('flyade', {
     list: invoke('files:list'),
     read: invoke('files:read'),
     previewImage: invoke('files:preview-image'),
+    renderMarkdown: invoke('files:render-markdown'),
     save: invoke('files:save'),
     create: invoke('files:create'),
     rename: invoke('files:rename'),
