@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { _electron as electron } from 'playwright';
 
-const fixture = await realpath(await mkdtemp(join(tmpdir(), 'flycode-expansion-')));
+const fixture = await realpath(await mkdtemp(join(tmpdir(), 'flyade-expansion-')));
 const profile = join(fixture, 'profile');
 const project = join(fixture, '项目 with spaces');
 const other = join(fixture, 'unrelated');
@@ -18,8 +18,8 @@ const kimi = join(bin, 'kimi');
 const agy = join(bin, 'agy');
 const id = '23456789-1234-4234-8234-123456789abc';
 const hiddenId = '23456789-1234-4234-8234-123456789abd';
-const executablePath = process.env.FLYCODE_TEST_EXECUTABLE;
-const artifacts = process.env.FLYCODE_ARTIFACTS;
+const executablePath = process.env.FLYADE_TEST_EXECUTABLE;
+const artifacts = process.env.FLYADE_ARTIFACTS;
 let app;
 async function eventually(check, timeout = 10000) {
   const until = Date.now() + timeout;
@@ -47,11 +47,11 @@ try {
   await writeFile(join(profile, 'preferences.json'), JSON.stringify({ language: 'zh' }));
   await putHistory(project, id, '修复控制台布局');
   await putHistory(other, hiddenId, '其他项目私密会话');
-  await writeFile(shell, "#!/bin/sh\nprintf '\\0__FLYCODE_ENV__\\0'\n/usr/bin/env -0\n");
+  await writeFile(shell, "#!/bin/sh\nprintf '\\0__FLYADE_ENV__\\0'\n/usr/bin/env -0\n");
   await writeFile(codex, `#!/bin/sh
 if [ "$1" = "--version" ]; then echo 'codex-cli 0.172.0 fixture'; exit 0; fi
 printf 'ACTUAL_ARGS:%s\\n' "$*"
-printf '\\033[31mFLYCODE_RED\\033[0m\\n'
+printf '\\033[31mFLYADE_RED\\033[0m\\n'
 while IFS= read -r line; do
   if [ "$line" = "exit" ]; then exit 0; fi
   if [ "$line" = "request" ]; then
@@ -106,9 +106,9 @@ while IFS= read -r line; do [ "$line" = exit ] && exit 0; done
     ipcMain.handle('terminal:capture', () => ({ value: capture }));
   }, { fileList: pathToFileURL(join(other, 'Finder & sample.txt')).href, capture: join(other, 'Capture.png') });
   await page.getByRole('heading', { name: '打开一个项目' }).waitFor();
-  const projectId = await page.evaluate(async path => (await window.flycode.openProject(path)).id, project);
+  const projectId = await page.evaluate(async path => (await window.flyade.openProject(path)).id, project);
   await page.getByRole('navigation', { name: '本地项目' }).getByRole('button', { name: '项目 with spaces' }).click();
-  await eventually(() => page.evaluate(async () => (await window.flycode.workspace()).agents.find(x => x.id === 'codex')?.available));
+  await eventually(() => page.evaluate(async () => (await window.flyade.workspace()).agents.find(x => x.id === 'codex')?.available));
   await page.getByRole('button', { name: '原生历史' }).click();
   const history = page.getByRole('dialog', { name: '原生会话历史' });
   await history.getByText('修复控制台布局', { exact: true }).waitFor();
@@ -119,11 +119,11 @@ while IFS= read -r line; do [ "$line" = exit ] && exit 0; done
   if (artifacts) await page.screenshot({ path: join(artifacts, 'native-history.png') });
   await history.getByRole('checkbox', { name: /YOLO/ }).check();
   await history.getByRole('button', { name: '继续 修复控制台布局' }).click();
-  const terminalId = await eventually(() => page.evaluate(async () => (await window.flycode.workspace()).terminals.find(x => x.running)?.id));
+  const terminalId = await eventually(() => page.evaluate(async () => (await window.flyade.workspace()).terminals.find(x => x.running)?.id));
   async function output() {
-    return await page.evaluate(async key => (await window.flycode.attach(key))?.chunks.map(chunk => chunk.data).join(''), terminalId);
+    return await page.evaluate(async key => (await window.flyade.attach(key))?.chunks.map(chunk => chunk.data).join(''), terminalId);
   }
-  assert.match(await eventually(async () => (await output())?.includes('FLYCODE_RED') && await output()), /ACTUAL_ARGS:resume.*--dangerously-bypass-approvals-and-sandbox.*23456789/s);
+  assert.match(await eventually(async () => (await output())?.includes('FLYADE_RED') && await output()), /ACTUAL_ARGS:resume.*--dangerously-bypass-approvals-and-sandbox.*23456789/s);
   const terminalScreen = page.locator('.xterm-screen').first();
   await terminalScreen.waitFor();
   await eventually(async () => {
@@ -150,14 +150,14 @@ while IFS= read -r line; do [ "$line" = exit ] && exit 0; done
   await eventually(async () => (await output())?.includes('Capture.png'));
   assert.doesNotMatch(await output(), /SUBMITTED:/);
 
-  await page.evaluate(id => window.flycode.write(id, '\u0015request\r'), terminalId);
+  await page.evaluate(id => window.flyade.write(id, '\u0015request\r'), terminalId);
   const attentionButton = page.locator('.appbar').getByRole('button', { name: '关注' });
   await attentionButton.locator('b').getByText('1').waitFor({ timeout: 3000 });
   await attentionButton.click();
   const attention = page.locator('.attention-list');
   await attention.getByRole('button', { name: /等待审批/ }).click();
   await terminalScreen.waitFor();
-  await page.evaluate(id => window.flycode.write(id, 'answer\r'), terminalId);
+  await page.evaluate(id => window.flyade.write(id, 'answer\r'), terminalId);
   await attentionButton.click();
   await attention.getByRole('button', { name: /本轮已完成/ }).click();
   await eventually(async () => await attentionButton.locator('b').count() === 0);
@@ -170,7 +170,7 @@ while IFS= read -r line; do [ "$line" = exit ] && exit 0; done
   await projectFiles.click();
   assert.equal(await projectFiles.getAttribute('aria-pressed'), 'true');
   await page.getByText('task.md', { exact: true }).first().waitFor();
-  const imported = await page.evaluate(projectId => window.flycode.files.clipboard({ projectId, destination: '' }), projectId);
+  const imported = await page.evaluate(projectId => window.flyade.files.clipboard({ projectId, destination: '' }), projectId);
   assert.ok(imported.paths.includes('Finder & sample.txt'));
   assert.equal(await readFile(join(project, 'Finder & sample.txt'), 'utf8'), 'External import\n');
   await page.getByText('task.md', { exact: true }).first().dragTo(page.locator('.xterm-host').first());
@@ -185,8 +185,8 @@ while IFS= read -r line; do [ "$line" = exit ] && exit 0; done
   const save = page.getByRole('button', { name: '保存', exact: true });
   await save.waitFor();
   const blocked = await page.evaluate(async ({ projectId, other }) => {
-    const project = (await window.flycode.workspace()).projects.find(item => item.id === projectId);
-    try { await window.flycode.saveProject({ ...project, path: other }); }
+    const project = (await window.flyade.workspace()).projects.find(item => item.id === projectId);
+    try { await window.flyade.saveProject({ ...project, path: other }); }
     catch (error) { return error.message; }
     return 'unexpected project repoint';
   }, { projectId, other });
@@ -206,51 +206,51 @@ while IFS= read -r line; do [ "$line" = exit ] && exit 0; done
   await projectTree.getByRole('treeitem', { name: 'Broken.png', exact: true }).click();
   await page.getByRole('alert').getByText('无法预览此图片。').waitFor();
   assert.deepEqual(errors, []);
-  await page.evaluate(id => window.flycode.stop(id), terminalId);
-  await eventually(() => page.evaluate(async key => !(await window.flycode.attach(key))?.running, terminalId));
+  await page.evaluate(id => window.flyade.stop(id), terminalId);
+  await eventually(() => page.evaluate(async key => !(await window.flyade.attach(key))?.running, terminalId));
   const moved = await page.evaluate(async ({ projectId, terminalId, other }) => {
-    const project = (await window.flycode.workspace()).projects.find(item => item.id === projectId);
-    await window.flycode.saveProject({ ...project, path: other });
-    try { await window.flycode.start({ projectId, id: terminalId }); }
+    const project = (await window.flyade.workspace()).projects.find(item => item.id === projectId);
+    await window.flyade.saveProject({ ...project, path: other });
+    try { await window.flyade.start({ projectId, id: terminalId }); }
     catch (error) { return error.message; }
-    finally { await window.flycode.saveProject(project); }
+    finally { await window.flyade.saveProject(project); }
     return 'unexpected resume';
   }, { projectId, terminalId, other });
   assert.match(moved, /绑定到之前的文件夹/);
   await page.getByRole('heading', { name: '项目 with spaces', exact: true }).waitFor();
   await page.getByRole('button', { name: /Kimi Code/ }).click();
   const startDialog = page.getByRole('dialog', { name: '启动 Agent' });
-  await startDialog.getByLabel('第一条消息').fill('FLYCODE_KIMI_DRAFT');
+  await startDialog.getByLabel('第一条消息').fill('FLYADE_KIMI_DRAFT');
   await startDialog.getByRole('button', { name: '启动并准备草稿' }).click();
-  const kimiId = await eventually(() => page.evaluate(async () => (await window.flycode.workspace()).terminals.find(x => x.running && x.agent === 'kimi')?.id));
+  const kimiId = await eventually(() => page.evaluate(async () => (await window.flyade.workspace()).terminals.find(x => x.running && x.agent === 'kimi')?.id));
   await page.getByRole('button', { name: '粘贴任务草稿' }).click();
   const kimiOutput = await eventually(() => page.evaluate(async key => {
-    const text = (await window.flycode.attach(key))?.chunks.map(chunk => chunk.data).join('');
-    return text?.includes('FLYCODE_KIMI_DRAFT') ? text : null;
+    const text = (await window.flyade.attach(key))?.chunks.map(chunk => chunk.data).join('');
+    return text?.includes('FLYADE_KIMI_DRAFT') ? text : null;
   }, kimiId));
   assert.doesNotMatch(kimiOutput, /--yolo|SUBMITTED:/);
   await attentionButton.click();
   await attention.getByRole('button', { name: /等待回复/ }).click();
-  await page.evaluate(id => window.flycode.write(id, '\u0015reply\r'), kimiId);
+  await page.evaluate(id => window.flyade.write(id, '\u0015reply\r'), kimiId);
   await attentionButton.click();
   await attention.getByRole('button', { name: /本轮已完成/ }).click();
-  await page.evaluate(id => window.flycode.stop(id), kimiId);
-  await eventually(() => page.evaluate(async key => !(await window.flycode.attach(key))?.running, kimiId));
+  await page.evaluate(id => window.flyade.stop(id), kimiId);
+  await eventually(() => page.evaluate(async key => !(await window.flyade.attach(key))?.running, kimiId));
   await page.getByRole('button', { name: /Antigravity CLI/ }).click();
   await startDialog.getByLabel('第一条消息').fill('Check interactive launch');
   await startDialog.getByLabel('随首条消息发送项目上下文').uncheck();
   await startDialog.getByRole('button', { name: '启动并发送', exact: true }).click();
-  const agyId = await eventually(() => page.evaluate(async () => (await window.flycode.workspace()).terminals.find(x => x.running && x.agent === 'antigravity')?.id));
+  const agyId = await eventually(() => page.evaluate(async () => (await window.flyade.workspace()).terminals.find(x => x.running && x.agent === 'antigravity')?.id));
   const agyOutput = await eventually(() => page.evaluate(async key => {
-    const text = (await window.flycode.attach(key))?.chunks.map(chunk => chunk.data).join('');
+    const text = (await window.flyade.attach(key))?.chunks.map(chunk => chunk.data).join('');
     return text?.includes('AGY:') ? text : null;
   }, agyId));
   assert.match(agyOutput, /AGY:--prompt-interactive=Check interactive launch/);
   assert.doesNotMatch(agyOutput, /--dangerously-skip-permissions/);
   await attentionButton.click();
   await attention.getByRole('button', { name: /等待审批/ }).click();
-  await page.evaluate(id => window.flycode.stop(id), agyId);
-  await eventually(() => page.evaluate(async key => !(await window.flycode.attach(key))?.running, agyId));
+  await page.evaluate(id => window.flyade.stop(id), agyId);
+  await eventually(() => page.evaluate(async key => !(await window.flyade.attach(key))?.running, agyId));
   console.log('Expansion smoke passed: native search and resume, Codex/Kimi/Antigravity attention, PTY launch, capture, files, image previews and drafts.');
 } finally {
   await app?.close().catch(() => {});

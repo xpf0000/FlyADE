@@ -7,7 +7,7 @@ import { Workspace } from '../desktop/workspace.mjs';
 import { agentCommand, findCodexSession } from '../desktop/agents.mjs';
 
 test('removing a project hides its sessions and re-adding restores its workspace data', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'flycode-remove-'));
+  const dir = mkdtempSync(join(tmpdir(), 'flyade-remove-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const db = new Workspace(':memory:');
   t.after(() => db.close());
@@ -27,7 +27,7 @@ test('removing a project hides its sessions and re-adding restores its workspace
 });
 
 test('projects, notes and native session metadata survive reopening', () => {
-  const dir = mkdtempSync(join(tmpdir(), 'flycode-test-'));
+  const dir = mkdtempSync(join(tmpdir(), 'flyade-test-'));
   let db;
   try {
     const root = mkdirSync(join(dir, '项目 with spaces'), { recursive: true });
@@ -84,7 +84,7 @@ test('agent launch and resume use explicit arguments and preserve prompt text', 
 });
 
 test('Codex records can only be associated with the launching project and time', async () => {
-  const home = mkdtempSync(join(tmpdir(), 'flycode-codex-'));
+  const home = mkdtempSync(join(tmpdir(), 'flyade-codex-'));
   try {
     const date = new Date();
     const folder = join(home, 'sessions', String(date.getFullYear()), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0'));
@@ -97,10 +97,10 @@ test('Codex records can only be associated with the launching project and time',
       originator: agentCommand('codex', { launchId }).env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE,
     }));
     const records = [
-      { id: expected, cwd: '/project', originator: 'FlyCode', timestamp: date.toISOString() },
+      { id: expected, cwd: '/project', originator: 'FlyADE', timestamp: date.toISOString() },
       { id: 'aa345678-1234-4234-8234-123456789abc', cwd: '/project', originator: 'codex-tui', timestamp: date.toISOString() },
-      { id: 'bb345678-1234-4234-8234-123456789abc', cwd: '/other', originator: 'FlyCode', timestamp: date.toISOString() },
-      { id: 'cc345678-1234-4234-8234-123456789abc', cwd: '/project', originator: 'FlyCode', timestamp: new Date(+date - 2_000).toISOString() },
+      { id: 'bb345678-1234-4234-8234-123456789abc', cwd: '/other', originator: 'FlyADE', timestamp: date.toISOString() },
+      { id: 'cc345678-1234-4234-8234-123456789abc', cwd: '/project', originator: 'FlyADE', timestamp: new Date(+date - 2_000).toISOString() },
       ...parallel,
       { ...parallel[0], id: 'ab345678-1234-4234-8234-123456789abc', parent_thread_id: parallel[0].id },
     ];
@@ -112,8 +112,8 @@ test('Codex records can only be associated with the launching project and time',
     assert.equal(await findCodexSession(home, '/project', +date, undefined, { launchId: firstLaunch }), parallel[0].id);
     assert.equal(await findCodexSession(home, '/project', +date, undefined, { launchId: secondLaunch }), parallel[1].id);
     assert.equal(await findCodexSession(home, '/project', +date, undefined, {
-      launchId: 'old-record', legacyEndedAt: +date,
-    }), expected);
+      launchId: 'another-launch',
+    }), null);
   } finally {
     rmSync(home, { force: true, recursive: true });
   }

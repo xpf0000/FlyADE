@@ -102,7 +102,7 @@ async function readEvents(url, headers, signal, onEvent, onConnect) {
 export async function openCodeNotifications(cwd, nativeId, receive) {
   const port = await loopbackPort().catch(() => null);
   if (!port) return null;
-  const username = 'flycode';
+  const username = 'flyade';
   const password = randomBytes(24).toString('base64url');
   const headers = {
     authorization: 'Basic ' + Buffer.from(`${username}:${password}`).toString('base64'),
@@ -187,7 +187,7 @@ export async function prepareOpenCodeSession({ file, cwd, env, nativeId, prompt,
     }
     return {
       args: ['attach', observer.url, '--dir', cwd, ...(sessionId ? ['--session', sessionId] : [])],
-      env: { ...observer.env, FLYCODE_OPENCODE_CWD: cwd },
+      env: { ...observer.env, FLYADE_OPENCODE_CWD: cwd },
       nativeId: sessionId,
       start() {
         const ready = observer.start();

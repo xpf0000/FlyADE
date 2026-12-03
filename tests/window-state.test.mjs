@@ -10,7 +10,7 @@ const screen = { getDisplayMatching: () => ({ workArea }) };
 const minimum = { minWidth: 760, minHeight: 600 };
 
 test('window state restores on the current display after the previous display is removed', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'flycode-window-state-'));
+  const root = await mkdtemp(join(tmpdir(), 'flyade-window-state-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const path = join(root, 'window-state.json');
   await writeFile(path, JSON.stringify({ bounds: { x: -2100, y: -100, width: 1800, height: 480 }, maximized: true }));
@@ -20,7 +20,7 @@ test('window state restores on the current display after the previous display is
 });
 
 test('closing flushes the latest normal bounds and preserves maximized state when minimized', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'flycode-window-state-'));
+  const root = await mkdtemp(join(tmpdir(), 'flyade-window-state-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const path = join(root, 'window-state.json');
   const state = await loadWindowState(path, screen, minimum);

@@ -1,6 +1,6 @@
 {
   "name": "flyade",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "private": true,
   "description": "FlyADE local AI agent workspace",
   "author": "FlyADE",
@@ -67,26 +67,26 @@
     "files": [
       "desktop/**/*",
       "dist/**/*",
-      "assets/flycode-app.png",
-      "assets/flycode-desktop.png",
-      "assets/flycode-trayTemplate*.png",
-      "assets/flycode-tray-linux.png",
-      "assets/flycode-tray.ico",
+      "assets/flyade-app.png",
+      "assets/flyade-desktop.png",
+      "assets/flyade-trayTemplate*.png",
+      "assets/flyade-tray-linux.png",
+      "assets/flyade-tray.ico",
       "assets/fonts/*.txt"
     ],
     "mac": {
       "category": "public.app-category.developer-tools",
       "artifactName": "FlyADE-${version}-mac-${arch}.${ext}",
-      "icon": "assets/flycode-desktop.png"
+      "icon": "assets/flyade-desktop.png"
     },
     "win": {
-      "icon": "assets/flycode-app.png"
+      "icon": "assets/flyade-app.png"
     },
     "linux": {
       "category": "Development",
       "maintainer": "FlyADE <xpf0000@users.noreply.github.com>",
       "artifactName": "FlyADE-${version}-linux-${arch}.${ext}",
-      "icon": "assets/flycode-desktop.png"
+      "icon": "assets/flyade-desktop.png"
     },
     "nsis": {
       "artifactName": "FlyADE-Setup-${version}.${ext}",

@@ -159,11 +159,6 @@ export class Workspace {
     return this.session(id);
   }
 
-  nextCodexStart(session) {
-    return this.db.prepare("SELECT min(created_at) AS time FROM sessions WHERE agent = 'codex' AND cwd = ? AND created_at > ?")
-      .get(session.cwd, session.createdAt).time;
-  }
-
   updateSession(id, changes) {
     const entry = this.session(id);
     const editable = {

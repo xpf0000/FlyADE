@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { resolveAgentFile, trackAgentFiles } from '../desktop/agent-files.mjs';
 
 test('detects new and changed files per turn without counting existing files or dependency caches', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'flycode-agent-files-'));
+  const root = await mkdtemp(join(tmpdir(), 'flyade-agent-files-'));
   t.after(() => rm(root, { force: true, recursive: true }));
   await mkdir(join(root, 'node_modules'));
   await writeFile(join(root, 'existing.md'), 'already here');
@@ -29,7 +29,7 @@ test('detects new and changed files per turn without counting existing files or 
 });
 
 test('ignores access-time changes while reporting edits and files renamed with an old modification time', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'flycode-agent-file-access-'));
+  const root = await mkdtemp(join(tmpdir(), 'flyade-agent-file-access-'));
   t.after(() => rm(root, { force: true, recursive: true }));
   const tracker = trackAgentFiles(root);
   t.after(() => tracker.cancel());
@@ -53,7 +53,7 @@ test('ignores access-time changes while reporting edits and files renamed with a
 });
 
 test('reveals only recorded regular files inside the original workspace, including a worktree', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'flycode-agent-reveal-'));
+  const root = await mkdtemp(join(tmpdir(), 'flyade-agent-reveal-'));
   t.after(() => rm(root, { force: true, recursive: true }));
   const cwd = join(root, 'worktree');
   const outside = join(root, 'outside');
@@ -72,7 +72,7 @@ test('reveals only recorded regular files inside the original workspace, includi
 });
 
 test('large and small sessions independently report changes, including ignored evidence files', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'flycode-agent-large-'));
+  const root = await mkdtemp(join(tmpdir(), 'flyade-agent-large-'));
   t.after(() => rm(root, { force: true, recursive: true }));
   const large = join(root, 'large');
   const small = join(root, 'small');
@@ -98,7 +98,7 @@ test('large and small sessions independently report changes, including ignored e
 });
 
 test('retains every file reported during a turn with more than 50 changes', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'flycode-agent-many-files-'));
+  const root = await mkdtemp(join(tmpdir(), 'flyade-agent-many-files-'));
   t.after(() => rm(root, { force: true, recursive: true }));
   const tracker = trackAgentFiles(root);
   t.after(() => tracker.cancel());
@@ -110,7 +110,7 @@ test('retains every file reported during a turn with more than 50 changes', asyn
 });
 
 test('a new turn cuts off the previous watcher before the next turn writes files', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'flycode-agent-turn-boundary-'));
+  const root = await mkdtemp(join(tmpdir(), 'flyade-agent-turn-boundary-'));
   t.after(() => rm(root, { force: true, recursive: true }));
   const tracker = trackAgentFiles(root);
   t.after(() => tracker.cancel());
@@ -126,7 +126,7 @@ test('a new turn cuts off the previous watcher before the next turn writes files
 });
 
 test('cancelling a turn discards its changes and allows a clean restart', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'flycode-agent-turn-cancel-'));
+  const root = await mkdtemp(join(tmpdir(), 'flyade-agent-turn-cancel-'));
   t.after(() => rm(root, { force: true, recursive: true }));
   const tracker = trackAgentFiles(root);
   t.after(() => tracker.cancel());

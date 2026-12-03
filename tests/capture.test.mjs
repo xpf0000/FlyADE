@@ -15,7 +15,7 @@ const png = Buffer.from(
 );
 
 async function profile(t) {
-  const path = await mkdtemp(join(tmpdir(), 'flycode-capture-'));
+  const path = await mkdtemp(join(tmpdir(), 'flyade-capture-'));
   t.after(() => rm(path, { recursive: true, force: true }));
   return path;
 }

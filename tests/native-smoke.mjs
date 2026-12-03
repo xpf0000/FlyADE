@@ -8,14 +8,14 @@ import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { _electron as electron } from 'playwright';
 
-const base = await realpath(await mkdtemp(join(tmpdir(), 'flycode-native-')));
+const base = await realpath(await mkdtemp(join(tmpdir(), 'flyade-native-')));
 const home = join(base, 'home');
 const codexHome = join(home, '.codex');
 const dataDir = join(base, 'profile');
 const project = join(base, 'workspace');
 const requests = [];
-const responseText = 'FLYCODE_LOOPBACK_REPLY';
-const id = 'msg_flycode_loopback';
+const responseText = 'FLYADE_LOOPBACK_REPLY';
+const id = 'msg_flyade_loopback';
 const usage = { input_tokens: 20, output_tokens: 6 };
 const claudeUsage = { ...usage, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
 const codexMessage = {
@@ -38,7 +38,7 @@ const server = createServer(async (request, response) => {
   const path = new URL(request.url, 'http://localhost').pathname;
   requests.push({ path, body });
   if (path.endsWith('/responses')) {
-    const info = { id: 'resp_flycode', object: 'response', model: 'flycode-loopback', created_at: 1, output: [], status: 'in_progress' };
+    const info = { id: 'resp_flyade', object: 'response', model: 'flyade-loopback', created_at: 1, output: [], status: 'in_progress' };
     events(response, [
       ['response.created', { response: info }],
       ['response.output_item.added', { output_index: 0, item: { ...codexMessage, status: 'in_progress', content: [] } }],
@@ -47,7 +47,7 @@ const server = createServer(async (request, response) => {
       ['response.completed', { response: { ...info, status: 'completed', output: [codexMessage], usage: { ...usage, total_tokens: 26 } } }],
     ]);
   } else if (path.endsWith('/messages')) {
-    const message = { id, type: 'message', role: 'assistant', model: 'flycode-loopback', content: [], stop_reason: null, usage: claudeUsage };
+    const message = { id, type: 'message', role: 'assistant', model: 'flyade-loopback', content: [], stop_reason: null, usage: claudeUsage };
     events(response, [
       ['message_start', { message }],
       ['content_block_start', { index: 0, content_block: { type: 'text', text: '' } }],
@@ -71,8 +71,8 @@ const shell = join(base, 'fixture-shell');
 async function open() {
   const { port } = server.address();
   app = await electron.launch({
-    executablePath: process.env.FLYCODE_TEST_EXECUTABLE,
-    args: process.env.FLYCODE_TEST_EXECUTABLE ? [] : ['.'],
+    executablePath: process.env.FLYADE_TEST_EXECUTABLE,
+    args: process.env.FLYADE_TEST_EXECUTABLE ? [] : ['.'],
     env: {
       PATH: [pathFor('codex'), pathFor('claude'), dirname(process.execPath), '/usr/bin', '/bin', '/usr/local/bin'].join(':'),
       HOME: home, LANG: 'en_US.UTF-8', SHELL: shell, TMPDIR: base,
@@ -86,7 +86,7 @@ async function open() {
   let status;
   try {
     await eventually(async () => {
-      status = (await page.evaluate(() => window.flycode?.workspace()))?.agents;
+      status = (await page.evaluate(() => window.flyade?.workspace()))?.agents;
       return ['codex', 'claude'].every(id => status?.some(agent => agent.id === id && agent.available));
     });
   } catch (error) {
@@ -106,19 +106,19 @@ async function eventually(check, timeout = 8000) {
 }
 
 async function stop(id) {
-  await page.evaluate(id => window.flycode.stop(id), id);
-  await eventually(() => page.evaluate(async id => !(await window.flycode.attach(id))?.running, id));
+  await page.evaluate(id => window.flyade.stop(id), id);
+  await eventually(() => page.evaluate(async id => !(await window.flyade.attach(id))?.running, id));
 }
 
 async function terminal(id) {
-  const current = await page.evaluate(id => window.flycode.attach(id), id);
+  const current = await page.evaluate(id => window.flyade.attach(id), id);
   return current?.chunks.map(chunk => chunk.data).join('') ?? '';
 }
 
 try {
   await Promise.all([mkdir(codexHome, { recursive: true }), mkdir(dataDir), mkdir(project), mkdir(join(home, '.claude'), { recursive: true })]);
   await writeFile(join(dataDir, 'preferences.json'), JSON.stringify({ language: 'zh' }));
-  await writeFile(shell, "#!/bin/sh\nprintf '\\0__FLYCODE_ENV__\\0'\n/usr/bin/env -0\n");
+  await writeFile(shell, "#!/bin/sh\nprintf '\\0__FLYADE_ENV__\\0'\n/usr/bin/env -0\n");
   await chmod(shell, 0o755);
   await writeFile(join(home, '.claude', '.claude.json'), JSON.stringify({
     hasCompletedOnboarding: true,
@@ -133,7 +133,7 @@ try {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   await writeFile(join(codexHome, 'config.toml'), `
-model = "flycode-loopback"
+model = "flyade-loopback"
 model_provider = "local"
 check_for_update_on_startup = false
 [model_providers.local]
@@ -145,16 +145,16 @@ requires_openai_auth = false
 trust_level = "trusted"
 `);
   await open();
-  const projectId = await page.evaluate(async path => (await window.flycode.openProject(path)).id, project);
+  const projectId = await page.evaluate(async path => (await window.flyade.openProject(path)).id, project);
   const sessions = {};
   for (const agent of ['codex', 'claude']) {
     try {
-      sessions[agent] = await page.evaluate(({ projectId, agent }) => window.flycode.start({
-        projectId, agent, title: agent, prompt: `FLYCODE_${agent}_INITIAL`, includeContext: true,
+      sessions[agent] = await page.evaluate(({ projectId, agent }) => window.flyade.start({
+        projectId, agent, title: agent, prompt: `FLYADE_${agent}_INITIAL`, includeContext: true,
       }), { projectId, agent });
       await page.evaluate(({ id, projectId }) => {
-        localStorage.setItem('flycode.terminal', id);
-        localStorage.setItem('flycode.project', projectId);
+        localStorage.setItem('flyade.terminal', id);
+        localStorage.setItem('flyade.project', projectId);
       }, { id: sessions[agent], projectId });
       await page.reload();
       await page.locator('.xterm-screen').waitFor();
@@ -165,10 +165,10 @@ trust_level = "trusted"
           if (output.includes(responseText.toLowerCase())) return 'ready';
           return null;
         }, 20000);
-        if (stage === 'trust') await page.evaluate(id => window.flycode.write(id, '\r'), sessions[agent]);
+        if (stage === 'trust') await page.evaluate(id => window.flyade.write(id, '\r'), sessions[agent]);
       }
       await eventually(async () => (await terminal(sessions[agent])).includes(responseText), 20000);
-      await eventually(() => page.evaluate(async id => (await window.flycode.workspace()).sessions.find(session => session.id === id)?.nativeId,
+      await eventually(() => page.evaluate(async id => (await window.flyade.workspace()).sessions.find(session => session.id === id)?.nativeId,
         sessions[agent]));
     } catch (error) {
       const output = sessions[agent] ? await terminal(sessions[agent]) : '';
@@ -181,21 +181,21 @@ trust_level = "trusted"
       }
     }
   }
-  const codexSent = requests.find(request => request.path.endsWith('/responses') && request.body.includes('FLYCODE_codex_INITIAL') && request.body.includes('当前项目'));
-  assert.ok(codexSent, JSON.stringify(requests.map(({ path, body }) => [path, body.length, body.includes('FLYCODE_codex_INITIAL'), body.includes('当前项目')])));
-  assert.ok(requests.some(request => request.path.endsWith('/messages') && request.body.includes('FLYCODE_claude_INITIAL') && request.body.includes('当前项目')));
+  const codexSent = requests.find(request => request.path.endsWith('/responses') && request.body.includes('FLYADE_codex_INITIAL') && request.body.includes('当前项目'));
+  assert.ok(codexSent, JSON.stringify(requests.map(({ path, body }) => [path, body.length, body.includes('FLYADE_codex_INITIAL'), body.includes('当前项目')])));
+  assert.ok(requests.some(request => request.path.endsWith('/messages') && request.body.includes('FLYADE_claude_INITIAL') && request.body.includes('当前项目')));
   await app.close();
   await open();
-  const records = await page.evaluate(async () => (await window.flycode.workspace()).sessions);
+  const records = await page.evaluate(async () => (await window.flyade.workspace()).sessions);
   assert.equal(records.length, 2);
   for (const { id, agent, nativeId } of records) {
     assert.match(nativeId, /^[0-9a-f-]{36}$/i);
     try {
-      await page.evaluate(({ projectId, id }) => window.flycode.start({ projectId, id }), { projectId, id });
-      await page.evaluate(id => localStorage.setItem('flycode.terminal', id), id);
+      await page.evaluate(({ projectId, id }) => window.flyade.start({ projectId, id }), { projectId, id });
+      await page.evaluate(id => localStorage.setItem('flyade.terminal', id), id);
       await page.reload();
       await page.locator('.xterm-screen').waitFor();
-      await eventually(async () => (await terminal(id)).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').includes(`FLYCODE_${agent}_INITIAL`), 12000);
+      await eventually(async () => (await terminal(id)).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').includes(`FLYADE_${agent}_INITIAL`), 12000);
     } catch (error) {
       const output = await terminal(id);
       console.error(agent, output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').slice(-2200));
@@ -204,7 +204,7 @@ trust_level = "trusted"
       await stop(id);
     }
   }
-  console.log('Both installed CLIs sent and rendered an initial turn, and resumed their own native history after FlyCode restarted. Model traffic was loopback only.');
+  console.log('Both installed CLIs sent and rendered an initial turn, and resumed their own native history after FlyADE restarted. Model traffic was loopback only.');
 } finally {
   await app?.close().catch(() => {});
   await new Promise(resolve => server.close(resolve));

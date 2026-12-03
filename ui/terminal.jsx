@@ -13,7 +13,7 @@ import './terminal-fonts.css';
 import '@xterm/xterm/css/xterm.css';
 import './terminal-pane.css';
 
-const projectFileType = 'application/x-flycode-file';
+const projectFileType = 'application/x-flyade-file';
 const platform = navigator.platform.startsWith('Win') ? 'win32' : undefined;
 const mac = navigator.platform.startsWith('Mac');
 // ConPTY's Win32 input sequence carries the virtual key, scan code and Ctrl modifier.
@@ -48,7 +48,7 @@ const primaryFontReady = Promise.allSettled([
 ]);
 let cjkFontReady;
 function loadCjkFont() {
-  cjkFontReady ??= document.fonts.load('400 13px "FlyCode Terminal CJK"', '中文').catch(() => []);
+  cjkFontReady ??= document.fonts.load('400 13px "FlyADE Terminal CJK"', '中文').catch(() => []);
   return cjkFontReady;
 }
 
@@ -58,7 +58,7 @@ function hasFilePaths(transfer) {
 
 function TerminalPane({ item, position, active, label, select, session, sessionAction, stop, draft, onDraftApplied, capture, capturing, notice, theme }) {
   const { id } = item;
-  const api = window.flycode;
+  const api = window.flyade;
   const element = useRef(null);
   const terminal = useRef(null);
   const fitCurrent = useRef(null);
@@ -379,7 +379,7 @@ export function TerminalDeck({
     captureLock.current = true;
     setCapturing(id);
     try {
-      return await window.flycode.capture({ terminalId: id });
+      return await window.flyade.capture({ terminalId: id });
     } finally {
       captureLock.current = false;
       setCapturing(null);

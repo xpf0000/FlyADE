@@ -320,7 +320,7 @@ async function boot() {
       job.checking = true;
       try {
         const id = await findCodexSession(codexHome(env), session.cwd, session.createdAt, job.endedAt, {
-          launchId: session.id, legacyEndedAt: job.legacyEndedAt,
+          launchId: session.id,
         });
         if (quitting || discoveries.get(session.id) !== job) return;
         const current = db.session(session.id);
@@ -860,7 +860,7 @@ async function boot() {
     const previous = windowState.get();
     window = new BrowserWindow({
       title: 'FlyADE',
-      icon: join(assetPath, process.platform === 'win32' ? 'flycode-app.png' : 'flycode-desktop.png'),
+      icon: join(assetPath, process.platform === 'win32' ? 'flyade-app.png' : 'flyade-desktop.png'),
       width: 1440,
       height: 940,
       ...minimum,
@@ -975,7 +975,7 @@ async function boot() {
   });
 
   if (process.platform !== 'darwin') Menu.setApplicationMenu(null);
-  const trayAsset = { darwin: 'flycode-trayTemplate.png', win32: 'flycode-tray.ico', linux: 'flycode-tray-linux.png' };
+  const trayAsset = { darwin: 'flyade-trayTemplate.png', win32: 'flyade-tray.ico', linux: 'flyade-tray-linux.png' };
   let trayIcon = nativeImage.createFromPath(join(assetPath, trayAsset[process.platform] ?? trayAsset.linux));
   if (process.platform === 'darwin') {
     const template = nativeImage.createEmpty();
@@ -987,7 +987,7 @@ async function boot() {
     }
     template.setTemplateImage(true);
     trayIcon = template;
-    if (!app.isPackaged) app.dock?.setIcon(join(assetPath, 'flycode-desktop.png'));
+    if (!app.isPackaged) app.dock?.setIcon(join(assetPath, 'flyade-desktop.png'));
   }
   tray = new Tray(trayIcon);
   tray.setToolTip('FlyADE');
@@ -1010,9 +1010,7 @@ async function boot() {
         if (quitting || closingTerminals) return;
         const job = scheduleCodex(session);
         if (!job) continue;
-        const following = db.nextCodexStart(session);
         job.endedAt = session.endedAt ?? Date.now();
-        job.legacyEndedAt = Math.min(job.endedAt, following == null ? Infinity : following - 1);
         job.remaining = 1;
         await job.tick();
       }

@@ -16,8 +16,13 @@ const tools = definitions.map(({ name, description, inputSchema, readOnly, risky
   name, description, inputSchema,
   annotations: { readOnlyHint: readOnly, destructiveHint: risky, openWorldHint: false },
 }));
-// Older running clients and installed rules can still invoke their cached names.
-const methodByTool = new Map(definitions.flatMap(({ name, method }) => [[name, method], [`flyenv_memory_${method}`, method]]));
+const nameByMethod = new Map(definitions.map(({ name, method }) => [method, name]));
+// Accept tool names used by the FlyEnv integration.
+const methodByTool = new Map(definitions.flatMap(({ name, method }) => [
+  [name, method], [`flyenv_memory_${method}`, method],
+]));
+
+export const memoryToolName = method => nameByMethod.get(method);
 
 function authorize(req, token) {
   const authorization = Buffer.from(req.headers.authorization ?? '');

@@ -1,4 +1,4 @@
-export const terminalFont = '"JetBrains Mono", "FlyCode Terminal CJK", monospace';
+export const terminalFont = '"JetBrains Mono", "FlyADE Terminal CJK", monospace';
 
 export function activateWebgl(terminal, WebglAddon, onRendererChange = () => {}) {
   let addon;

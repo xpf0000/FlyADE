@@ -137,7 +137,7 @@ export default function Records({ api, project, projects, t, locale, onChange, n
     notify(t(error), true);
   }, [notify, t]);
 
-  useEffect(() => window.flycode.onMemoryChanged?.(() => {
+  useEffect(() => window.flyade.onMemoryChanged?.(() => {
     setRefresh(value => value + 1);
     if (!editor && !saving && !pending) setRevision(value => value + 1);
   }), [editor, saving, pending]);

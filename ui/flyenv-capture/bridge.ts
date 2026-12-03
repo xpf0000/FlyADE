@@ -10,7 +10,7 @@ export type CaptureFrame = {
 
 declare global {
   interface Window {
-    flycodeCapture: {
+    flyadeCapture: {
       getFrame(): Promise<CaptureFrame | null>
       windowAtPoint(x: number, y: number): Promise<WindowBoundAndInfo | null>
       onHover(callback: (item: WindowBoundAndInfo | null) => void): void

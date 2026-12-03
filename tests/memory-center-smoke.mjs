@@ -4,13 +4,13 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { _electron as electron } from 'playwright';
 
-const base = await realpath(await mkdtemp(join(tmpdir(), 'flycode-memory-center-')));
+const base = await realpath(await mkdtemp(join(tmpdir(), 'flyade-memory-center-')));
 const profile = join(base, 'profile');
 const codexHome = join(base, 'codex');
 const project = join(base, 'Coffee Lab');
 const backup = join(base, 'backup');
 const bin = join(base, 'bin');
-const executablePath = process.env.FLYCODE_TEST_EXECUTABLE;
+const executablePath = process.env.FLYADE_TEST_EXECUTABLE;
 let app;
 let page;
 
@@ -55,8 +55,8 @@ try {
   assert.equal(workbenchAnchor[0], 'fixed');
   await page.getByRole('button', { name: '关闭提示' }).click();
   await page.evaluate(async path => {
-    const projectId = (await window.flycode.workspace()).projects.find(entry => entry.path === path).id;
-    for (let i = 0; i < 16; i++) await window.flycode.saveNote({ projectId, scope: 'project', title: `${i} ${'长标题'.repeat(25)}`, body: 'x'.repeat(190) });
+    const projectId = (await window.flyade.workspace()).projects.find(entry => entry.path === path).id;
+    for (let i = 0; i < 16; i++) await window.flyade.saveNote({ projectId, scope: 'project', title: `${i} ${'长标题'.repeat(25)}`, body: 'x'.repeat(190) });
   }, project);
   const sidebarScroll = page.locator('.memory-block .scroll-area-viewport');
   await page.locator('.memory-block .scroll-area-thumb').waitFor({ state: 'attached' });
@@ -81,7 +81,7 @@ try {
   assert.equal(await canvas.evaluate(element => Boolean(element.getContext('webgl2'))), true);
   await list.getByRole('heading', { name: '记忆总览' }).waitFor();
   await list.getByText('连线图例', { exact: true }).waitFor();
-  if (process.env.FLYCODE_ARTIFACTS) await page.screenshot({ path: join(process.env.FLYCODE_ARTIFACTS, 'memory-overview.png') });
+  if (process.env.FLYADE_ARTIFACTS) await page.screenshot({ path: join(process.env.FLYADE_ARTIFACTS, 'memory-overview.png') });
   assert.equal(await center.locator('.memory-record-toolbar').getByRole('combobox').count(), 1);
   assert.equal(await center.getByRole('checkbox', { name: /^包含/ }).count(), 0);
   const legend = center.locator('.memory-map-legend');
@@ -105,7 +105,7 @@ try {
   await memoryToast.getByText('记忆已保存。').waitFor();
   assert.deepEqual(await toastAnchor(), workbenchAnchor);
   await center.locator('.memory-record-layout[aria-busy="false"]').waitFor();
-  if (process.env.FLYCODE_ARTIFACTS) await page.screenshot({ path: join(process.env.FLYCODE_ARTIFACTS, 'memory-toast.png') });
+  if (process.env.FLYADE_ARTIFACTS) await page.screenshot({ path: join(process.env.FLYADE_ARTIFACTS, 'memory-toast.png') });
   const currentCanvas = await canvas.elementHandle();
   await memoryToast.getByRole('button', { name: '关闭提示' }).click();
   await memoryToast.waitFor({ state: 'detached' });
@@ -114,7 +114,7 @@ try {
   await currentCanvas.dispose();
   await aside.getByText('关联记忆', { exact: true }).waitFor();
   await aside.getByText('Start with the project workflow.', { exact: true }).waitFor();
-  if (process.env.FLYCODE_ARTIFACTS) await page.screenshot({ path: join(process.env.FLYCODE_ARTIFACTS, 'memory-detail.png') });
+  if (process.env.FLYADE_ARTIFACTS) await page.screenshot({ path: join(process.env.FLYADE_ARTIFACTS, 'memory-detail.png') });
   const search = center.getByRole('textbox', { name: '搜索记忆' });
   await search.fill('does not exist');
   await list.getByText('当前视图没有记忆').waitFor();
@@ -134,9 +134,9 @@ try {
   await aside.getByText('Start with the revised workflow.', { exact: true }).waitFor();
   const externalUpdate = await page.evaluate(async project_path => {
     const scope = { scope: 'project', project_path };
-    const matches = await window.flycode.memory.search({ ...scope, queries: ['brew'] });
+    const matches = await window.flyade.memory.search({ ...scope, queries: ['brew'] });
     const hit = matches.data.results[0];
-    return window.flycode.memory.update({ ...scope, id: hit.id, expected_revision: hit.revision,
+    return window.flyade.memory.update({ ...scope, id: hit.id, expected_revision: hit.revision,
       changes: { content: 'The project updated this memory elsewhere.' }, reason: 'External update', request_id: crypto.randomUUID() });
   }, project);
   assert.equal(externalUpdate.outcome, 'success');
@@ -163,18 +163,18 @@ try {
   await center.getByText('Codex 配置已就绪。 记忆规则已安装。', { exact: true }).waitFor();
   const configuration = await readFile(join(codexHome, 'config.toml'), 'utf8');
   assert.match(configuration, /existing-test-model/);
-  assert.match(await readFile(join(codexHome, 'AGENTS.md'), 'utf8'), /# FlyADE 记忆规则[\s\S]*flycode_memory_search/);
+  assert.match(await readFile(join(codexHome, 'AGENTS.md'), 'utf8'), /# FlyADE 记忆规则[\s\S]*flyade_memory_search/);
   const endpoint = configuration.match(/url = "(http:\/\/127\.0\.0\.1:\d+\/mcp)"/)[1];
   const token = configuration.match(/Authorization = "(Bearer [A-Za-z0-9_-]+)"/)[1];
   const response = await fetch(endpoint, { method: 'POST', headers: {
     'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: token,
   }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: {
-    name: 'flycode_memory_search', arguments: { scope: 'project', project_path: project, queries: ['brew'] },
+    name: 'flyade_memory_search', arguments: { scope: 'project', project_path: project, queries: ['brew'] },
   } }) });
   assert.equal(response.status, 200);
   assert.match(await response.text(), /Memory UI smoke note/);
   await button('调用记录').click();
-  const call = center.locator('summary').filter({ hasText: 'flycode_memory_search' }).first();
+  const call = center.locator('summary').filter({ hasText: 'flyade_memory_search' }).first();
   await call.click();
   const requestDetails = center.getByRole('heading', { name: '请求', exact: true }).locator('..').locator('pre');
   await requestDetails.waitFor();
@@ -206,7 +206,7 @@ try {
   await button('记忆').click();
   await chooseNotes();
   await list.getByRole('button', { name: new RegExp(title) }).waitFor();
-  if (process.env.FLYCODE_ARTIFACTS) await page.screenshot({ path: join(process.env.FLYCODE_ARTIFACTS, 'memory-center.png') });
+  if (process.env.FLYADE_ARTIFACTS) await page.screenshot({ path: join(process.env.FLYADE_ARTIFACTS, 'memory-center.png') });
 
   const movedProject = join(base, 'Moved Coffee Lab');
   await rename(project, movedProject);

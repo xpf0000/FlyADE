@@ -36,7 +36,7 @@ const withoutContent = (value)=>{
         ]));
 };
 const requestFields = {
-    flycode_memory_search: [
+    flyade_memory_search: [
         'scope',
         'project_path',
         'queries',
@@ -49,13 +49,13 @@ const requestFields = {
         'limit',
         'cursor'
     ],
-    flycode_memory_get: [
+    flyade_memory_get: [
         'scope',
         'project_path',
         'id',
         'revision'
     ],
-    flycode_memory_store: [
+    flyade_memory_store: [
         'scope',
         'project_path',
         'type',
@@ -71,7 +71,7 @@ const requestFields = {
         'request_id',
         'create_project'
     ],
-    flycode_memory_update: [
+    flyade_memory_update: [
         'scope',
         'project_path',
         'id',
@@ -80,7 +80,7 @@ const requestFields = {
         'reason',
         'changes'
     ],
-    flycode_memory_forget: [
+    flyade_memory_forget: [
         'scope',
         'project_path',
         'id',
@@ -93,7 +93,7 @@ const requestSnapshot = (tool, args)=>{
             key,
             withoutContent(args[key])
         ]));
-    if (tool === 'flycode_memory_search' && args?.cursor !== undefined) snapshot.cursor_provided = true;
+    if (tool === 'flyade_memory_search' && args?.cursor !== undefined) snapshot.cursor_provided = true;
     return snapshot;
 };
 const responseSnapshot = (tool, result)=>{
@@ -116,7 +116,7 @@ const responseSnapshot = (tool, result)=>{
             isError: result.isError === true
         } : {}
     });
-    if (tool === 'flycode_memory_search' && snapshot.data?.next_cursor !== undefined) {
+    if (tool === 'flyade_memory_search' && snapshot.data?.next_cursor !== undefined) {
         snapshot.data.has_next_cursor = true;
         delete snapshot.data.next_cursor;
     }

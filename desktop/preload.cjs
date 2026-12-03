@@ -22,7 +22,7 @@ function dropPaths(items) {
   });
 }
 
-contextBridge.exposeInMainWorld('flycode', {
+contextBridge.exposeInMainWorld('flyade', {
   settings: invoke('settings:get'),
   updateSettings: invoke('settings:update'),
   captureTarget: invoke('capture:target'),

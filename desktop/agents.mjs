@@ -82,7 +82,7 @@ export async function loginEnvironment(managedBin) {
   const shell = inherited.SHELL || '/bin/zsh';
   if (isAbsolute(shell)) {
     try {
-      const marker = '__FLYCODE_ENV__';
+      const marker = '__FLYADE_ENV__';
       const { stdout } = await exec(shell, ['-ilc', `printf '\\0${marker}\\0'; /usr/bin/env -0`], {
         env: inherited, cwd: homedir(), encoding: 'utf8', timeout: 3500, maxBuffer: 1024 * 1024,
       });
@@ -211,7 +211,7 @@ export async function detectAgents(env) {
   }));
 }
 
-const codexOriginator = launchId => launchId ? `FlyCode-${launchId}` : 'FlyCode';
+const codexOriginator = launchId => launchId ? `FlyADE-${launchId}` : 'FlyADE';
 
 export function agentCommand(agent, { nativeId, newId, launchId, fork, resumeCwd, prompt, yolo, cwd, notifications = false } = {}) {
   if (nativeId && !validAgentNativeId(agent, nativeId)) throw new Error('请输入完整的原生会话 ID。');
@@ -227,7 +227,7 @@ export function agentCommand(agent, { nativeId, newId, launchId, fork, resumeCwd
     const override = nativeId && isAbsolute(resumeCwd ?? '') ? resumeCwd : null;
     if (override) options.push('--cd', override);
     const args = nativeId ? ['resume', ...options, nativeId] : [...options, ...initial];
-    return { command: 'codex', args, env: override ? { FLYCODE_WORKTREE_CWD: override }
+    return { command: 'codex', args, env: override ? { FLYADE_WORKTREE_CWD: override }
       : nativeId ? {} : { CODEX_INTERNAL_ORIGINATOR_OVERRIDE: codexOriginator(launchId) } };
   }
   if (agent === 'claude') {
@@ -339,11 +339,10 @@ export function isCodexSubagent(meta) {
   return meta.parent_thread_id || identifiableChild.test(source ?? '') || identifiableChild.test(meta.thread_source ?? '');
 }
 
-export async function findCodexSession(home, cwd, startedAt, endedAt = Date.now(), { launchId, legacyEndedAt } = {}) {
+export async function findCodexSession(home, cwd, startedAt, endedAt = Date.now(), { launchId } = {}) {
   const day = 24 * 60 * 60 * 1000;
   const folders = new Set([startedAt, startedAt + day, endedAt - day, endedAt].map(time => dayFolder(home, time)));
   const matches = new Set();
-  const legacyMatches = new Set();
   const originator = codexOriginator(launchId);
   for (const folder of folders) {
     const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
@@ -360,12 +359,10 @@ export async function findCodexSession(home, cwd, startedAt, endedAt = Date.now(
         const time = Date.parse(meta.timestamp);
         if (!(time >= startedAt && time <= endedAt)) continue;
         if (meta.originator === originator) matches.add(meta.id);
-        else if (meta.originator === 'FlyCode' && time <= legacyEndedAt) legacyMatches.add(meta.id);
       }
     }
   }
-  const candidates = matches.size ? matches : legacyMatches;
-  return candidates.size === 1 ? [...candidates][0] : null;
+  return matches.size === 1 ? [...matches][0] : null;
 }
 
 function relevantFile(file, startedAt) {

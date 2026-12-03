@@ -92,7 +92,7 @@ export const CapturerStore = defineStore('capturerStore', {
 
     async loadWindow(item: WindowBoundAndInfo) {
       try {
-        const image = await window.flycodeCapture.getWindow(item.id)
+        const image = await window.flyadeCapture.getWindow(item.id)
         if (image && this.screenImage) {
           const url = asImageDataUrl(image)
           const decoded = await loadImage(url)
@@ -321,7 +321,7 @@ export const CapturerStore = defineStore('capturerStore', {
     },
 
     exitCapturer() {
-      window.flycodeCapture.cancel()
+      window.flyadeCapture.cancel()
     },
     /**
      * 导出画布为base64字符串
@@ -402,9 +402,9 @@ export const CapturerStore = defineStore('capturerStore', {
       try {
         const image = await this.exportCanvasToBase64()
         if (useDefault) {
-          window.flycodeCapture.finish(image)
+          window.flyadeCapture.finish(image)
         } else {
-          const result = await window.flycodeCapture.saveCopy(image)
+          const result = await window.flyadeCapture.saveCopy(image)
           this.saveError = result?.error ?? ''
         }
       } catch (error) {

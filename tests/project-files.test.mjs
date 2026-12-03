@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { createProjectFiles } from '../desktop/project-files.mjs';
 
 async function fixture(t) {
-  const temp = await realpath(await mkdtemp(join(tmpdir(), 'flycode-files-')));
+  const temp = await realpath(await mkdtemp(join(tmpdir(), 'flyade-files-')));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const root = join(temp, '项目 with spaces');
   const other = join(temp, 'other');
@@ -91,7 +91,7 @@ test('distinguishes binary, skips large files and rejects tampered revisions', a
 test('image previews read only supported images from the selected file scope', async t => {
   const { root, other, captures, api, input } = await fixture(t);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=', 'base64');
-  const shot = 'FlyCode-Screenshot-1800000000000.png';
+  const shot = 'FlyADE-Screenshot-1800000000000.png';
   await Promise.all([
     writeFile(join(root, 'Example.PNG'), png),
     writeFile(join(root, 'large.png'), ''),

@@ -83,7 +83,7 @@ test('a successful capture restores focus and reports the saved file without ope
 });
 
 test('cleanup removes generated screenshot files and preserves unrelated files and symlinks', async t => {
-  const profile = await mkdtemp(join(tmpdir(), 'flycode-capture-clean-'));
+  const profile = await mkdtemp(join(tmpdir(), 'flyade-capture-clean-'));
   t.after(() => rm(profile, { recursive: true, force: true }));
   const root = join(profile, 'captures');
   const generated = join(root, 'selection-Ab3Xy9');
@@ -91,7 +91,7 @@ test('cleanup removes generated screenshot files and preserves unrelated files a
   const outside = join(profile, 'saved');
   await Promise.all([mkdir(generated, { recursive: true }), mkdir(extra, { recursive: true }), mkdir(outside)]);
   await Promise.all([
-    writeFile(join(root, 'FlyCode-Screenshot-1800000000000.png'), 'capture'),
+    writeFile(join(root, 'FlyADE-Screenshot-1800000000000.png'), 'capture'),
     writeFile(join(generated, 'Screenshot.png'), 'capture'),
     writeFile(join(extra, 'Screenshot.png'), 'capture'),
     writeFile(join(extra, 'notes.txt'), 'other'),

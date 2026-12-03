@@ -16,7 +16,7 @@ for (const href of [flyenvLicense, htmlToImageLicense]) {
   document.head.append(link)
 }
 
-const host = window.flycodeCapture
+const host = window.flyadeCapture
 const app = createApp(App)
 app.component('yb-icon', CaptureIcon)
 app.use(createPinia())

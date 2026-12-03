@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { _electron as electron } from 'playwright';
 
-const fixture = await mkdtemp(join(tmpdir(), 'flycode-terminal-fit-'));
+const fixture = await mkdtemp(join(tmpdir(), 'flyade-terminal-fit-'));
 const project = join(fixture, 'Project');
 const shell = join(fixture, 'fixture-shell');
 const profile = join(fixture, 'profile');
@@ -24,7 +24,7 @@ try {
   await writeFile(join(profile, 'preferences.json'), JSON.stringify({ language: 'zh' }));
   await writeFile(shell, `#!/bin/sh
 if [ "$1" = "-ilc" ]; then
-  printf '\\0__FLYCODE_ENV__\\0'
+  printf '\\0__FLYADE_ENV__\\0'
   /usr/bin/env -0
   exit
 fi
@@ -37,7 +37,7 @@ while IFS= read -r line; do
 done
 `);
   await chmod(shell, 0o755);
-  const executablePath = process.env.FLYCODE_TEST_EXECUTABLE;
+  const executablePath = process.env.FLYADE_TEST_EXECUTABLE;
   app = await electron.launch({
     executablePath, args: executablePath ? [] : ['.'],
     env: { ...process.env, FLYADE_DATA_DIR: profile, SHELL: shell },
@@ -53,16 +53,16 @@ done
   await page.getByRole('button', { name: '启动终端', exact: true }).click();
   const host = page.locator('.xterm-host').first();
   await host.locator('.xterm-screen > canvas:not([class])').waitFor();
-  const id = await page.evaluate(async () => (await window.flycode.workspace()).terminals[0].id);
+  const id = await page.evaluate(async () => (await window.flyade.workspace()).terminals[0].id);
   const output = () => page.evaluate(async terminalId => {
-    const snapshot = await window.flycode.attach(terminalId);
+    const snapshot = await window.flyade.attach(terminalId);
     return snapshot?.chunks.map(chunk => chunk.data).join('') ?? '';
   }, id);
   const first = await eventually(async () => (await output()).match(/FIRST_SIZE:(\d+) (\d+)/), 'Shell did not report its startup size');
   const widths = await host.evaluate(node => ({
     host: node.clientWidth, screen: node.querySelector('.xterm-screen').clientWidth,
   }));
-  await page.evaluate(terminalId => window.flycode.write(terminalId, 'size\r'), id);
+  await page.evaluate(terminalId => window.flyade.write(terminalId, 'size\r'), id);
   const current = await eventually(async () => (await output()).match(/CURRENT_SIZE:(\d+) (\d+)/), 'Shell did not report its fitted size');
   console.log('Terminal dimensions', { first: first.slice(1), current: current.slice(1), widths });
   assert.ok(widths.host - widths.screen >= 0 && widths.host - widths.screen <= 24, 'The terminal canvas should fill the available width');
@@ -78,7 +78,7 @@ done
     }, 'Terminal did not refit after resizing');
     if (width === 1060) assert.deepEqual(resized, widths, 'The first fit must match a fit after manually resizing');
   }
-  await page.evaluate(terminalId => window.flycode.write(terminalId, 'exit\r'), id);
+  await page.evaluate(terminalId => window.flyade.write(terminalId, 'exit\r'), id);
   await page.locator('.terminal-deck').waitFor({ state: 'detached' });
 } finally {
   await app?.close().catch(() => {});

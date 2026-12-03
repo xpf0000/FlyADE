@@ -6,7 +6,7 @@ import { delimiter, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { _electron as electron } from 'playwright';
 
-const base = await mkdtemp(join(tmpdir(), 'flycode-desktop-'));
+const base = await mkdtemp(join(tmpdir(), 'flyade-desktop-'));
 const dataDir = join(base, 'profile');
 const projectDir = join(base, '咖啡 Test');
 const downloads = join(base, 'Downloads');
@@ -14,15 +14,15 @@ const desktop = join(base, 'Desktop');
 await mkdir(projectDir);
 const projectGit = (...args) => execFileSync('git', ['-C', projectDir, ...args], { windowsHide: true });
 projectGit('init', '-q');
-projectGit('-c', 'user.name=FlyCode', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Initial commit', '--allow-empty');
+projectGit('-c', 'user.name=FlyADE', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Initial commit', '--allow-empty');
 await mkdir(dataDir);
 await mkdir(downloads);
 await mkdir(desktop);
 await writeFile(join(downloads, '下载示例.txt'), 'Downloaded file');
 await writeFile(join(desktop, '桌面示例.txt'), 'Desktop file');
 await writeFile(join(dataDir, 'preferences.json'), JSON.stringify({ language: 'zh' }));
-const artifacts = process.env.FLYCODE_ARTIFACTS;
-const executablePath = process.env.FLYCODE_TEST_EXECUTABLE;
+const artifacts = process.env.FLYADE_ARTIFACTS;
+const executablePath = process.env.FLYADE_TEST_EXECUTABLE;
 const windows = process.platform === 'win32';
 const agentFixture = join(base, 'claude.cmd');
 if (windows) {
@@ -33,13 +33,13 @@ if (windows) {
     'set /p reply=',
     'if /I "%reply%"=="deliver-live" (',
     '  >session-report.md echo Agent delivery',
-    '  >>"%FLYCODE_AGENT_EVENTS%" echo completed',
+    '  >>"%FLYADE_AGENT_EVENTS%" echo completed',
     '  set /p next=',
     ')',
     'if /I "%reply%"=="deliver" (',
     '  mkdir .deliverables',
     '  >.deliverables\\agent-report.md echo Agent delivery',
-    '  >>"%FLYCODE_AGENT_EVENTS%" echo completed',
+    '  >>"%FLYADE_AGENT_EVENTS%" echo completed',
     ')',
     'exit /b 0',
     '',
@@ -102,7 +102,7 @@ try {
       const spawn = ChildProcess.prototype.spawn;
       const openExternal = shell.openExternal;
       const fixture = { gitReady: false, opened: null };
-      globalThis.flycodeInstallFixture = fixture;
+      globalThis.flyadeInstallFixture = fixture;
       ChildProcess.prototype.spawn = function (options) {
         if (!/[\\/]git\.exe$/i.test(options.file) || !options.args.includes('--version')) return spawn.call(this, options);
         const args = fixture.gitReady ? ['echo', 'git version 2.50.0'] : ['exit', '1'];
@@ -138,10 +138,10 @@ try {
     await zcodeRow.getByRole('button', { name: '安装', exact: true }).click();
     const requirements = page.getByRole('dialog', { name: 'ZCode 安装环境未就绪' });
     await requirements.getByText(/无法运行 Git/).waitFor();
-    assert.equal(await page.evaluate(async () => (await window.flycode.workspace()).terminals.length), 0);
+    assert.equal(await page.evaluate(async () => (await window.flyade.workspace()).terminals.length), 0);
     await requirements.getByRole('button', { name: '下载 FlyEnv' }).click();
-    assert.equal(await app.evaluate(() => globalThis.flycodeInstallFixture.opened), 'https://flyenv.com/download');
-    await app.evaluate(() => { globalThis.flycodeInstallFixture.gitReady = true; });
+    assert.equal(await app.evaluate(() => globalThis.flyadeInstallFixture.opened), 'https://flyenv.com/download');
+    await app.evaluate(() => { globalThis.flyadeInstallFixture.gitReady = true; });
     await requirements.getByRole('button', { name: '重新检测并安装' }).click();
     await install.getByRole('status').getByText('安装失败 · 退出码 19').waitFor({ timeout: 45000 });
     await showAgents.click();
@@ -151,15 +151,15 @@ try {
     await zcodeRow.getByRole('button', { name: '安装', exact: true }).click();
     await install.getByRole('status').getByText('安装完成，已检测到 CLI').waitFor({ timeout: 45000 });
     const result = await page.evaluate(async () => {
-      const state = await window.flycode.workspace();
+      const state = await window.flyade.workspace();
       const terminal = state.terminals.findLast(item => item.installation?.agent === 'zcode');
-      return { terminal: await window.flycode.attach(terminal.id), agent: state.agents.find(item => item.id === 'zcode') };
+      return { terminal: await window.flyade.attach(terminal.id), agent: state.agents.find(item => item.id === 'zcode') };
     });
     assert.match(result.terminal.chunks.map(chunk => chunk.data).join(''), /ZCODE_FIXTURE_INSTALLED/);
     assert.equal(result.agent.available, true);
     assert.equal(result.agent.version, 'fixture-zcode 1.2.3');
     assert.equal(result.agent.path, join(dataDir, 'agent-bin', 'zcode.cmd'));
-    await app.evaluate(() => { globalThis.flycodeInstallFixture.restore(); });
+    await app.evaluate(() => { globalThis.flyadeInstallFixture.restore(); });
     await rm(join(base, 'git.exe'));
     await page.getByRole('button', { name: '返回工作台' }).click();
   }
@@ -356,19 +356,19 @@ try {
   };
   await openShell({ required: false });
   await page.locator('.xterm-screen').waitFor();
-  const id = await page.evaluate(async () => (await window.flycode.workspace()).terminals.find(item => item.running && item.agent === 'shell').id);
-  assert.equal(await page.evaluate(async id => (await window.flycode.attach(id)).cwd, id), await realpath(projectDir));
+  const id = await page.evaluate(async () => (await window.flyade.workspace()).terminals.find(item => item.running && item.agent === 'shell').id);
+  assert.equal(await page.evaluate(async id => (await window.flyade.attach(id)).cwd, id), await realpath(projectDir));
   const command = windows
     ? 'Write-Output ("WORKBENCH_" + "OK"); Write-Output ("项" + "目")\r'
     : "pwd; locale charmap; printf 'WORKBENCH_%s\\n' OK\r";
-  await page.evaluate(({ id, command }) => window.flycode.write(id, command), { id, command });
+  await page.evaluate(({ id, command }) => window.flyade.write(id, command), { id, command });
   const gpuCanvas = page.locator('.xterm-screen > canvas:not([class])');
   await gpuCanvas.waitFor();
   assert.equal(await page.evaluate(() => [...document.fonts].some(font =>
     font.family.replaceAll('"', '') === 'JetBrains Mono' && font.status === 'loaded'
   )), true);
   const cjkReady = () => [...document.fonts].some(font =>
-    font.family.replaceAll('"', '') === 'FlyCode Terminal CJK' && font.status === 'loaded'
+    font.family.replaceAll('"', '') === 'FlyADE Terminal CJK' && font.status === 'loaded'
   );
   await page.waitForFunction(cjkReady);
   assert.equal(await gpuCanvas.evaluate(canvas => {
@@ -384,7 +384,7 @@ try {
   await page.locator('.xterm-rows').getByText(windows ? /^项目$/ : /^UTF-8$/i).waitFor({ timeout: 3500 });
   if (windows) {
     const ttyOutput = () => page.evaluate(async id =>
-      (await window.flycode.attach(id)).chunks.map(chunk => chunk.data).join(''), id);
+      (await window.flyade.attach(id)).chunks.map(chunk => chunk.data).join(''), id);
     const input = page.locator('.xterm-helper-textarea');
     await input.focus();
     await page.keyboard.type("Write-Output ('FIRST_' + 'LINE')");
@@ -406,7 +406,7 @@ try {
     await page.keyboard.press('Enter');
     await page.locator('.xterm-rows').getByText('CLIPBOARD_PASTE_OK', { exact: true }).waitFor({ timeout: 6000 });
     await app.evaluate(({ clipboard }) => {
-      clipboard.writeText = text => { globalThis.flycodeCopiedText = text; };
+      clipboard.writeText = text => { globalThis.flyadeCopiedText = text; };
     });
     const line = await page.locator('.xterm-rows').getByText('SECOND_LINE', { exact: true }).boundingBox();
     assert.ok(line);
@@ -415,7 +415,7 @@ try {
     let copied;
     const copyUntil = Date.now() + 3500;
     while (!copied && Date.now() < copyUntil) {
-      copied = await app.evaluate(() => globalThis.flycodeCopiedText);
+      copied = await app.evaluate(() => globalThis.flyadeCopiedText);
       if (!copied) await delay(100);
     }
     assert.equal(copied, 'SECOND_LINE');
@@ -440,7 +440,7 @@ try {
   if (artifacts) await page.screenshot({ path: join(artifacts, 'terminal.png') });
   await page.reload();
   await page.locator('.xterm-screen').waitFor();
-  assert.equal(await page.evaluate(async id => (await window.flycode.attach(id)).running, id), true);
+  assert.equal(await page.evaluate(async id => (await window.flyade.attach(id)).running, id), true);
   await page.getByRole('button', { name: '返回工作台' }).click();
   await openShell({ required: true });
   const shellTab = label => page.locator('.terminal-tab-list').getByRole('button', { name: label });
@@ -448,7 +448,7 @@ try {
   const firstShell = '终端 1 · 咖啡工坊';
   const secondShell = '终端 2 · 咖啡工坊';
   await terminalCanvas(secondShell).waitFor();
-  const isolated = await page.evaluate(async () => (await window.flycode.workspace()).terminals.find(item => item.running && item.title === '终端 2'));
+  const isolated = await page.evaluate(async () => (await window.flyade.workspace()).terminals.find(item => item.running && item.title === '终端 2'));
   assert.match(isolated.worktree.branch, /^flyade\//);
   assert.notEqual(isolated.cwd, projectDir);
   assert.equal(execFileSync('git', ['-C', isolated.cwd, 'branch', '--show-current'], { encoding: 'utf8' }).trim(), isolated.worktree.branch);
@@ -490,10 +490,10 @@ try {
   await page.getByRole('button', { name: '关闭文件栏', exact: true }).click();
   await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), layoutSize);
   if (artifacts) await page.screenshot({ path: join(artifacts, 'split.png') });
-  const activeIds = await page.evaluate(async () => (await window.flycode.workspace()).terminals
+  const activeIds = await page.evaluate(async () => (await window.flyade.workspace()).terminals
     .filter(item => item.running).map(item => item.id));
   assert.equal(activeIds.length, 2);
-  const exitShell = id => page.evaluate(({ id, command }) => window.flycode.write(id, command),
+  const exitShell = id => page.evaluate(({ id, command }) => window.flyade.write(id, command),
     { id, command: windows ? 'exit 0\r' : 'exit\r' });
   const [otherShell, activeShell] = activeIds;
   await exitShell(activeShell);
@@ -501,7 +501,7 @@ try {
   await page.locator('.terminal-pane').filter({ hasText: '终端 1 · 咖啡工坊' }).waitFor();
   await page.locator('.terminal-tab-list').getByRole('button', { name: '终端 1 · 咖啡工坊' }).and(page.locator('[aria-current="true"]')).waitFor();
   await exitShell(otherShell);
-  const shellOutput = async () => page.evaluate(ids => Promise.all(ids.map(id => window.flycode.attach(id))), activeIds);
+  const shellOutput = async () => page.evaluate(ids => Promise.all(ids.map(id => window.flyade.attach(id))), activeIds);
   let states = await shellOutput();
   const deadline = Date.now() + 10000;
   while (states.some(item => item.running) && Date.now() < deadline) {
@@ -581,7 +581,7 @@ try {
     await app.evaluate(({ BrowserWindow }, bounds) => BrowserWindow.getAllWindows()[0].setBounds(bounds), geometry.previous);
   }
   await page.getByText('默认规则', { exact: true }).waitFor();
-  const snapshot = await page.evaluate(() => window.flycode.workspace());
+  const snapshot = await page.evaluate(() => window.flyade.workspace());
   assert.equal(snapshot.projects[0].name, '咖啡工坊');
   assert.equal(snapshot.sessions[0].attention, true);
   assert.equal(snapshot.sessions[0].nativeId, '12345678-1234-4234-8234-123456789abc');
@@ -622,12 +622,12 @@ try {
     }, { folder: base, commands: ['claude', ...addedAgents.map(([, command]) => command)] });
     const liveRail = page.locator('.running-list');
     const launchFixture = async (title, worktree = false) => {
-      const id = await page.evaluate(input => window.flycode.start(input),
+      const id = await page.evaluate(input => window.flyade.start(input),
         { projectId: snapshot.projects[0].id, title, agent: 'claude', worktree });
       await liveRail.getByRole('button', { name: `${title} · 咖啡工坊` }).click();
       await page.locator('.terminal-pane-header').getByText(`${title} · 咖啡工坊`, { exact: true }).waitFor();
       const until = Date.now() + 8000;
-      while (!await page.evaluate(async id => (await window.flycode.attach(id))?.chunks.map(chunk => chunk.data).join('').includes('AGENT_FIXTURE_READY'), id)) {
+      while (!await page.evaluate(async id => (await window.flyade.attach(id))?.chunks.map(chunk => chunk.data).join('').includes('AGENT_FIXTURE_READY'), id)) {
         if (Date.now() >= until) throw new Error('Agent fixture did not start');
         await delay(100);
       }
@@ -643,7 +643,7 @@ try {
     await page.locator('.terminal-pane').getByRole('button', { name: '结束', exact: true }).click();
     await page.locator('.terminal-deck').waitFor({ state: 'detached' });
     const stopDeadline = Date.now() + 5000;
-    while (await page.evaluate(async id => (await window.flycode.attach(id))?.running, stoppedId)) {
+    while (await page.evaluate(async id => (await window.flyade.attach(id))?.running, stoppedId)) {
       if (Date.now() >= stopDeadline) throw new Error('Stopped Agent fixture is still running');
       await delay(100);
     }
@@ -651,18 +651,18 @@ try {
     const first = await launchFixture('并行测试一');
     const second = await launchFixture('并行测试二');
     const parallel = await page.evaluate(async ids => {
-      const state = await window.flycode.workspace();
+      const state = await window.flyade.workspace();
       return state.sessions.filter(item => ids.includes(item.id) && state.terminals.some(terminal => terminal.id === item.id && terminal.running));
     }, [first, second]);
     assert.equal(parallel.length, 2);
     assert.equal(new Set(parallel.map(item => item.nativeId)).size, 2);
     assert.notEqual(parallel.find(item => item.id === first).cwd, parallel.find(item => item.id === second).cwd);
-    assert.equal(await page.evaluate(({ id, projectId }) => window.flycode.start({ id, projectId }), parallel[0]), parallel[0].id);
+    assert.equal(await page.evaluate(({ id, projectId }) => window.flyade.start({ id, projectId }), parallel[0]), parallel[0].id);
     await split();
     assert.equal(await page.locator('.terminal-panes.split .xterm-screen:visible').count(), 2);
     await page.evaluate(id => {
-      window.flycode.write(id, 'deliver-live');
-      window.flycode.write(id, '\r', true);
+      window.flyade.write(id, 'deliver-live');
+      window.flyade.write(id, '\r', true);
     }, second);
     const firstHeader = page.locator('.terminal-pane-header').filter({ hasText: '并行测试一 · 咖啡工坊' });
     const secondHeader = page.locator('.terminal-pane-header').filter({ hasText: '并行测试二 · 咖啡工坊' });
@@ -672,20 +672,20 @@ try {
     await parallelFiles.getByRole('button', { name: '在文件管理器中定位 session-report.md' }).waitFor();
     assert.equal(await firstHeader.getByRole('button', { name: /查看交付文件/ }).count(), 0);
     await page.keyboard.press('Escape');
-    await page.evaluate(async ids => { await Promise.all(ids.map(id => window.flycode.stop(id))); }, [first, second]);
+    await page.evaluate(async ids => { await Promise.all(ids.map(id => window.flyade.stop(id))); }, [first, second]);
     await page.locator('.terminal-deck').waitFor({ state: 'detached', timeout: 6000 });
     const waitForStops = async ids => {
       const deadline = Date.now() + 6000;
-      while (!await page.evaluate(async ids => (await window.flycode.workspace()).terminals.every(item => !ids.includes(item.id) || !item.running), ids)) {
+      while (!await page.evaluate(async ids => (await window.flyade.workspace()).terminals.every(item => !ids.includes(item.id) || !item.running), ids)) {
         if (Date.now() >= deadline) throw new Error('Agent fixture did not exit');
         await delay(100);
       }
     };
     await waitForStops([first, second]);
     const resumed = await page.evaluate(async ({ first, second, projectId }) => {
-      const reused = await window.flycode.start({ id: second, projectId });
-      const fork = await window.flycode.start({ id: first, projectId });
-      const state = await window.flycode.workspace();
+      const reused = await window.flyade.start({ id: second, projectId });
+      const fork = await window.flyade.start({ id: first, projectId });
+      const state = await window.flyade.workspace();
       return { reused, fork, terminals: state.terminals.filter(item => item.running), sessions: state.sessions };
     }, { first, second, projectId: snapshot.projects[0].id });
     assert.equal(resumed.reused, second);
@@ -693,7 +693,7 @@ try {
     assert.notEqual(resumed.fork, first);
     assert.ok(resumed.terminals.find(item => item.id === resumed.fork).worktree);
     assert.notEqual(resumed.sessions.find(item => item.id === resumed.fork).nativeId, parallel.find(item => item.id === first).nativeId);
-    await page.evaluate(async ids => { await Promise.all(ids.map(id => window.flycode.stop(id))); }, [resumed.reused, resumed.fork]);
+    await page.evaluate(async ids => { await Promise.all(ids.map(id => window.flyade.stop(id))); }, [resumed.reused, resumed.fork]);
     await waitForStops([resumed.reused, resumed.fork]);
 
     for (const [agent, command] of addedAgents) {
@@ -708,10 +708,10 @@ try {
       ].join('\r\n'));
     }
     const additional = await page.evaluate(async ({ projectId, addedAgents }) => {
-      await window.flycode.refreshAgents();
+      await window.flyade.refreshAgents();
       const ids = [];
-      for (const [agent] of addedAgents) ids.push(await window.flycode.start({ projectId, agent }));
-      const state = await window.flycode.workspace();
+      for (const [agent] of addedAgents) ids.push(await window.flyade.start({ projectId, agent }));
+      const state = await window.flyade.workspace();
       const sessions = ids.map(id => state.sessions.find(item => item.id === id));
       const terminals = ids.map(id => state.terminals.find(item => item.id === id));
       return { agents: state.agents.filter(item => addedAgents.some(([agent]) => agent === item.id)), sessions, terminals };
@@ -726,25 +726,25 @@ try {
       const pattern = outputs[index];
       const deadline = Date.now() + 8000;
       for (;;) {
-        const output = await page.evaluate(async id => (await window.flycode.attach(id))?.chunks.map(chunk => chunk.data).join(''), terminal.id);
+        const output = await page.evaluate(async id => (await window.flyade.attach(id))?.chunks.map(chunk => chunk.data).join(''), terminal.id);
         if (pattern.test(output)) break;
         if (Date.now() >= deadline) assert.match(output, pattern);
         await delay(100);
       }
     }
     const additionalIds = additional.terminals.map(item => item.id);
-    await page.evaluate(async ids => { await Promise.all(ids.map(id => window.flycode.stop(id))); }, additionalIds);
+    await page.evaluate(async ids => { await Promise.all(ids.map(id => window.flyade.stop(id))); }, additionalIds);
     await waitForStops(additionalIds);
 
     const otherProject = join(base, '备用项目');
     await mkdir(otherProject);
     await writeFile(join(otherProject, 'terminal-test.txt'), 'File editor beside the terminal.\n');
     const otherId = await page.evaluate(async path => {
-      const project = await window.flycode.openProject(path);
-      return window.flycode.start({ projectId: project.id, agent: 'shell' });
+      const project = await window.flyade.openProject(path);
+      return window.flyade.start({ projectId: project.id, agent: 'shell' });
     }, otherProject);
-    const otherProjectId = await page.evaluate(async id => (await window.flycode.attach(id)).projectId, otherId);
-    await assert.rejects(() => page.evaluate(projectId => window.flycode.start({ projectId, agent: 'shell' }), otherProjectId), /Git 仓库/);
+    const otherProjectId = await page.evaluate(async id => (await window.flyade.attach(id)).projectId, otherId);
+    await assert.rejects(() => page.evaluate(projectId => window.flyade.start({ projectId, agent: 'shell' }), otherProjectId), /Git 仓库/);
     const otherLabel = '终端 2 · 备用项目';
     const otherTab = liveRail.getByRole('button', { name: otherLabel });
     await otherTab.click();
@@ -787,7 +787,7 @@ try {
     await deliveryFile.waitFor({ state: 'hidden' });
     await deliveryFolder.click();
     await deliveryFile.click();
-    const deliveryRoot = await page.evaluate(async id => (await window.flycode.workspace()).sessions.find(session => session.id === id).cwd, id);
+    const deliveryRoot = await page.evaluate(async id => (await window.flyade.workspace()).sessions.find(session => session.id === id).cwd, id);
     assert.notEqual(deliveryRoot, await realpath(projectDir));
     const expectedDelivery = await realpath(join(deliveryRoot, '.deliverables', 'agent-report.md'));
     const revealed = await app.evaluate(async () => {
@@ -817,11 +817,11 @@ try {
     await row.getByRole('button', { name: '会话选项' }).click();
     await row.getByRole('button', { name: '查看终端输出' }).click();
     await page.getByText('已退出 · 0', { exact: true }).waitFor();
-    assert.ok(await page.evaluate(async id => (await window.flycode.attach(id)).chunks.map(chunk => chunk.data).join('').includes('AGENT_FIXTURE_READY'), id));
+    assert.ok(await page.evaluate(async id => (await window.flyade.attach(id)).chunks.map(chunk => chunk.data).join('').includes('AGENT_FIXTURE_READY'), id));
     await backToProject();
     await app.close();
     page = await open();
-    const reopened = await page.evaluate(async id => (await window.flycode.workspace()).sessions.find(item => item.id === id), id);
+    const reopened = await page.evaluate(async id => (await window.flyade.workspace()).sessions.find(item => item.id === id), id);
     assert.equal(reopened.id, id);
     assert.equal(reopened.delivery, undefined);
     console.log('Agent terminal closes on stop and natural exit, switches across projects, and retains output in session history.');
@@ -834,8 +834,8 @@ try {
   await removeProject.waitFor({ state: 'detached' });
   const railProject = page.getByRole('navigation', { name: '本地项目' }).getByRole('button', { name: '咖啡工坊', exact: true });
   await railProject.waitFor({ state: 'detached' });
-  assert.ok(!(await page.evaluate(() => window.flycode.workspace())).sessions.some(row => row.projectId === snapshot.projects[0].id));
-  assert.equal((await page.evaluate(path => window.flycode.openProject(path), projectDir)).id, snapshot.projects[0].id);
+  assert.ok(!(await page.evaluate(() => window.flyade.workspace())).sessions.some(row => row.projectId === snapshot.projects[0].id));
+  assert.equal((await page.evaluate(path => window.flyade.openProject(path), projectDir)).id, snapshot.projects[0].id);
   await railProject.click();
   await page.getByText('旧会话', { exact: true }).waitFor();
 
@@ -843,7 +843,7 @@ try {
   await rename(projectDir, movedProject);
   await symlink(movedProject, projectDir, windows ? 'junction' : 'dir');
   const result = await page.evaluate(async projectId => {
-    try { await window.flycode.start({ projectId, agent: 'shell' }); }
+    try { await window.flyade.start({ projectId, agent: 'shell' }); }
     catch (error) { return error.message; }
     return null;
   }, snapshot.projects[0].id);

@@ -51,7 +51,7 @@ test('OpenCode subscribes with per-launch authentication and follows requests an
 });
 
 test('OpenCode starts a private server, attaches by session ID and submits the first message', { skip: process.platform === 'win32' }, async t => {
-  const cwd = await mkdtemp(join(tmpdir(), 'flycode-opencode-start-'));
+  const cwd = await mkdtemp(join(tmpdir(), 'flyade-opencode-start-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const file = join(cwd, 'opencode');
   const nativeId = 'ses_123456789abcabcdefghijklmn';

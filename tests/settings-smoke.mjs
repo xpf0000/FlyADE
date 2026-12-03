@@ -5,10 +5,10 @@ import { delimiter, join } from 'node:path';
 import { _electron as electron } from 'playwright';
 import { systemLanguage } from '../desktop/preferences.mjs';
 
-const root = await mkdtemp(join(tmpdir(), 'flycode-settings-smoke-'));
+const root = await mkdtemp(join(tmpdir(), 'flyade-settings-smoke-'));
 const profile = join(root, 'profile');
 const project = join(root, 'Example');
-const executablePath = process.env.FLYCODE_TEST_EXECUTABLE;
+const executablePath = process.env.FLYADE_TEST_EXECUTABLE;
 const windows = process.platform === 'win32';
 const codexFixture = join(root, 'codex.cmd');
 let app;
@@ -39,19 +39,19 @@ try {
   }
   let page = await open();
   const detected = systemLanguage(await app.evaluate(({ app }) => app.getPreferredSystemLanguages()));
-  assert.equal(await page.evaluate(async () => (await window.flycode.settings()).language), detected);
+  assert.equal(await page.evaluate(async () => (await window.flyade.settings()).language), detected);
   assert.equal(JSON.parse(await readFile(join(profile, 'preferences.json'), 'utf8')).language, detected);
   if (process.platform === 'darwin') {
     const tray = await app.evaluate(({ app, nativeImage }) => {
       const { join } = process.getBuiltinModule('node:path');
-      const image = nativeImage.createFromPath(join(app.getAppPath(), 'assets/flycode-trayTemplate.png'));
+      const image = nativeImage.createFromPath(join(app.getAppPath(), 'assets/flyade-trayTemplate.png'));
       return { size: image.getSize(), scales: image.getScaleFactors() };
     });
     assert.deepEqual(tray.size, { width: 18, height: 18 });
     assert.deepEqual(tray.scales.sort(), [1, 2]);
   }
   if (detected !== 'zh') {
-    await page.evaluate(() => window.flycode.updateSettings({ language: 'zh' }));
+    await page.evaluate(() => window.flyade.updateSettings({ language: 'zh' }));
     await page.reload();
   }
   await app.evaluate(({ Menu, Tray, BrowserWindow }) => {
@@ -60,7 +60,7 @@ try {
     }
     const setContextMenu = Tray.prototype.setContextMenu;
     Tray.prototype.setContextMenu = function (menu) {
-      globalThis.flycodeTrayMenu = menu;
+      globalThis.flyadeTrayMenu = menu;
       return setContextMenu.call(this, menu);
     };
   });
@@ -68,7 +68,7 @@ try {
   await page.getByLabel('界面语言').selectOption('en');
   let dialog = page.getByRole('dialog', { name: 'Settings' });
   await dialog.waitFor();
-  assert.match(await page.evaluate(() => window.flycode.memory.rules()), /^# FlyADE Memory Rules/);
+  assert.match(await page.evaluate(() => window.flyade.memory.rules()), /^# FlyADE Memory Rules/);
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0].webContents.send('capture:result', { error: 'Global notification in Settings' });
   });
@@ -77,7 +77,7 @@ try {
   await dialogToast.getByRole('button', { name: 'Dismiss notification' }).click();
   await dialogToast.waitFor({ state: 'detached' });
   assert.equal(await dialog.isVisible(), true);
-  assert.deepEqual(await app.evaluate(() => globalThis.flycodeTrayMenu.items.filter(item => item.id).map(item => item.label)),
+  assert.deepEqual(await app.evaluate(() => globalThis.flyadeTrayMenu.items.filter(item => item.id).map(item => item.label)),
     ['Show FlyADE', 'Quit FlyADE']);
   const appAppearance = dialog.getByRole('group', { name: 'App appearance' });
   await appAppearance.getByRole('button', { name: 'System' }).click();
@@ -96,7 +96,7 @@ try {
   assert.equal(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+Shift+8')), true);
   assert.equal(await dialog.getByLabel('Hide FlyADE before capturing').count(), 0);
   const captures = join(profile, 'captures');
-  const screenshot = join(captures, 'FlyCode-Screenshot-1800000000000.png');
+  const screenshot = join(captures, 'FlyADE-Screenshot-1800000000000.png');
   await mkdir(captures, { recursive: true });
   await writeFile(screenshot, 'test capture');
   await writeFile(join(captures, 'keep.txt'), 'untouched');
@@ -132,8 +132,8 @@ try {
       process.getBuiltinModule('node:module').syncBuiltinESMExports();
     }, codexFixture);
     await page.evaluate(async () => {
-      const projectId = (await window.flycode.workspace()).projects[0].id;
-      await window.flycode.start({ projectId, agent: 'codex', title: 'Composer fixture' });
+      const projectId = (await window.flyade.workspace()).projects[0].id;
+      await window.flyade.start({ projectId, agent: 'codex', title: 'Composer fixture' });
     });
     await page.getByRole('button', { name: 'Composer fixture · Example' }).click();
   } else {
@@ -145,7 +145,7 @@ try {
   await viewport.waitFor();
   await viewport.evaluate(node => { node.dataset.originalViewport = 'true'; });
   assert.equal(await viewport.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(255, 252, 246)');
-  const originalId = await page.evaluate(async () => (await window.flycode.workspace()).terminals[0].id);
+  const originalId = await page.evaluate(async () => (await window.flyade.workspace()).terminals[0].id);
   async function checkCodexColors(composer, history, foreground) {
     if (!windows) return;
     const screen = page.locator('.xterm-screen');
@@ -171,16 +171,16 @@ try {
     const window = BrowserWindow.getAllWindows()[0];
     window.close();
     const hidden = !window.isDestroyed() && !window.isVisible();
-    globalThis.flycodeTrayMenu.getMenuItemById('show').click({}, window, window.webContents);
+    globalThis.flyadeTrayMenu.getMenuItemById('show').click({}, window, window.webContents);
     return [hidden, window.isVisible()];
   }), [true, true]);
-  assert.equal(await page.evaluate(async id => (await window.flycode.attach(id)).running, originalId), true);
+  assert.equal(await page.evaluate(async id => (await window.flyade.attach(id)).running, originalId), true);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await dialog.getByRole('group', { name: 'Terminal appearance' }).getByRole('button', { name: 'Dark' }).click();
   await page.locator('html[data-theme="dark"][data-terminal-theme="dark"]').waitFor();
   assert.equal(await viewport.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(30, 33, 31)');
   assert.equal(await viewport.getAttribute('data-original-viewport'), 'true');
-  assert.equal(await page.evaluate(async () => (await window.flycode.workspace()).terminals[0].id), originalId);
+  assert.equal(await page.evaluate(async () => (await window.flyade.workspace()).terminals[0].id), originalId);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await checkCodexColors([57, 59, 57], [66, 68, 66], [238, 236, 229]);
   await page.setViewportSize({ width: 991, height: 680 });
@@ -195,7 +195,7 @@ try {
   await app.evaluate(({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0];
     window.close();
-    setTimeout(() => globalThis.flycodeTrayMenu.getMenuItemById('quit').click({}, window, window.webContents), 30);
+    setTimeout(() => globalThis.flyadeTrayMenu.getMenuItemById('quit').click({}, window, window.webContents), 30);
   });
   await exited;
 
@@ -203,7 +203,7 @@ try {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   dialog = page.getByRole('dialog', { name: 'Settings' });
   await dialog.waitFor();
-  const restored = await page.evaluate(() => window.flycode.settings());
+  const restored = await page.evaluate(() => window.flyade.settings());
   assert.deepEqual(restored, { language: 'en', theme: 'dark', terminalTheme: 'dark', shortcut: 'Control+Alt+Shift+8', attentionSound: true });
   assert.equal(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+Shift+8')), true);
   const clear = dialog.getByRole('button', { name: 'Clear shortcut', exact: true });

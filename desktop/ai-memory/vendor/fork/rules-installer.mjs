@@ -5,10 +5,8 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { openRegularFile } from './RegularFile.mjs';
 import { AtomicFile } from './AtomicFile.mjs';
 import { museConfigHome, piAgentHome } from '../../../agents.mjs';
-const START = '<!-- flycode-ai-memory:start -->';
-const END = '<!-- flycode-ai-memory:end -->';
-const LEGACY_START = '<!-- flyenv-ai-memory:start -->';
-const LEGACY_END = '<!-- flyenv-ai-memory:end -->';
+const START = '<!-- flyade-ai-memory:start -->';
+const END = '<!-- flyade-ai-memory:end -->';
 const CLIENTS = [
     'claudeCode',
     'codex',
@@ -46,7 +44,7 @@ export class MemoryRulesInstaller {
     async destination(client, projectPath) {
         let directory;
         let filename = client === 'claudeCode' ? 'CLAUDE.md' : client === 'antigravity' ? 'GEMINI.md' : client === 'copilotCli' ? 'copilot-instructions.md' : 'AGENTS.md';
-        if (client === 'kiro' && projectPath === undefined) filename = 'flycode-memory.md';
+        if (client === 'kiro' && projectPath === undefined) filename = 'flyade-memory.md';
         if (projectPath !== undefined) {
             if (typeof projectPath !== 'string' || !isAbsolute(projectPath) || projectPath.includes('\0') || !(await stat(projectPath)).isDirectory()) throw new Error('rules_invalid_project');
             directory = await realpath(projectPath);
@@ -97,7 +95,7 @@ export class MemoryRulesInstaller {
 
     async install(client, rules, projectPath) {
         if (!CLIENTS.includes(client) || typeof rules !== 'string' || !rules.trim() || Buffer.byteLength(rules) > 16 * 1024 ||
-            [START, END, LEGACY_START, LEGACY_END].some(marker => rules.includes(marker))) throw new Error('rules_invalid');
+            [START, END].some(marker => rules.includes(marker))) throw new Error('rules_invalid');
         const path = await this.destination(client, projectPath);
         const prior = this.flights.get(path);
         if (prior) {
@@ -131,11 +129,9 @@ export class MemoryRulesInstaller {
             }).decode(buffer);
             const owned = blockIn(existing, START, END);
             if (owned && normalize(owned.content) === normalize(rules)) return { path, unchanged: true };
-            const legacy = owned ? null : blockIn(existing, LEGACY_START, LEGACY_END);
-            const replace = owned ?? (/^# FlyCode (?:Memory Rules|记忆规则)(?:\r?\n|$)/.test(legacy?.content) ? legacy : null);
             const newline = existing.includes('\r\n') ? '\r\n' : '\n';
             const block = `${START}\n${normalize(rules)}\n${END}`.replaceAll('\n', newline);
-            content = replace ? existing.slice(0, replace.from) + block + existing.slice(replace.to)
+            content = owned ? existing.slice(0, owned.from) + block + existing.slice(owned.to)
                 : existing + (existing ? (existing.endsWith('\n') ? newline : newline + newline) : '') + block + newline;
             if (Buffer.byteLength(content) > maxBytes) throw new Error('rules_too_large');
         } finally{

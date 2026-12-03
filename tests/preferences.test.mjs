@@ -7,7 +7,7 @@ import { createPreferences } from '../desktop/preferences.mjs';
 import { loadLocale, translator } from '../desktop/locales/index.mjs';
 
 test('first launch picks a supported system language and preserves explicit choices', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'flycode-language-'));
+  const root = await mkdtemp(join(tmpdir(), 'flyade-language-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const english = join(root, 'english.json');
   assert.equal(createPreferences(english, () => {}, ['en-GB']).get().language, 'en');
@@ -20,7 +20,7 @@ test('first launch picks a supported system language and preserves explicit choi
 });
 
 test('settings persist across restarts and shortcut conflicts leave the previous setting intact', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'flycode-settings-'));
+  const root = await mkdtemp(join(tmpdir(), 'flyade-settings-'));
   const path = join(root, 'preferences.json');
   const shortcuts = [];
   const applyShortcut = value => {

@@ -30,8 +30,8 @@ test('launches native sessions interactively and grants permissions only when se
     ['--yolo', '--session', `session_${id}`]);
   assert.deepEqual(agentCommand('kimi', { prompt: 'keep this in the terminal' }),
     { command: 'kimi', args: [], env: {}, input: 'keep this in the terminal' });
-  assert.deepEqual(agentCommand('opencode', { cwd: '/tmp/Fly Code', nativeId: openId }).args,
-    ['/tmp/Fly Code', '--session', openId]);
+  assert.deepEqual(agentCommand('opencode', { cwd: '/tmp/FlyADE Workspace', nativeId: openId }).args,
+    ['/tmp/FlyADE Workspace', '--session', openId]);
   assert.deepEqual(agentCommand('opencode', { prompt: '--help' }).args, ['--prompt=--help']);
   assert.deepEqual(agentCommand('opencode', { yolo: true }).env, { OPENCODE_PERMISSION: '{"*":"allow"}' });
   assert.equal(adapters.agents.find(agent => agent.id === 'antigravity')?.command, 'agy');
@@ -61,9 +61,9 @@ test('launches native sessions interactively and grants permissions only when se
 });
 
 async function fixture(t) {
-  const base = await mkdtemp(join(tmpdir(), 'flycode-history-'));
+  const base = await mkdtemp(join(tmpdir(), 'flyade-history-'));
   t.after(() => rm(base, { recursive: true, force: true }));
-  const cwd = join(base, 'Fly Code');
+  const cwd = join(base, 'FlyADE Workspace');
   const other = join(cwd, 'nested');
   await mkdir(other, { recursive: true });
   const env = {
@@ -214,9 +214,9 @@ test('indexes only the selected project, preserving native IDs and returning dis
   await jsonl(join(claude, id, 'subagents', `${otherId}.jsonl`), [claudeUser(otherId, cwd, 'Worker', true)]);
 
   const kimiId = `session_${id}`;
-  const kimiDir = join(env.KIMI_CODE_HOME, 'sessions', 'wd_Fly-Code_d76eed4211e7', kimiId);
-  const kimiWrong = join(env.KIMI_CODE_HOME, 'sessions', 'wd_Fly-Code_d76eed4211e7', `ses_${otherId}`);
-  const kimiLegacy = join(env.KIMI_CODE_HOME, 'sessions', 'wd_Fly-Code_d76eed4211e7', `ses_${legacyId}`);
+  const kimiDir = join(env.KIMI_CODE_HOME, 'sessions', 'wd_FlyADE-Workspace_d76eed4211e7', kimiId);
+  const kimiWrong = join(env.KIMI_CODE_HOME, 'sessions', 'wd_FlyADE-Workspace_d76eed4211e7', `ses_${otherId}`);
+  const kimiLegacy = join(env.KIMI_CODE_HOME, 'sessions', 'wd_FlyADE-Workspace_d76eed4211e7', `ses_${legacyId}`);
   const managedId = 'session_b720a0d1-1322-4480-8598-abc000000010';
   const kimiManaged = join(env.KIMI_CODE_HOME, 'sessions', `wm_${otherId}`, managedId);
   await jsonl(join(env.KIMI_CODE_HOME, 'session_index.jsonl'), [

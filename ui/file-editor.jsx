@@ -23,7 +23,7 @@ self.MonacoEnvironment = {
 // Language services stay offline, including when editing package.json or tsconfig.json.
 json.jsonDefaults.setDiagnosticsOptions({ validate: true, enableSchemaRequest: false });
 
-editor.defineTheme('flycode-files', {
+editor.defineTheme('flyade-files', {
   base: 'vs', inherit: true, rules: [],
   colors: {
     'editor.background': '#fffefa',
@@ -34,7 +34,7 @@ editor.defineTheme('flycode-files', {
     'editorCursor.foreground': '#9d3c22',
   },
 });
-editor.defineTheme('flycode-files-dark', {
+editor.defineTheme('flyade-files-dark', {
   base: 'vs-dark', inherit: true, rules: [],
   colors: {
     'editor.background': '#20231e', 'editor.lineHighlightBackground': '#292c25',
@@ -59,7 +59,7 @@ export default function FileEditor({ projectId, path, text, onChange, onSave, th
   const initialText = useRef(text);
 
   useEffect(() => {
-    const uri = Uri.from({ scheme: 'flycode-file', authority: projectId, path: `/${path}` });
+    const uri = Uri.from({ scheme: 'flyade-file', authority: projectId, path: `/${path}` });
     const language = languageFor(path);
     const model = editor.createModel(initialText.current, language, uri);
     const instance = editor.create(mount.current, {
@@ -74,7 +74,7 @@ export default function FileEditor({ projectId, path, text, onChange, onSave, th
     return () => { changed.dispose(); instance.dispose(); model.dispose(); };
   }, [projectId, path]);
 
-  useEffect(() => editor.setTheme(theme === 'dark' ? 'flycode-files-dark' : 'flycode-files'), [theme]);
+  useEffect(() => editor.setTheme(theme === 'dark' ? 'flyade-files-dark' : 'flyade-files'), [theme]);
 
   return <div className="files-monaco" ref={mount} />;
 }

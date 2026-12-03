@@ -5,15 +5,15 @@ import { join } from 'node:path';
 import { prepareMuseAttention } from './attention-muse.mjs';
 import { prepareZcodeAttention } from './attention-zcode.mjs';
 
-const command = reason => `printf '%s\\n' ${reason} >> "$FLYCODE_AGENT_EVENTS"`;
+const command = reason => `printf '%s\\n' ${reason} >> "$FLYADE_AGENT_EVENTS"`;
 const writeJSON = (file, value) => writeFileSync(file, JSON.stringify(value), { mode: 0o600 });
 
 function hookConfig(flag, path, events) {
   return {
     args: [flag, path],
     env: {
-      FLYCODE_AGENT_EVENTS: process.platform === 'win32' ? events.replaceAll('\\', '/') : events,
-      FLYCODE_AGENT_CONFIG: path,
+      FLYADE_AGENT_EVENTS: process.platform === 'win32' ? events.replaceAll('\\', '/') : events,
+      FLYADE_AGENT_CONFIG: path,
     },
   };
 }
@@ -35,14 +35,14 @@ function claudeConfig(folder, events) {
 }
 
 function copilotConfig(folder, events) {
-  writeJSON(join(folder, 'plugin.json'), { name: 'flycode-attention', version: '1.0.0' });
+  writeJSON(join(folder, 'plugin.json'), { name: 'flyade-attention', version: '1.0.0' });
   const hookDir = join(folder, 'hooks');
   mkdirSync(hookDir);
   const hook = (reason, matcher) => ({
     type: 'command',
     ...(matcher ? { matcher } : {}),
     bash: command(reason),
-    powershell: `Add-Content -LiteralPath $env:FLYCODE_AGENT_EVENTS -Value '${reason}'`,
+    powershell: `Add-Content -LiteralPath $env:FLYADE_AGENT_EVENTS -Value '${reason}'`,
     timeoutSec: 2,
   });
   writeJSON(join(hookDir, 'hooks.json'), { version: 1, hooks: {
@@ -74,7 +74,7 @@ export async function agentNotifications(agent, temp, receive, context) {
     catch { /* Cleanup can race with a hook process exiting. */ }
   };
   try {
-    folder = mkdtempSync(join(temp, 'flycode-agent-'));
+    folder = mkdtempSync(join(temp, 'flyade-agent-'));
     const events = join(folder, 'events');
     writeFileSync(events, '', { mode: 0o600 });
     const config = await configure[agent](folder, events, context);

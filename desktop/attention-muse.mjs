@@ -34,6 +34,6 @@ export async function prepareMuseAttention(folder, events, { env = process.env, 
   } }), { mode: 0o600 });
   return {
     args: ['-c', `managed_hooks_path=${JSON.stringify(config)}`],
-    env: { FLYCODE_AGENT_CONFIG: config },
+    env: { FLYADE_AGENT_CONFIG: config },
   };
 }

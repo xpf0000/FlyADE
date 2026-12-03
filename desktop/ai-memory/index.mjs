@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { MemoryAuditStorage, sanitizeAudit } from './audit.mjs';
 import { clientSnippet, CLIENTS, configureMemoryClient, isMemoryClientConfigured } from './clients.mjs';
 import { LegacyMemory, migrateLegacyNotes } from './legacy.mjs';
-import { MemoryMcp } from './mcp.mjs';
+import { MemoryMcp, memoryToolName } from './mcp.mjs';
 import { validateInput } from './vendor/core/validation.mjs';
 import { MEMORY_METHODS, memoryToolResult } from './vendor/fork/MemoryEngine.mjs';
 import { MemoryWorkspace } from './vendor/fork/MemoryWorkspace.mjs';
@@ -12,7 +12,6 @@ import { MemoryRulesInstaller } from './vendor/fork/rules-installer.mjs';
 import { PluginMCPAudit } from './vendor/PluginMCPAudit.mjs';
 
 const failed = error_code => ({ outcome: 'failed', error_code });
-const toolName = method => `flycode_memory_${method}`;
 const isMutation = method => ['store', 'update', 'forget'].includes(method);
 
 class MemoryService {
@@ -29,7 +28,7 @@ class MemoryService {
     this.audit = new PluginMCPAudit(auditStorage?.recent(), row => {
       return sanitizeAudit(row, this.mcp?.connection().token);
     });
-    this.audit.register('ai-memory', MEMORY_METHODS.map(toolName));
+    this.audit.register('ai-memory', MEMORY_METHODS.map(memoryToolName));
     this.clientOperations = new Map();
   }
 
@@ -71,7 +70,7 @@ class MemoryService {
     } catch {
       result = failed(args ? 'operation_failed' : 'invalid_input');
     }
-    const row = this.audit.log(toolName(method), {
+    const row = this.audit.log(memoryToolName(method), {
       args,
       result: memoryToolResult(method, result),
       durationMs: performance.now() - started,

@@ -11,7 +11,7 @@ import { terminalPathText } from '../ui/terminal-input.mjs';
 test('Windows detects a global npm agent shim and skips the Unix shim beside it', {
   skip: process.platform !== 'win32',
 }, async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'FlyCode 中文 & CLI-'));
+  const dir = await mkdtemp(join(tmpdir(), 'FlyADE 中文 & CLI-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const cmd = join(dir, 'opencode.cmd');
   await writeFile(join(dir, 'opencode'), '#!/bin/sh\n');
@@ -34,7 +34,7 @@ test('Windows detects a global npm agent shim and skips the Unix shim beside it'
 test('Windows detects an agent after its first version probe fails', {
   skip: process.platform !== 'win32',
 }, async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'FlyCode CLI retry-'));
+  const dir = await mkdtemp(join(tmpdir(), 'FlyADE CLI retry-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(join(dir, 'opencode.cmd'), [
     '@echo off',
@@ -57,7 +57,7 @@ test('Windows detects an agent after its first version probe fails', {
 test('Windows reports the reasons for both failed version probes', {
   skip: process.platform !== 'win32',
 }, async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'FlyCode CLI failure-'));
+  const dir = await mkdtemp(join(tmpdir(), 'FlyADE CLI failure-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const cmd = join(dir, 'opencode.cmd');
   await writeFile(cmd, [

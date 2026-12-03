@@ -58,6 +58,6 @@ export function listMuseSessions(cwd, env) {
       }
       if (response.id === 2) done(Array.isArray(response.result?.sessions) ? response.result.sessions : []);
     });
-    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'flycode', version: metadata.version } } });
+    send({ id: 1, method: 'initialize', params: { clientInfo: { name: 'flyade', version: metadata.version } } });
   });
 }

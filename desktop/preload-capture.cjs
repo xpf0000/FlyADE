@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-contextBridge.exposeInMainWorld('flycodeCapture', {
+contextBridge.exposeInMainWorld('flyadeCapture', {
   getFrame: () => ipcRenderer.invoke('capture:frame'),
   windowAtPoint: (x, y) => ipcRenderer.invoke('capture:window-at-point', x, y),
   getWindow: id => ipcRenderer.invoke('capture:window-image', id),

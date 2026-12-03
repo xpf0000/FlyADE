@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { _electron as electron } from 'playwright';
 import { terminalPathText } from '../ui/terminal-input.mjs';
 
-const base = await mkdtemp(join(tmpdir(), 'flycode-capture-smoke-'));
+const base = await mkdtemp(join(tmpdir(), 'flyade-capture-smoke-'));
 const dataDir = join(base, 'Test Profile');
 const projectDir = join(base, 'Capture Project');
 const captureDir = join(dataDir, 'captures');
@@ -16,7 +16,7 @@ const inputLog = join(base, 'pty-input');
 const reader = join(base, 'read-pty.cjs');
 const saveCopy = join(projectDir, 'Selected Screenshot.png');
 const discardedCapture = join(base, 'discarded.png');
-const executablePath = process.env.FLYCODE_TEST_EXECUTABLE;
+const executablePath = process.env.FLYADE_TEST_EXECUTABLE;
 const windows = process.platform === 'win32';
 const quote = value => windows ? terminalPathText([value], 'win32') : `'${value.replaceAll("'", "'\\''")}'`;
 const run = promisify(execFile);
@@ -93,9 +93,9 @@ try {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: saveCopy });
     dialog.showMessageBoxSync = () => 1;
     shell.trashItem = path => process.getBuiltinModule('node:fs/promises').rename(path, discardedCapture);
-    globalThis.flycodeRevealedScreenshots = [];
+    globalThis.flyadeRevealedScreenshots = [];
     shell.showItemInFolder = path => {
-      globalThis.flycodeRevealedScreenshots.push(path);
+      globalThis.flyadeRevealedScreenshots.push(path);
     };
 
     // All capture backends in this Electron process use fixtures before opening the selector.
@@ -110,8 +110,8 @@ try {
       const { x, y } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds;
       return { x: x - 32, y: y + 100, width: 300, height: 160 };
     };
-    globalThis.flycodeUseWindowFixture = false;
-    globalThis.flycodeHasNativeFixture = false;
+    globalThis.flyadeUseWindowFixture = false;
+    globalThis.flyadeHasNativeFixture = false;
     if (['darwin', 'win32'].includes(process.platform)) {
       const { join } = process.getBuiltinModule('node:path');
       const require = process.getBuiltinModule('node:module').createRequire(join(app.getAppPath(), 'package.json'));
@@ -119,15 +119,15 @@ try {
       try { nativeModule = require.resolve('@xpf0000/node-window-manager'); }
       catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; }
       if (nativeModule) {
-        globalThis.flycodeHasNativeFixture = true;
+        globalThis.flyadeHasNativeFixture = true;
         const { addon, windowManager } = require(nativeModule);
         const find = windowManager.getWindowAtPoint.bind(windowManager);
         if (process.platform === 'win32') {
           const getBounds = addon.getWindowBounds.bind(addon);
           addon.getWindowBounds = id => id === windowId ? screen.dipToScreenRect(null, windowBounds()) : getBounds(id);
           const workAreas = new Map(screen.getAllDisplays().map(({ id, workArea }) => [id, workArea]));
-          globalThis.flycodeUseRealWindowHit = true;
-          globalThis.flycodeTaskbarProbe = async () => {
+          globalThis.flyadeUseRealWindowHit = true;
+          globalThis.flyadeTaskbarProbe = async () => {
             const selector = BrowserWindow.getAllWindows().find(window => window !== workbench);
             const content = selector.getContentBounds();
             const { id, bounds, workArea: currentWorkArea } = screen.getDisplayMatching(content);
@@ -160,10 +160,10 @@ try {
         }
         windowManager.getDesktopWindowID = () => 0;
         windowManager.getWindowAtPoint = (x, y, excluded) => {
-          if (globalThis.flycodeUseRealWindowHit) return find(x, y, excluded);
+          if (globalThis.flyadeUseRealWindowHit) return find(x, y, excluded);
           const rect = windowBounds();
           const bounds = process.platform === 'win32' ? screen.dipToScreenRect(null, rect) : rect;
-          return globalThis.flycodeUseWindowFixture && x >= bounds.x && y >= bounds.y &&
+          return globalThis.flyadeUseWindowFixture && x >= bounds.x && y >= bounds.y &&
             x < bounds.x + bounds.width && y < bounds.y + bounds.height
             ? { id: windowId, getName: () => windowName, getBounds: windowBounds }
             : { id: 0 };
@@ -175,12 +175,12 @@ try {
       }
     }
     desktopCapturer.getSources = async ({ types }) => {
-      if (globalThis.flycodeUseWindowFixture) {
-        globalThis.flycodeVisibleDuringCapture = workbench.isVisible();
+      if (globalThis.flyadeUseWindowFixture) {
+        globalThis.flyadeVisibleDuringCapture = workbench.isVisible();
       }
       if (types.includes('window')) throw new Error('The overlay should use the native window hit test');
       return screen.getAllDisplays().map(display => {
-        const rounding = globalThis.flycodeOddCaptureSize ? 1 : 0;
+        const rounding = globalThis.flyadeOddCaptureSize ? 1 : 0;
         const width = Math.round(display.bounds.width * display.scaleFactor) - rounding;
         const height = Math.round(display.bounds.height * display.scaleFactor) - rounding;
         const seam = Math.floor(width / 2) * 4;
@@ -200,10 +200,10 @@ try {
         };
       });
     };
-    globalThis.flycodeCaptureClipboardWrites = 0;
+    globalThis.flyadeCaptureClipboardWrites = 0;
     for (const method of ['clear', 'write', 'writeBuffer', 'writeImage', 'writeText', 'writeHTML', 'writeRTF', 'writeBookmark', 'writeFindText']) {
       clipboard[method] = () => {
-        globalThis.flycodeCaptureClipboardWrites++;
+        globalThis.flyadeCaptureClipboardWrites++;
         throw new Error('Unexpected clipboard write');
       };
     }
@@ -223,7 +223,7 @@ try {
   const toolbarSelector = await openSelector(toolbarCapture);
   assert.equal(await page.getByRole('dialog').count(), 0);
   if (windows) {
-    const probe = () => app.evaluate(() => globalThis.flycodeTaskbarProbe?.());
+    const probe = () => app.evaluate(() => globalThis.flyadeTaskbarProbe?.());
     let taskbar = await probe();
     if (taskbar) {
       const until = Date.now() + 2000;
@@ -238,7 +238,7 @@ try {
         assert.ok(taskbar.hit.width * taskbar.hit.height < taskbar.bounds.width * taskbar.bounds.height / 3, JSON.stringify(taskbar));
         const x = taskbar.point.x - taskbar.content.x;
         const y = taskbar.point.y - taskbar.content.y;
-        const hit = await toolbarSelector.evaluate(({ x, y }) => window.flycodeCapture.windowAtPoint(x, y), { x, y });
+        const hit = await toolbarSelector.evaluate(({ x, y }) => window.flyadeCapture.windowAtPoint(x, y), { x, y });
         assert.equal(hit?.id, taskbar.id, 'The selector should offer the taskbar as a window');
         assert.ok(hit.bounds.x <= x && x < hit.bounds.x + hit.bounds.width &&
           hit.bounds.y <= y && y < hit.bounds.y + hit.bounds.height, 'Taskbar highlight should include the pointer');
@@ -249,17 +249,17 @@ try {
     }
   }
   await Promise.all([toolbarSelector.waitForEvent('close'), toolbarSelector.keyboard.down('Escape')]);
-  await app.evaluate(() => { globalThis.flycodeUseRealWindowHit = false; });
+  await app.evaluate(() => { globalThis.flyadeUseRealWindowHit = false; });
   await page.getByRole('button', { name: '打开终端', exact: true }).first().click();
   await page.getByRole('button', { name: '启动终端', exact: true }).click();
   await page.locator('.xterm-screen').waitFor();
   await page.evaluate(async command => {
-    const { terminals: [terminal] } = await window.flycode.workspace();
-    return window.flycode.write(terminal.id, command);
+    const { terminals: [terminal] } = await window.flyade.workspace();
+    return window.flyade.write(terminal.id, command);
   }, `${windows ? '& ' : ''}${quote(process.execPath)} ${quote(reader)} ${quote(inputLog)}\r`);
   const ready = async () => page.evaluate(async () => {
-    const { terminals: [terminal] } = await window.flycode.workspace();
-    const session = await window.flycode.attach(terminal.id);
+    const { terminals: [terminal] } = await window.flyade.workspace();
+    const session = await window.flyade.attach(terminal.id);
     return session.chunks.map(chunk => chunk.data).join('').includes('CAPTURE_PTY_READY');
   });
   const until = Date.now() + 10000;
@@ -283,16 +283,16 @@ try {
   const top = Math.floor(height * 0.26);
   const bottom = Math.floor(height * 0.56);
   await selector.evaluate(() => {
-    window.flycodeTestDrag = {};
+    window.flyadeTestDrag = {};
     window.addEventListener('mousedown', event => {
-      window.flycodeTestDrag.start = { x: event.clientX, y: event.clientY };
+      window.flyadeTestDrag.start = { x: event.clientX, y: event.clientY };
     }, { capture: true, once: true });
     window.addEventListener('mouseup', event => {
-      window.flycodeTestDrag.end = { x: event.clientX, y: event.clientY };
+      window.flyadeTestDrag.end = { x: event.clientX, y: event.clientY };
     }, { capture: true, once: true });
   });
   await drag(selector, left, top, right, bottom);
-  const { start, end } = await selector.evaluate(() => window.flycodeTestDrag);
+  const { start, end } = await selector.evaluate(() => window.flyadeTestDrag);
   await selector.getByRole('toolbar', { name: '截图工具' }).getByRole('button', { name: '矩形', exact: true }).click();
   await drag(selector, left + 30, top + 40, left + 85, top + 85);
   await Promise.all([
@@ -308,7 +308,7 @@ try {
   const png = join(captureDir, fileName);
   await shots.first().locator('time').waitFor();
   assert.equal(await shots.first().getAttribute('title'), fileName);
-  assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), []);
+  assert.deepEqual(await app.evaluate(() => globalThis.flyadeRevealedScreenshots), []);
   const expectedInput = `${quote(png)} `;
   const input = await waitForTerminalInput(expectedInput.length);
   assert.equal(input, expectedInput, 'The PTY must receive only a quoted path and a space.');
@@ -360,21 +360,21 @@ try {
   await page.waitForFunction(() => document.querySelector('.terminal-capture')?.disabled === false);
   assert.deepEqual(await readdir(captureDir), shotsOnDisk);
   assert.equal(await readFile(inputLog, 'utf8'), sentPaths);
-  assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), []);
+  assert.deepEqual(await app.evaluate(() => globalThis.flyadeRevealedScreenshots), []);
 
-  const nativeFixture = await app.evaluate(() => globalThis.flycodeHasNativeFixture);
+  const nativeFixture = await app.evaluate(() => globalThis.flyadeHasNativeFixture);
   if (nativeFixture) {
     await app.evaluate(() => {
-      globalThis.flycodeUseWindowFixture = true;
-      globalThis.flycodeVisibleDuringCapture = undefined;
+      globalThis.flyadeUseWindowFixture = true;
+      globalThis.flyadeVisibleDuringCapture = undefined;
     });
     const selectorOpened = app.waitForEvent('window', { timeout: 15_000 });
     const wholeWindow = page.evaluate(async () => {
-      const { terminals: [terminal] } = await window.flycode.workspace();
-      return window.flycode.capture({ terminalId: terminal.id, hideWindow: true });
+      const { terminals: [terminal] } = await window.flyade.workspace();
+      return window.flyade.capture({ terminalId: terminal.id, hideWindow: true });
     });
     const windowSelector = await prepareSelector(await selectorOpened);
-    const hit = await windowSelector.evaluate(() => window.flycodeCapture.windowAtPoint(100, 150));
+    const hit = await windowSelector.evaluate(() => window.flyadeCapture.windowAtPoint(100, 150));
     assert.equal(hit?.name, 'Capture Fixture Window', JSON.stringify(hit));
     await windowSelector.mouse.click(100, 150);
     const windowToolbar = windowSelector.getByRole('toolbar', { name: '截图工具' });
@@ -398,21 +398,21 @@ try {
         ...image.getSize(),
         pixel: [...pixels.subarray(0, 4)],
         annotated: changed > 30,
-        wasVisible: globalThis.flycodeVisibleDuringCapture,
+        wasVisible: globalThis.flyadeVisibleDuringCapture,
         visibleAfter: BrowserWindow.getAllWindows().some(window => window.isVisible()),
       };
     }, windowPng);
     assert.deepEqual(windowResult, {
       width: 513, height: 257, pixel: [32, 44, 205, 255], annotated: true, wasVisible: true, visibleAfter: true,
     });
-    assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), []);
+    assert.deepEqual(await app.evaluate(() => globalThis.flyadeRevealedScreenshots), []);
   }
   if (windows) {
-    await page.evaluate(() => window.flycode.updateSettings({ shortcut: 'Control+Alt+Shift+F9' }));
+    await page.evaluate(() => window.flyade.updateSettings({ shortcut: 'Control+Alt+Shift+F9' }));
     const shotsBeforeShortcut = await readdir(captureDir);
     const otherOpened = app.waitForEvent('window');
     const { workbenchId, otherId } = await app.evaluate(async ({ BrowserWindow }) => {
-      globalThis.flycodeOddCaptureSize = true;
+      globalThis.flyadeOddCaptureSize = true;
       const [workbench] = BrowserWindow.getAllWindows();
       const other = new BrowserWindow({ width: 320, height: 200, show: false });
       await other.loadURL('about:blank');
@@ -432,11 +432,11 @@ try {
     const [shortcutWindow] = await Promise.all([
       app.waitForEvent('window', { timeout: 15_000 }),
       run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `
-        Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);' -Name CaptureHotkey -Namespace FlyCodeTest
+        Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);' -Name CaptureHotkey -Namespace FlyADETest
         $keys = @(0x11, 0x12, 0x10, 0x78)
-        foreach ($key in $keys) { [FlyCodeTest.CaptureHotkey]::keybd_event($key, 0, 0, [UIntPtr]::Zero) }
+        foreach ($key in $keys) { [FlyADETest.CaptureHotkey]::keybd_event($key, 0, 0, [UIntPtr]::Zero) }
         [Array]::Reverse($keys)
-        foreach ($key in $keys) { [FlyCodeTest.CaptureHotkey]::keybd_event($key, 0, 2, [UIntPtr]::Zero) }
+        foreach ($key in $keys) { [FlyADETest.CaptureHotkey]::keybd_event($key, 0, 2, [UIntPtr]::Zero) }
       `], { windowsHide: true, timeout: 12_000 }),
     ]);
     const shortcutSelector = await prepareSelector(shortcutWindow);
@@ -453,7 +453,7 @@ try {
     assert.match(shortcutFile, /^FlyADE-Screenshot-\d{13}\.png$/);
     const shortcutPath = join(captureDir, shortcutFile);
     await shots.first().and(captureTree.locator(`[title="${shortcutFile}"]`)).waitFor();
-    assert.deepEqual(await app.evaluate(() => globalThis.flycodeRevealedScreenshots), []);
+    assert.deepEqual(await app.evaluate(() => globalThis.flyadeRevealedScreenshots), []);
     const shortcutInput = `${sentPaths}${quote(shortcutPath)} `;
     assert.equal(await waitForTerminalInput(shortcutInput.length), shortcutInput);
     await page.waitForFunction(() => document.hasFocus() && document.activeElement?.classList.contains('xterm-helper-textarea'));
@@ -475,7 +475,7 @@ try {
   await page.getByRole('dialog', { name: '移到废纸篓' }).getByRole('button', { name: '移到废纸篓' }).click();
   await renamed.waitFor({ state: 'detached' });
   assert.equal((await readFile(discardedCapture)).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
-  assert.equal(await app.evaluate(() => globalThis.flycodeCaptureClipboardWrites), 0);
+  assert.equal(await app.evaluate(() => globalThis.flyadeCaptureClipboardWrites), 0);
   console.log('FlyEnv capture smoke passed: overlay, native selection, exact pixels, terminal input, and screenshot management.');
 } finally {
   await app?.close().catch(() => {});

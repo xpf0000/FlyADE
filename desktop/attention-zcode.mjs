@@ -18,8 +18,8 @@ function hook(reason, matcher) {
   const command = process.platform === 'win32' ? systemPowerShell() : '/bin/sh';
   const args = process.platform === 'win32'
     ? ['-NoProfile', '-NonInteractive', '-Command',
-      `if ($env:FLYCODE_AGENT_EVENTS -and [IO.File]::Exists($env:FLYCODE_AGENT_EVENTS)) { Add-Content -LiteralPath $env:FLYCODE_AGENT_EVENTS -Value '${reason}' -Encoding Ascii }`]
-    : ['-c', `if [ -f "$FLYCODE_AGENT_EVENTS" ]; then printf '%s\\n' '${reason}' >> "$FLYCODE_AGENT_EVENTS"; fi`];
+      `if ($env:FLYADE_AGENT_EVENTS -and [IO.File]::Exists($env:FLYADE_AGENT_EVENTS)) { Add-Content -LiteralPath $env:FLYADE_AGENT_EVENTS -Value '${reason}' -Encoding Ascii }`]
+    : ['-c', `if [ -f "$FLYADE_AGENT_EVENTS" ]; then printf '%s\\n' '${reason}' >> "$FLYADE_AGENT_EVENTS"; fi`];
   return { ...(matcher ? { matcher } : {}), hooks: [{ type: 'process', command, args, timeoutMs: 2000 }] };
 }
 
@@ -69,5 +69,5 @@ export async function prepareZcodeAttention(_folder, eventFile, { env = process.
     if (latest === existing) await new AtomicFile().replace(file, next);
     else if (!latest || withAttentionHooks(latest) !== latest) return null;
   }
-  return { args: [], env: { FLYCODE_AGENT_EVENTS: eventFile } };
+  return { args: [], env: { FLYADE_AGENT_EVENTS: eventFile } };
 }

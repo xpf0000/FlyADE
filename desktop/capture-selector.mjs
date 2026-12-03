@@ -44,7 +44,7 @@ function coverWindowsTaskbar(selector, primary) {
 }
 
 async function writeCopy(filePath, png) {
-  const folder = await mkdtemp(join(dirname(filePath), '.flycode-capture-'));
+  const folder = await mkdtemp(join(dirname(filePath), '.flyade-capture-'));
   try {
     const pending = join(folder, 'Screenshot.png');
     await writeFile(pending, png, { mode: 0o600, flag: 'wx' });

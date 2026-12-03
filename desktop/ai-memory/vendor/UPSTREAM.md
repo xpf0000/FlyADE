@@ -8,6 +8,6 @@ come from the plugin manifest. The JavaScript modules were transformed from
 TypeScript with Node's `stripTypeScriptTypes` in `transform` mode and local ESM
 imports use explicit `.mjs` extensions.
 
-FlyCode adds a trusted SQLite migration path to MemoryEngine, ProjectRegistry and
-RecordStore. The public five-tool protocol and FlyEnv backup format are unchanged.
-The memory rules refer to the FlyCode runtime and keep the compatible tool names.
+FlyADE adds a trusted SQLite migration path to MemoryEngine, ProjectRegistry and
+RecordStore. FlyADE publishes the five tools under the `flyade_memory_` prefix
+and uses FlyEnv's memory schemas and backup format.

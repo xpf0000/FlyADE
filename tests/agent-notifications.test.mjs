@@ -82,7 +82,7 @@ function assertProgramStatus(agent, app) {
 }
 
 test('ZCode extends existing CLI hooks and delivers attention to its own launch', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'flycode-zcode-attention-'));
+  const root = await mkdtemp(join(tmpdir(), 'flyade-zcode-attention-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const env = { HOME: root, USERPROFILE: root };
   const configDir = join(root, '.zcode', 'cli');
@@ -105,9 +105,9 @@ test('ZCode extends existing CLI hooks and delivers attention to its own launch'
   const other = await agentNotifications('zcode', root, () => assert.fail('Events are isolated to the originating launch'), { env });
   assert.ok(other);
   t.after(() => other.dispose());
-  assert.notEqual(first.env.FLYCODE_AGENT_EVENTS, other.env.FLYCODE_AGENT_EVENTS);
+  assert.notEqual(first.env.FLYADE_AGENT_EVENTS, other.env.FLYADE_AGENT_EVENTS);
   assert.equal(await readFile(config, 'utf8'), source);
-  await appendFile(first.env.FLYCODE_AGENT_EVENTS, 'approval\r\nunsupported\r\ninput\r\ncompleted\r\n');
+  await appendFile(first.env.FLYADE_AGENT_EVENTS, 'approval\r\nunsupported\r\ninput\r\ncompleted\r\n');
   first.dispose();
   assert.deepEqual(reasons, ['approval', 'input', 'completed']);
 
@@ -119,7 +119,7 @@ test('ZCode extends existing CLI hooks and delivers attention to its own launch'
 test('Muse Windows fallback scopes hooks to the launch and keeps existing managed hooks', {
   skip: process.platform !== 'win32',
 }, async t => {
-  const root = await mkdtemp(join(tmpdir(), 'flycode-muse 中文 & path-'));
+  const root = await mkdtemp(join(tmpdir(), 'flyade-muse 中文 & path-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const env = { ...process.env, USERPROFILE: root, XDG_CONFIG_HOME: root, TMUX: '' };
   const context = { env, version: 'Muse Code 1.4.25' };
@@ -127,7 +127,7 @@ test('Muse Windows fallback scopes hooks to the launch and keeps existing manage
   const adapter = await agentNotifications('muse', root, reason => reasons.push(reason), context);
   assert.ok(adapter);
   t.after(() => adapter.dispose());
-  const config = adapter.env.FLYCODE_AGENT_CONFIG;
+  const config = adapter.env.FLYADE_AGENT_CONFIG;
   const hooks = JSON.parse(await readFile(config, 'utf8')).hooks;
   for (const name of ['UserPromptSubmit', 'Stop', 'StopFailure']) {
     const action = hooks[name][0].hooks[0];
@@ -161,7 +161,7 @@ test('Muse Windows fallback scopes hooks to the launch and keeps existing manage
 });
 
 test('Claude and Copilot hooks record only fixed event kinds', { skip: process.platform === 'win32' }, async t => {
-  const temp = await mkdtemp(join(tmpdir(), 'flycode-attention-test-'));
+  const temp = await mkdtemp(join(tmpdir(), 'flyade-attention-test-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
   for (const agent of ['claude', 'copilot']) {
     const received = [];
@@ -185,6 +185,6 @@ test('Claude and Copilot hooks record only fixed event kinds', { skip: process.p
       timeout.unref();
     })]);
     assert.deepEqual(received, ['approval', 'completed']);
-    assert.equal(await readFile(adapter.env.FLYCODE_AGENT_EVENTS, 'utf8'), 'approval\ncompleted\n');
+    assert.equal(await readFile(adapter.env.FLYADE_AGENT_EVENTS, 'utf8'), 'approval\ncompleted\n');
   }
 });

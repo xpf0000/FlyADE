@@ -10,7 +10,7 @@ import { imageMimeType } from '../desktop/image-formats.mjs';
 import './files.css';
 
 const FileEditor = lazy(() => import('./file-editor.jsx'));
-const dragType = 'application/x-flycode-file';
+const dragType = 'application/x-flyade-file';
 const emptyDocs = new Map();
 const rootEntry = { name: '', path: '', kind: 'directory' };
 const parentOf = path => path.split('/').slice(0, -1).join('/');
@@ -183,7 +183,7 @@ function FileMenu({ actions, x, y, close, restoreFocus }) {
 }
 
 function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, theme, clipboard, setClipboard, docs, changeDocs, reveal }) {
-  const api = window.flycode?.files;
+  const api = window.flyade?.files;
   const projectId = project?.id;
   const captures = projectId === captureFilesId;
   const location = fileLocations.get(projectId);
@@ -892,7 +892,7 @@ export function FilesWorkbench({ children, ...props }) {
     const signature = JSON.stringify(dirty);
     if (signature !== lastDirtyReport.current) {
       lastDirtyReport.current = signature;
-      window.flycode?.files?.trackDirty?.(dirty);
+      window.flyade?.files?.trackDirty?.(dirty);
     }
   }, [allDocs]);
   function changeDocs(update) {

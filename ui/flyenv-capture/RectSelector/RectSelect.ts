@@ -98,7 +98,7 @@ class RectSelect {
       this.editRect = null
       this.selectAble = false
       try {
-        const item = await window.flycodeCapture.windowAtPoint(e.clientX, e.clientY)
+        const item = await window.flyadeCapture.windowAtPoint(e.clientX, e.clientY)
         if (item) await this.chooseHoverRect(item)
       } catch (error) {
         console.warn('Unable to select the window:', error)
@@ -120,7 +120,7 @@ class RectSelect {
     CapturerStore().magnifyingInfo.show = false
     this.selected = true
     CapturerTool.updatePosition(this.editRect)
-    window.flycodeCapture.stopTracking()
+    window.flyadeCapture.stopTracking()
   }
 
   async chooseHoverRect(item?: WindowBoundAndInfo) {
@@ -146,7 +146,7 @@ class RectSelect {
   }
 
   private finishSelection(rect: Rect, id: number | null) {
-    window.flycodeCapture.stopTracking()
+    window.flyadeCapture.stopTracking()
     CapturerStore().magnifyingInfo.show = false
     this.editRect = rect
     this.editRectId = id

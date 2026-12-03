@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { _electron as electron } from 'playwright';
 
-const fixture = await mkdtemp(join(tmpdir(), 'flycode-terminal-links-'));
+const fixture = await mkdtemp(join(tmpdir(), 'flyade-terminal-links-'));
 const project = join(fixture, 'Project');
 const command = join(fixture, 'fixture-shell');
 const profile = join(fixture, 'profile');
@@ -28,7 +28,7 @@ try {
   await writeFile(join(profile, 'preferences.json'), JSON.stringify({ language: 'zh' }));
   await writeFile(command, `#!/bin/sh
 if [ "$1" = "-ilc" ]; then
-  printf '\\0__FLYCODE_ENV__\\0'
+  printf '\\0__FLYADE_ENV__\\0'
   /usr/bin/env -0
   exit
 fi
@@ -41,7 +41,7 @@ done
 `);
   await chmod(command, 0o755);
 
-  const executablePath = process.env.FLYCODE_TEST_EXECUTABLE;
+  const executablePath = process.env.FLYADE_TEST_EXECUTABLE;
   app = await electron.launch({
     executablePath, args: executablePath ? [] : ['.'],
     env: { ...process.env, FLYADE_DATA_DIR: profile, SHELL: command },
@@ -69,11 +69,11 @@ done
   await page.getByRole('button', { name: '启动终端', exact: true }).click();
   const screen = page.locator('.xterm-screen').first();
   await screen.locator('> canvas:not([class])').waitFor();
-  const id = await page.evaluate(async () => (await window.flycode.workspace()).terminals[0].id);
-  await page.evaluate(id => window.flycode.write(id, 'size\r'), id);
+  const id = await page.evaluate(async () => (await window.flyade.workspace()).terminals[0].id);
+  await page.evaluate(id => window.flyade.write(id, 'size\r'), id);
 
   const size = await eventually(() => page.evaluate(async id => {
-    const snapshot = await window.flycode.attach(id);
+    const snapshot = await window.flyade.attach(id);
     return snapshot.chunks.map(chunk => chunk.data).join('').match(/SIZE:(\d+) (\d+)/)?.slice(1).map(Number);
   }, id), 'The fixture terminal did not report its size');
   async function clickLink(row) {
@@ -105,7 +105,7 @@ done
   await clickLink(1);
   await eventually(async () => (await state()).opened.includes(plainLink), 'The plain terminal URL was not routed to the system browser');
   const result = await page.evaluate(async () => {
-    try { await window.flycode.openTerminalLink('file:///tmp/example'); }
+    try { await window.flyade.openTerminalLink('file:///tmp/example'); }
     catch (error) { return error.message; }
     return null;
   });
@@ -114,7 +114,7 @@ done
   assert.deepEqual((await state()).dialogs, [richLink, richLink, plainLink]);
   assert.equal(await page.evaluate(() => window.terminalLinkConfirmations), 0);
 
-  await page.evaluate(id => window.flycode.write(id, 'exit\r'), id);
+  await page.evaluate(id => window.flyade.write(id, 'exit\r'), id);
   await page.locator('.terminal-deck').waitFor({ state: 'detached' });
   console.log('Terminal link smoke passed: OSC 8, plain HTTP, confirmation, cancel and blocked file URLs.');
 } finally {

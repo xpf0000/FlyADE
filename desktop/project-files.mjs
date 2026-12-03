@@ -289,7 +289,7 @@ export function createProjectFiles({ getProjectRoot, getCaptureRoot, trashItem, 
       const before = plan.sources[index];
       return relative(before.path, source.path) || !sameItem(before, source);
     })) throw changed();
-    const stage = await mkdtemp(join(currentFolder.path, '.flycode-copy-'));
+    const stage = await mkdtemp(join(currentFolder.path, '.flyade-copy-'));
     const applied = [];
     let preserveStage = false;
     try {
@@ -352,7 +352,7 @@ export function createProjectFiles({ getProjectRoot, getCaptureRoot, trashItem, 
     }
     if (!entries.length) return { paths: [] };
 
-    const stage = move ? null : await mkdtemp(join(folder.path, '.flycode-copy-'));
+    const stage = move ? null : await mkdtemp(join(folder.path, '.flyade-copy-'));
     const completed = [];
     try {
       if (stage) {
@@ -415,7 +415,7 @@ export function createProjectFiles({ getProjectRoot, getCaptureRoot, trashItem, 
       const data = current.hasBom ? Buffer.concat([bom, Buffer.from(text)]) : Buffer.from(text);
       if (data.length > maxTextBytes) throw new Error('只能保存不超过 2 MiB 的 UTF-8 文本。');
       await access(item.path, constants.W_OK);
-      const stage = await mkdtemp(join(dirname(item.path), '.flycode-save-'));
+      const stage = await mkdtemp(join(dirname(item.path), '.flyade-save-'));
       try {
         const temporary = join(stage, 'content');
         const fd = await open(temporary, 'wx', current.mode);
@@ -453,7 +453,7 @@ export function createProjectFiles({ getProjectRoot, getCaptureRoot, trashItem, 
       });
       if (existing && existing.ino === item.info.ino && existing.dev === item.info.dev && !actualNames.includes(name)) {
         // Case-only and normalization-only renames on a case-insensitive volume.
-        const stage = await mkdtemp(join(folder, '.flycode-rename-'));
+        const stage = await mkdtemp(join(folder, '.flyade-rename-'));
         const temporary = join(stage, 'entry');
         try {
           renameSync(item.path, temporary);

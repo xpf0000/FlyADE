@@ -8,7 +8,7 @@ import { createProjectWorktree, listProjectWorktrees } from '../desktop/project-
 import { projectPath } from '../desktop/workspace.mjs';
 
 test('worktrees use separate branches and preserve the project subdirectory', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'flycode-worktrees-'));
+  const dir = await mkdtemp(join(tmpdir(), 'flyade-worktrees-'));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }));
   const repo = join(dir, 'repository');
   const working = join(repo, 'nested project');
@@ -17,7 +17,7 @@ test('worktrees use separate branches and preserve the project subdirectory', as
   git('init', '-q');
   await writeFile(join(working, 'data.txt'), 'committed');
   git('add', '.');
-  git('-c', 'user.name=FlyCode', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Initial commit');
+  git('-c', 'user.name=FlyADE', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'Initial commit');
   await writeFile(join(working, 'data.txt'), 'local changes');
 
   const options = { dataPath: dir, projectId: 'p', project: projectPath(working), env: process.env };
@@ -34,7 +34,7 @@ test('worktrees use separate branches and preserve the project subdirectory', as
 });
 
 test('worktree creation gives a clear error for non-Git folders and uncommitted repositories', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'flycode-no-git-'));
+  const dir = await mkdtemp(join(tmpdir(), 'flyade-no-git-'));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }));
   const options = { dataPath: dir, projectId: 'p', project: projectPath(dir), env: process.env };
   await assert.rejects(createProjectWorktree(options), /Git 仓库/);

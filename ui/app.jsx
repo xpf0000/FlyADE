@@ -14,10 +14,10 @@ import ScrollArea from './scroll-area.jsx';
 import { ToastProvider, useToast } from './toast.jsx';
 import { defaultPreferences } from '../desktop/preference-defaults.mjs';
 import { fileLocations } from '../desktop/file-locations.mjs';
-import appIcon from '../assets/flycode-app.png';
+import appIcon from '../assets/flyade-app.png';
 import './style.css';
 
-const api = window.flycode;
+const api = window.flyade;
 const mac = navigator.platform.startsWith('Mac');
 const systemAppearance = matchMedia('(prefers-color-scheme: dark)');
 const resolveTheme = mode => mode === 'system' ? (systemAppearance.matches ? 'dark' : 'light') : mode;
@@ -341,8 +341,8 @@ function App({ initialSettings }) {
   const [data, setData] = useState(empty);
   const [ready, setReady] = useState(false);
   const [painted, setPainted] = useState(false);
-  const [active, setActive] = useState(() => initialValue('flycode.project'));
-  const [terminalView, setTerminalView] = useState(() => ({ id: initialValue('flycode.terminal'), split: null }));
+  const [active, setActive] = useState(() => initialValue('flyade.project'));
+  const [terminalView, setTerminalView] = useState(() => ({ id: initialValue('flyade.terminal'), split: null }));
   const { id: terminalId, split, output } = terminalView;
   const [panel, showPanel] = useState(false);
   const [mode, setMode] = useState('context');
@@ -355,7 +355,7 @@ function App({ initialSettings }) {
   const [installProblems, setInstallProblems] = useState(null);
   const [menu, setMenu] = useState(null);
   const showNotice = useToast();
-  const [filesScope, setFilesScope] = useState(() => initialValue('flycode.files-open') ? 'project' : null);
+  const [filesScope, setFilesScope] = useState(() => initialValue('flyade.files-open') ? 'project' : null);
   const [fileReveal, setFileReveal] = useState(null);
   const [workspaceKey, setWorkspaceKey] = useState(0);
   const [drafts, setDrafts] = useState({});
@@ -552,13 +552,13 @@ function App({ initialSettings }) {
   function hideTerminal() {
     setWorkspaceKey(value => value + 1);
     setTerminalView({ id: null, split: null });
-    storeSelection('flycode.terminal', null);
+    storeSelection('flyade.terminal', null);
   }
 
   function chooseProject(id) {
     setFileReveal(null);
     setActive(id);
-    storeSelection('flycode.project', id);
+    storeSelection('flyade.project', id);
     hideTerminal();
     setMenu(null);
     changeScope('project');
@@ -577,7 +577,7 @@ function App({ initialSettings }) {
     if (!item.installation && item.projectId !== activeId) {
       setFileReveal(null);
       setActive(item.projectId);
-      storeSelection('flycode.project', item.projectId);
+      storeSelection('flyade.project', item.projectId);
       changeScope('project');
     }
     setTerminalView(view => {
@@ -589,7 +589,7 @@ function App({ initialSettings }) {
         : panes?.includes(view.output?.id) ? view.output : null;
       return { id: item.id, split: panes, output: retainedOutput };
     });
-    storeSelection('flycode.terminal', item.id);
+    storeSelection('flyade.terminal', item.id);
     setMenu(null);
   }
 
@@ -620,7 +620,7 @@ function App({ initialSettings }) {
     const next = scope === filesScope ? null : scope;
     setFileReveal(null);
     setFilesScope(next);
-    storeSelection('flycode.files-open', next === 'project' ? 'true' : null);
+    storeSelection('flyade.files-open', next === 'project' ? 'true' : null);
   }
 
   function revealDelivery(session, path) {
@@ -629,7 +629,7 @@ function App({ initialSettings }) {
       if (target.projectId !== activeId) chooseProject(target.projectId);
       setFileReveal(target);
       setFilesScope('project');
-      storeSelection('flycode.files-open', 'true');
+      storeSelection('flyade.files-open', 'true');
       closeModal();
     });
   }
