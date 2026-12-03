@@ -1,43 +1,131 @@
 # FlyADE
 
-[English](README.md)
+[English](README.md) · [下载](https://github.com/xpf0000/FlyADE/releases/latest) · [问题反馈](https://github.com/xpf0000/FlyADE/issues)
 
-FlyADE 是给在终端里使用 AI 编程助手的开发者做的桌面工作台。打开一个本地项目，就能在同一个窗口里启动或继续 Agent 会话、查看文件、使用终端和查阅项目记忆。
+**让 AI CLI 开发工作流集中在一个工作台。**
 
-## 能帮你做什么
+FlyADE 是一个开源桌面工作台，让使用 AI 编程 CLI 进行日常开发变得更加方便。
 
-- **用 Git worktree 并行工作。** 项目空闲时，可以在项目目录或新建 worktree 中启动终端。只要该项目已有终端在运行，每个新终端都会在独立的 worktree 和分支里启动。worktree 从当前提交创建，退出终端后会保留。
-- **接着上次的对话做。** 按项目查看 Agent 保存的会话，按标题搜索或按 Agent 筛选，选中后从原来的对话继续。
-- **及时知道什么时候需要你。** 去做别的事时，支持的 Agent 遇到待审批、待回复或完成本轮工作，会出现在「关注」里。点一下提醒，就能回到对应终端。
-- **少重复交代项目背景。** 把项目约定、常用命令和关键决策记在「AI 记忆」里。记忆保存在本机，换 Agent 也能复用。中途切换 Agent 时，还可以把当前进度和下一步一起交接过去。
-- **把看到的问题直接交给 Agent。** 在终端旁边浏览项目、编辑代码或 Markdown、预览图片。发现界面问题，可以截取窗口或选区，标注后把截图路径插入对话。
+使用 AI Agent 开发时，我们往往需要同时处理多个项目、终端窗口、文件、截图和对话。可能需要反复向 Agent 解释关联项目的背景，在多个终端之间切换查看任务状态，或者在文件夹中寻找 Agent 刚刚生成的文件。
 
-支持 **Codex、Claude Code、Kimi Code、OpenCode、GitHub Copilot CLI、Antigravity CLI、ZCode、Muse Code、Pi 和 Kiro CLI**，也能打开普通终端。自动提醒的可用性取决于 Agent 及其版本。应用提供简体中文和英文界面。
+FlyADE 把这些日常工具和操作集中到一个应用里。你可以继续使用自己熟悉的 AI Agent、编辑器和开发方式。
+
+![screen-zh](./screen-zh-1.png)
+
+## 下载
+
+FlyADE 支持 macOS、Windows 和 Linux。
+
+| 平台 | 下载 |
+| --- | --- |
+| macOS | [Apple Silicon / Intel 版本](https://github.com/xpf0000/FlyADE/releases/latest) |
+| Windows | [x64 安装版 / 便携版](https://github.com/xpf0000/FlyADE/releases/latest) |
+| Linux | [x64 / ARM64 DEB 和 RPM 安装包](https://github.com/xpf0000/FlyADE/releases/latest) |
+
+打开 [最新版本发布页面](https://github.com/xpf0000/FlyADE/releases/latest)，展开 **Assets**，选择适合自己操作系统和 CPU 架构的安装包。
+
+## FlyADE 能帮你做什么
+
+### 整理项目和背景信息
+
+一个开发任务可能同时涉及业务应用、公共框架、后端服务，甚至同一个项目的多个版本。
+
+在一个地方管理本地项目，添加项目说明，记录各个项目之间的关联关系。开始新任务时，可以复用这些背景信息，不必每次都向 Agent 从头解释一遍。
+
+### 更方便地管理多个 Agent 和终端
+
+在同一个工作区运行不同的 AI 编程 CLI，也可以打开普通 Shell 终端。在多个会话之间切换，或者并排查看终端，不必在桌面上打开一堆独立窗口。
+
+**关注**面板集中显示受支持 Agent 的重要状态，例如等待授权、需要回复、完成当前轮次或发生错误。点击提醒即可回到对应终端。
+
+### 浏览文件、编辑代码和处理截图
+
+并不是每次查看或修改文件都需要打开一个完整的 IDE。在终端旁边浏览项目文件、快速编辑代码或 Markdown，并直接预览图片。
+
+遇到需要向 Agent 展示的界面问题时，可以截取窗口或屏幕选区，对截图进行标注，再把截图路径插入当前对话。不必反复切换应用、寻找截图文件。
+
+### 查看 Agent 的工作结果
+
+Agent 完成任务后，应该能够方便地找到它生成或修改的文件。
+
+查看某次会话中发生变更的文件，并直接在系统文件管理器中打开，快速定位 Agent 的工作产出。
+
+### 继续之前的对话
+
+按项目查看 Agent 的原生会话历史，按标题搜索、按 Agent 筛选，并通过 Agent 自身的会话机制继续之前的对话。
+
+继续之前的任务，不需要在另一个聊天界面中重新建立对话上下文。
+
+### 使用 Git worktree 并行处理任务
+
+通过 Git worktree 和独立分支隔离同一个仓库中的并行任务。
+
+项目空闲时，可以在主目录或新建的 worktree 中启动终端。当项目已经有终端在运行时，每个新终端都会在独立的 worktree 和分支中启动。worktree 基于某个提交创建，终端关闭后也会保留在磁盘上。
+
+### 在不同 Agent 之间复用项目知识
+
+使用 **AI 记忆**保存项目约定、常用命令、偏好、决策、操作流程和项目状态等信息。支持全局和项目级记忆，在本机搜索和管理，并通过内置 MCP Server 提供给兼容的 Agent 使用。
+
+如果在任务中途切换 Agent，也可以通过任务交接传递当前进度和下一步计划，减少重复说明。
+
+## 支持的 AI 编程 CLI
+
+FlyADE 直接运行原生 CLI，使用它们自身的登录认证和会话机制。
+
+| Agent | 官网或官方文档 |
+| --- | --- |
+| Codex | [官方文档](https://learn.chatgpt.com/docs/codex/cli) |
+| Claude Code | [官方文档](https://code.claude.com/docs/en/setup) |
+| Kimi Code | [官方文档](https://moonshotai.github.io/kimi-code/en/guides/getting-started.html) |
+| OpenCode | [官方文档](https://opencode.ai/docs/) |
+| GitHub Copilot CLI | [官方文档](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) |
+| Antigravity CLI | [官方文档](https://antigravity.google/docs/getting-started?tab=cli) |
+| ZCode | [GitHub](https://github.com/zai-org/ZCode) |
+| Muse Code | [官方文档](https://dev.meta.ai/docs/muse-code) |
+| Pi | [官网](https://pi.dev/) |
+| Kiro CLI | [官方文档](https://kiro.dev/docs/getting-started/installation/) |
+
+同时支持普通 Shell 终端。原生历史记录、会话恢复以及自动状态提醒的可用性取决于具体 Agent 及其版本。
+
+FlyADE 提供简体中文和英文界面。
 
 ## 开始使用
 
-在「本机 Agent」中点击「安装」，FlyADE 会在内置终端运行官方安装命令，结束后刷新 PATH 并检测 CLI。首次启动 Agent 时按提示登录。从源码运行 FlyADE 需要 Node.js 24 和 npm。
+1. [下载并安装 FlyADE](https://github.com/xpf0000/FlyADE/releases/latest)。
+2. 选择「打开文件夹」，添加一个已有的本地项目。
+3. 选择已安装的 Agent 启动会话。如果需要安装 Agent，打开「本机 Agent」，点击对应 Agent 旁边的「安装」。
+4. 如果 Agent 提示登录，按照其自身的指引完成认证。
+5. 开始新任务，或者通过「原生历史」继续之前的对话。
 
-### CLI 安装环境
+FlyADE 会在内置终端中运行官方 CLI 安装命令，安装结束后刷新 PATH 并重新检测 CLI。
 
-FlyADE 在启动安装命令前重新读取 PATH。缺少必需工具时，弹窗会列出检测结果，提供 [FlyEnv 下载](https://flyenv.com/download)，并可在配置好环境后重新检测并安装。
+<details>
+<summary>CLI 安装环境要求</summary>
 
-Windows 安装使用系统自带的 Windows PowerShell。macOS 和 Linux 安装使用 `/bin/bash`。下表列出 FlyADE 所用安装方式的额外要求。
+FlyADE 会在启动安装命令前重新读取 PATH。如果缺少必需工具，弹窗会显示环境检测结果，提供 [FlyEnv 下载](https://flyenv.com/download)，并支持配置环境后重新检测。
+
+Windows 使用系统自带的 Windows PowerShell；macOS 和 Linux 使用 `/bin/bash`。下表列出 FlyADE 所用安装方式的额外要求。
 
 | CLI | Windows | macOS / Linux |
 | --- | --- | --- |
-| [Codex](https://learn.chatgpt.com/docs/codex/cli) | Windows 10 1809+，使用官方独立安装脚本 | `curl`、`sh`、`tar` |
-| [Claude Code](https://code.claude.com/docs/en/setup) | Windows 10 1809+，Git Bash 可选 | `curl`，macOS 13+，Linux 发行版要求见官方文档 |
-| [Kimi Code](https://moonshotai.github.io/kimi-code/en/guides/getting-started.html) | 首次启动前需要 Git for Windows 的 Git Bash。自定义路径可设 `KIMI_SHELL_PATH` | `curl`、`tar`，以及 `shasum` 或 `sha256sum` |
-| [OpenCode](https://opencode.ai/docs/) | 使用官方 x64 或 ARM64 CLI 压缩包 | `curl`、`tar` |
-| [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) | 可用的 WinGet，或 Node.js 22+ 和 npm | `curl`、`tar` |
-| [Antigravity CLI](https://antigravity.google/docs/getting-started?tab=cli) | 使用官方 PowerShell 安装脚本 | `curl`、`tar`，官方脚本选择适配系统的发布包 |
-| [ZCode](https://github.com/zai-org/ZCode/blob/v4.0.0/apps/zcode-cli/docs/usage/01-quickstart.md) | Git。构建需要 Node.js 24.14+、npm 与 pnpm 10.33.2，安装流程会准备缺少的 Node.js 和 pnpm | 同 Windows。下载便携 Node.js 时还需要 `curl` 和 `tar` |
-| [Muse Code](https://dev.meta.ai/docs/muse-code) | 官方 PowerShell 安装脚本 | `curl`、`tar` |
-| [Pi](https://pi.dev/) | 官方 PowerShell 脚本按需安装 Node.js。Git Bash 可选 | `curl`、`sh`、`tar`。安装脚本按需安装 Node.js |
-| [Kiro CLI](https://kiro.dev/docs/getting-started/installation/) | Windows 11，官方 MSI 安装包 | `curl`、`unzip`，以及 macOS 的 `shasum` 或 Linux 的 `sha256sum` |
+| Codex | Windows 10 1809+，使用官方独立安装程序 | `curl`、`sh`、`tar` |
+| Claude Code | Windows 10 1809+，Git Bash 可选 | `curl`，macOS 13+；Linux 发行版要求见官方文档 |
+| Kimi Code | 首次启动前需要 Git for Windows 的 Git Bash。自定义路径可设置 `KIMI_SHELL_PATH` | `curl`、`tar`，以及 `shasum` 或 `sha256sum` |
+| OpenCode | 官方 x64 或 ARM64 CLI 压缩包 | `curl`、`tar` |
+| GitHub Copilot CLI | 可用的 WinGet，或 Node.js 22+ 和 npm | `curl`、`tar` |
+| Antigravity CLI | 官方 PowerShell 安装程序 | `curl`、`tar`，官方安装程序会选择适配系统的版本 |
+| ZCode | Git。构建需要 Node.js 24.14+、npm 和 pnpm 10.33.2；安装流程会按需准备 Node.js 和 pnpm | 同 Windows。下载便携版 Node.js 时还需要 `curl` 和 `tar` |
+| Muse Code | 官方 PowerShell 安装程序 | `curl`、`tar` |
+| Pi | 官方 PowerShell 安装程序会按需准备 Node.js。Git Bash 可选 | `curl`、`sh`、`tar`；安装程序会按需准备 Node.js |
+| Kiro CLI | Windows 11，官方 MSI 安装包 | `curl`、`unzip`，以及 macOS 的 `shasum` 或 Linux 的 `sha256sum` |
 
-### 从源码运行 FlyADE
+</details>
+
+## 开发
+
+FlyADE 基于 Electron、Vue、xterm.js 和 node-pty 构建。
+
+从源码运行需要 Node.js 24 或更高版本以及 npm：
 
 ```sh
 git clone https://github.com/xpf0000/FlyADE.git
@@ -46,14 +134,16 @@ npm ci
 npm run dev
 ```
 
-在 FlyADE 里选择「打开文件夹」，添加一个已有项目。选一个 Agent 开始新会话，或从「原生历史」接着上次的对话做。
-
 <details>
 <summary>构建桌面安装包</summary>
 
-在 Apple Silicon Mac 上安装依赖后，运行 `npm run package:mac`。
+在 Apple Silicon Mac 上安装依赖后运行：
 
-在 Windows x64 上，先安装 Visual Studio C++ 构建工具和 Windows SDK，再在项目目录里用 PowerShell 执行以下命令。安装包生成在 `release` 目录。
+```sh
+npm run package:mac
+```
+
+在 Windows x64 上，先安装 Visual Studio C++ 构建工具和 Windows SDK，再在项目目录中使用 PowerShell 执行以下命令。安装包会生成在 `release` 目录。
 
 ```powershell
 $env:LINK = 'runtimeobject.lib windowsapp.lib'
@@ -64,10 +154,25 @@ npm.cmd run package:win:installer
 
 </details>
 
-### GitHub 发布
+<details>
+<summary>发布 GitHub Release</summary>
 
-发布新版本时，先更新 `package.json` 的版本号，再推送匹配的 `v<版本号>` 标签。GitHub Actions 会构建三个平台的安装包，并统一发布到 [Releases](https://github.com/xpf0000/FlyADE/releases)。也可以在分支上手动运行 **Build and release FlyADE** 验证打包，从运行记录下载产物。
+更新 `package.json` 中的版本号，并推送匹配的 `v<版本号>` 标签。GitHub Actions 会构建安装包，并统一发布到 [Releases](https://github.com/xpf0000/FlyADE/releases)。
+
+也可以在分支上手动运行 **Build and release FlyADE** 工作流来验证打包，并从工作流运行记录中下载产物。
+
+</details>
+
+## 反馈与贡献
+
+FlyADE 的出发点很简单：让日常 AI 编程工作少一些窗口切换，少一些重复解释，少一些不必要的操作。
+
+欢迎提交 Bug 反馈、功能建议、翻译和 Pull Request。你可以在 [GitHub Issues](https://github.com/xpf0000/FlyADE/issues) 分享使用体验或提出改进建议。
+
+FlyADE 和 [FlyEnv](https://github.com/xpf0000/FlyEnv) 是同一产品家族中两个独立的开源开发工具。FlyEnv 帮助管理本地开发环境，FlyADE 帮助管理日常 AI 编程工作流。
 
 ## 许可与鸣谢
 
-FlyADE 使用 MIT 许可，并包含来自 FlyEnv 的组件。 [MIT 许可](LICENSE) · [FlyEnv 许可](ui/flyenv-capture/LICENSE.flyenv.txt) · [JetBrains Mono 字体许可](assets/fonts/OFL-JetBrains-Mono.txt) · [Noto Sans Mono CJK 字体许可](assets/fonts/OFL-Noto-CJK.txt)
+FlyADE 使用 [MIT 许可](LICENSE)，并包含来自 FlyEnv 的组件。
+
+[FlyEnv 组件许可](ui/flyenv-capture/LICENSE.flyenv.txt) · [JetBrains Mono 字体许可](assets/fonts/OFL-JetBrains-Mono.txt) · [Noto Sans Mono CJK 字体许可](assets/fonts/OFL-Noto-CJK.txt)
