@@ -1,5 +1,5 @@
 import { accessSync, constants, statSync } from 'node:fs';
-import { access, open, readdir, stat } from 'node:fs/promises';
+import { access, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
@@ -10,14 +10,14 @@ const exec = promisify(execFile);
 export const agents = [
   { id: 'codex', label: 'Codex', command: 'codex', yolo: true, site: 'https://developers.openai.com/codex/cli/' },
   { id: 'claude', label: 'Claude Code', command: 'claude', yolo: true, site: 'https://code.claude.com/docs/en/quickstart' },
-  { id: 'kimi', label: 'Kimi Code', command: 'kimi', yolo: true, initialPrompt: 'draft', site: 'https://moonshotai.github.io/kimi-code/' },
+  { id: 'kimi', label: 'Kimi Code', command: 'kimi', yolo: true, initialPrompt: 'draft', resumeInNewWorktree: false, site: 'https://moonshotai.github.io/kimi-code/' },
   { id: 'opencode', label: 'OpenCode', command: 'opencode', yolo: true, site: 'https://opencode.ai/docs/' },
   { id: 'copilot', label: 'GitHub Copilot CLI', command: 'copilot', yolo: true, initialPrompt: 'draft', site: 'https://docs.github.com/copilot/how-tos/copilot-cli' },
   { id: 'antigravity', label: 'Antigravity CLI', command: 'agy', yolo: true, site: 'https://antigravity.google/docs/cli-getting-started' },
   { id: 'zcode', label: 'ZCode', command: 'zcode', yolo: true, initialPrompt: 'draft', site: 'https://github.com/zai-org/ZCode/blob/main/apps/zcode-cli/docs/usage/01-quickstart.md' },
-  { id: 'muse', label: 'Muse Code', command: 'muse', initialPrompt: 'draft', site: 'https://dev.meta.ai/docs/muse-code' },
-  { id: 'pi', label: 'Pi', command: 'pi', initialPrompt: 'draft', site: 'https://pi.dev/' },
-  { id: 'kiro', label: 'Kiro CLI', command: 'kiro-cli', initialPrompt: 'draft', site: 'https://kiro.dev/docs/cli/' },
+  { id: 'muse', label: 'Muse Code', command: 'muse', initialPrompt: 'draft', resumeInNewWorktree: false, site: 'https://dev.meta.ai/docs/muse-code' },
+  { id: 'pi', label: 'Pi', command: 'pi', initialPrompt: 'draft', resumeInNewWorktree: false, site: 'https://pi.dev/' },
+  { id: 'kiro', label: 'Kiro CLI', command: 'kiro-cli', initialPrompt: 'draft', resumeInNewWorktree: false, site: 'https://kiro.dev/docs/cli/' },
 ];
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -211,7 +211,7 @@ export async function detectAgents(env) {
   }));
 }
 
-const codexOriginator = launchId => launchId ? `FlyADE-${launchId}` : 'FlyADE';
+export const codexOriginator = launchId => launchId ? `FlyADE-${launchId}` : 'FlyADE';
 
 export function agentCommand(agent, { nativeId, newId, launchId, fork, resumeCwd, prompt, yolo, cwd, notifications = false } = {}) {
   if (nativeId && !validAgentNativeId(agent, nativeId)) throw new Error('请输入完整的原生会话 ID。');
@@ -309,66 +309,8 @@ export function museConfigHome(env, home = homedir()) {
   return join(env.XDG_CONFIG_HOME || join(home, '.config'), 'muse');
 }
 
-function dayFolder(home, timestamp) {
-  const date = new Date(timestamp);
-  return join(home, 'sessions', String(date.getFullYear()), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0'));
-}
-
-async function readMeta(file) {
-  let handle;
-  try {
-    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    if (!(await handle.stat()).isFile()) return null;
-    const bytes = Buffer.alloc(131072);
-    const { bytesRead } = await handle.read(bytes);
-    const lineEnd = bytes.indexOf(10);
-    if (lineEnd < 0 || lineEnd >= bytesRead) return null;
-    const entry = JSON.parse(bytes.toString('utf8', 0, lineEnd));
-    if (entry.type === 'session_meta') return entry.payload;
-  } catch {
-    // A native rollout may still be being created.
-  } finally {
-    await handle?.close();
-  }
-  return null;
-}
-
 export function isCodexSubagent(meta) {
   const identifiableChild = /sub.?agent|guardian.?review/i;
   const source = meta.source && typeof meta.source === 'object' ? Object.keys(meta.source).join(' ') : meta.source;
   return meta.parent_thread_id || identifiableChild.test(source ?? '') || identifiableChild.test(meta.thread_source ?? '');
-}
-
-export async function findCodexSession(home, cwd, startedAt, endedAt = Date.now(), { launchId } = {}) {
-  const day = 24 * 60 * 60 * 1000;
-  const folders = new Set([startedAt, startedAt + day, endedAt - day, endedAt].map(time => dayFolder(home, time)));
-  const matches = new Set();
-  const originator = codexOriginator(launchId);
-  for (const folder of folders) {
-    const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
-    const candidates = entries.filter(entry => entry.isFile() && /^rollout-.*\.jsonl$/.test(entry.name));
-    for (let offset = 0; offset < candidates.length; offset += 12) {
-      const group = candidates.slice(offset, offset + 12);
-      const records = await Promise.all(group.map(async ({ name }) => {
-        const file = join(folder, name);
-        if (relevantFile(file, startedAt)) return await readMeta(file);
-        return null;
-      }));
-      for (const meta of records) {
-        if (!meta || !validAgentNativeId('codex', meta.id) || meta.cwd !== cwd || isCodexSubagent(meta)) continue;
-        const time = Date.parse(meta.timestamp);
-        if (!(time >= startedAt && time <= endedAt)) continue;
-        if (meta.originator === originator) matches.add(meta.id);
-      }
-    }
-  }
-  return matches.size === 1 ? [...matches][0] : null;
-}
-
-function relevantFile(file, startedAt) {
-  try {
-    return statSync(file).mtimeMs >= startedAt;
-  } catch {
-    return false;
-  }
 }

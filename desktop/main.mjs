@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { Workspace, isAvailable, projectPath, validNativeId } from './workspace.mjs';
-import { agentCommand, agentExecutable, agentLaunch, agents, codexHome, detectAgents, findCodexSession, loginEnvironment, shellCommand, validAgentNativeId } from './agents.mjs';
+import { agentCommand, agentExecutable, agentLaunch, agents, detectAgents, loginEnvironment, shellCommand, validAgentNativeId } from './agents.mjs';
 import { agentInstallCommand, registerInstalledAgent } from './agent-installers.mjs';
 import { checkAgentInstall } from './agent-install-environment.mjs';
 import { isWindowsScript } from './windows.mjs';
@@ -14,9 +14,9 @@ import { Terminals } from './terminals.mjs';
 import { agentNotifications, antigravityBellEnabled } from './agent-notifications.mjs';
 import { resolveAgentFile, trackAgentFiles } from './agent-files.mjs';
 import { prepareOpenCodeSession } from './opencode-notifications.mjs';
-import { listNativeHistory } from './history.mjs';
+import { findNativeSessionId, listNativeHistory } from './history.mjs';
 import { createProjectFiles } from './project-files.mjs';
-import { createProjectWorktree, listProjectBranches, listProjectWorktrees } from './project-worktrees.mjs';
+import { createProjectWorktree, listProjectBranches, listProjectWorktrees, readGitHead } from './project-worktrees.mjs';
 import { fileLocations, worktreeFileLocation } from './file-locations.mjs';
 import { createScreenCapture } from './capture.mjs';
 import { createCaptureSelector, flyenvWindowBounds, flyenvWindowManager, focusCapturedWindow } from './capture-selector.mjs';
@@ -99,10 +99,8 @@ async function boot() {
   const projectAvailability = new Map();
   let availabilityCheck;
   const projectList = () => db.projects().map(project => ({ ...project, available: projectAvailability.get(project.path) ?? true }));
-  const projectHasOpenTerminal = (id, cwd) => {
-    const matches = item => item.projectId === id || (item.projectId != null && cwd && item.cwd === cwd);
-    return terminals.running().some(matches) || [...preparingSessions.values()].some(matches);
-  };
+  const hasOpenTerminal = matches => terminals.running().some(matches) || [...preparingSessions.values()].some(matches);
+  const projectHasOpenTerminal = (id, cwd) => hasOpenTerminal(item => item.projectId === id || (item.projectId != null && cwd && item.cwd === cwd));
   const terminalState = item => {
     const options = runtimeOptions.get(item.id);
     return { ...item, yolo: options?.yolo ?? false, draftPending: Boolean(options?.draft), installation: options?.installation, worktree: options?.worktree };
@@ -312,31 +310,33 @@ async function boot() {
     return path;
   }
 
-  function scheduleCodex(session) {
-    if (session.agent !== 'codex' || session.nativeId || discoveries.has(session.id)) return;
+  function scheduleDiscovery(session, { before, worktree } = {}) {
+    if (session.nativeId || discoveries.has(session.id)) return;
     const job = { checking: false, remaining: 4 };
     discoveries.set(session.id, job);
     job.tick = async () => {
       if (job.checking || quitting) return;
       job.checking = true;
       try {
-        const id = await findCodexSession(codexHome(env), session.cwd, session.createdAt, job.endedAt, {
-          launchId: session.id,
-        });
+        const id = await findNativeSessionId(session, env, { before, worktree, endedAt: job.endedAt });
         if (quitting || discoveries.get(session.id) !== job) return;
         const current = db.session(session.id);
-        if (id && !current.nativeId && !db.linkedNativeSession(session.projectId, 'codex', id)) {
+        if (current.nativeId) {
+          clearDiscovery(session.id);
+        } else if (id && !db.linkedNativeSession(session.projectId, session.agent, id)) {
           db.updateSession(session.id, { nativeId: id });
+          historyCache.delete(session.projectId);
+          clearDiscovery(session.id);
           changed();
         }
-        if (id || current.nativeId || (job.endedAt && --job.remaining <= 0)) clearDiscovery(session.id);
       } catch {
-        clearDiscovery(session.id);
+        // The native store can be busy while the Agent writes its session.
       } finally {
+        if (discoveries.get(session.id) === job && job.endedAt && --job.remaining <= 0) clearDiscovery(session.id);
         job.checking = false;
       }
     };
-    job.timer = setInterval(job.tick, 2800);
+    job.timer = setInterval(job.tick, session.agent === 'codex' ? 2800 : 4500);
     job.timer.unref();
     return job;
   }
@@ -393,19 +393,20 @@ async function boot() {
     if (known && terminals.running().some(terminal => terminal.id === known.id)) return known.id;
     const preparing = preparingSessions.get(known?.id);
     if (preparing) return preparing.result;
+    const source = known && known.cwd !== project ? known.cwd : historical?.cwd ?? known?.cwd ?? project;
+    if (source !== project && !isAvailable(source)) throw new Error(message('原会话目录不可用（{0}）。', source));
     if (known && !known.nativeId) throw new Error('此会话还没有原生会话 ID。可在会话菜单中关联 ID。');
     const adapter = agents.find(item => item.id === agent);
     if (!adapter && agent !== 'shell') throw new Error('请选择支持的 Agent。');
     const nativeId = known?.nativeId ?? historical?.nativeId;
     const file = adapter && agentExecutable(adapter, env);
     if (adapter && !file) throw new Error(message('未检测到 {0}，请安装后重新检测。', adapter.label));
-    const source = historical?.cwd ?? known?.cwd ?? project;
-    const isolated = input.worktree === true || projectHasOpenTerminal(projectId, source);
-    if (isolated && nativeId && agent === 'kimi') {
-      throw new Error('Kimi Code 续接时会回到原工作目录。请在项目空闲时续接，或在新 worktree 中启动新会话。');
+    const isolated = input.worktree === true || (!nativeId && projectHasOpenTerminal(projectId, source));
+    if (nativeId && isolated && adapter.resumeInNewWorktree === false) {
+      throw new Error(message('{0} 只能在原会话目录续接。', adapter.label));
     }
-    if (isolated && nativeId && ['muse', 'pi', 'kiro'].includes(agent)) {
-      throw new Error(message('{0} 的续接保留原会话目录。请在项目空闲时续接，或在新 worktree 中启动新会话。', adapter.label));
+    if (nativeId && !isolated && hasOpenTerminal(item => item.cwd === source)) {
+      throw new Error(message('原会话目录已有终端运行，请先结束该终端再继续。'));
     }
     const fork = Boolean(isolated && nativeId && agent === 'claude');
     const newId = fork || (!nativeId && ['claude', 'copilot', 'pi'].includes(agent)) ? randomUUID() : null;
@@ -454,6 +455,7 @@ async function boot() {
     const prepareOpenCode = agent === 'opencode' && openCodeMajor < 2;
     let notifications;
     let draft;
+    let before;
     const agentFiles = trackAgentFiles(cwd, error => console.warn('Unable to watch Agent files:', error.message));
     try {
       const prompt = typeof input.prompt === 'string' ? input.prompt.trim().slice(0, 10000) : '';
@@ -479,8 +481,13 @@ async function boot() {
           },
         })
         : await agentNotifications(agent, app.getPath('temp'), onAlert, { env: launchEnv, version, file });
+      if (!worktree && agent !== 'codex' && !session.nativeId && !notifications?.nativeId) {
+        const previous = await listNativeHistory({ cwd, env: launchEnv, agents: [agent] });
+        before = new Set(previous.map(item => item.nativeId));
+      }
       if (closingTerminals || quitting) throw new Error('FlyADE 正在退出。');
       if (attachedProjectPath(projectId) !== project) throw new Error('项目的文件夹已经更改，请重试。');
+      if (nativeId && !isAvailable(cwd)) throw new Error(message('原会话目录不可用（{0}）。', cwd));
       const args = prepareOpenCode && notifications ? notifications.args : [...(notifications?.args ?? []), ...spec.args];
       const launch = agentLaunch(file, args, { ...launchEnv, ...notifications?.env });
       if (nativePrompt && !draft) agentFiles.start();
@@ -498,7 +505,7 @@ async function boot() {
     runtimeOptions.set(session.id, { yolo, notifications, draft: draft || null, worktree, cwd, files: agentFiles });
     notifications?.start?.();
     historyCache.delete(projectId);
-    scheduleCodex(live);
+    scheduleDiscovery(live, { before, worktree: Boolean(worktree) });
     changed();
     return session.id;
   }
@@ -613,7 +620,14 @@ async function boot() {
       if (agent) return shell.openExternal(agent.site);
     },
     'session:start': input => startSession(input),
-    'session:history': async ({ projectId, refresh }) => (await projectHistory(projectId, refresh === true)).items,
+    'session:history': async ({ projectId, refresh, sessionId }) => {
+      if (!sessionId) return (await projectHistory(projectId, refresh === true)).items;
+      const session = db.session(sessionId);
+      if (session.projectId !== projectId) throw new Error('此会话属于其他项目。');
+      if (!isAvailable(session.cwd)) throw new Error(message('原会话目录不可用（{0}）。', session.cwd));
+      await getEnvironment();
+      return listNativeHistory({ cwd: session.cwd, env, agents: [session.agent] });
+    },
     'session:resume-history': async input => {
       if (!validAgentNativeId(input.agent, input.nativeId)) throw new Error('此原生会话无法续接。');
       const { items } = await projectHistory(input.projectId);
@@ -630,16 +644,26 @@ async function boot() {
       const known = db.linkedNativeSession(input.projectId, input.agent, nativeId);
       if (known && input.id && known.id !== input.id) throw new Error('此原生会话已经关联到此项目的另一条记录。');
       const linked = target ?? known;
-      const worktrees = linked && linked.cwd !== cwd ? await listProjectWorktrees({ dataPath, projectId: input.projectId, project: cwd }) : [];
+      let sessionCwd = linked?.cwd ?? cwd;
+      if (!known && sessionCwd === cwd) {
+        await getEnvironment();
+        const worktrees = await listProjectWorktrees({ dataPath, projectId: input.projectId, project: cwd });
+        const matches = [];
+        for (const worktree of worktrees) {
+          const history = await listNativeHistory({ cwd: worktree.cwd, env, agents: [input.agent] });
+          if (history.some(item => item.nativeId === nativeId)) matches.push(worktree.cwd);
+        }
+        if (matches.length === 1) sessionCwd = matches[0];
+      }
       if (attachedProjectPath(input.projectId) !== cwd) throw new Error('项目的文件夹已经更改，请重试。');
       if (input.id && (preparingSessions.has(input.id) || terminals.running().some(terminal => terminal.id === input.id))) {
         throw new Error('请先结束此会话，再修改原生会话 ID。');
       }
-      const session = linked ? db.updateSession(linked.id, { nativeId, cwd: worktrees.some(item => item.cwd === linked.cwd) ? linked.cwd : cwd })
-        : db.createSession(input.projectId, input.agent, input.title || agents.find(item => item.id === input.agent)?.label, nativeId);
+      const session = linked ?? db.createSession(input.projectId, input.agent, input.title || agents.find(item => item.id === input.agent)?.label, nativeId);
+      const updated = db.updateSession(session.id, { nativeId, cwd: sessionCwd });
       if (input.id) clearDiscovery(input.id);
       changed();
-      return session;
+      return updated;
     },
     'session:edit': ({ id, attention, title }) => {
       const changes = {};
@@ -677,6 +701,10 @@ async function boot() {
       changed();
     },
     'terminal:attach': id => terminals.attach(id),
+    'terminal:git-head': async id => {
+      const terminal = terminals.list().find(item => item.id === id && item.projectId);
+      return terminal?.cwd ? readGitHead(terminal.cwd, await getEnvironment()) : null;
+    },
     'terminal:draft': id => runtimeOptions.get(id)?.draft ?? null,
     'terminal:draft-applied': id => {
       const options = runtimeOptions.get(id);
@@ -1015,9 +1043,19 @@ async function boot() {
     startup = (async () => {
       await (agentRefresh ?? refreshAgents(false));
       if (quitting) return;
-      for (const session of db.sessions().filter(item => item.agent === 'codex' && !item.nativeId)) {
+      const worktreesByProject = new Map();
+      for (const session of db.sessions().filter(item => !item.nativeId)) {
         if (quitting || closingTerminals) return;
-        const job = scheduleCodex(session);
+        const { path: project } = db.project(session.projectId);
+        const worktree = session.cwd !== project;
+        if (worktree) {
+          if (!worktreesByProject.has(session.projectId)) {
+            const worktrees = await listProjectWorktrees({ dataPath, projectId: session.projectId, project });
+            worktreesByProject.set(session.projectId, new Set(worktrees.map(item => item.cwd)));
+          }
+          if (!worktreesByProject.get(session.projectId).has(session.cwd)) continue;
+        }
+        const job = scheduleDiscovery(session, { worktree });
         if (!job) continue;
         job.endedAt = session.endedAt ?? Date.now();
         job.remaining = 1;

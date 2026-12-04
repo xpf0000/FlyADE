@@ -14,16 +14,34 @@ function within(root, path) {
   return !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`);
 }
 
-async function openProjectGit(source, env, t) {
+function gitCommand(cwd, env, timeout = 0) {
   const git = executable('git', process.platform === 'win32' ? { ...env, PATHEXT: '.EXE' } : env);
-  if (!git) throw new Error(t('创建 Git worktree 需要安装 Git 并将其加入 PATH。'));
+  if (!git) return null;
   const gitEnv = { ...env };
   for (const name of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
     'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE']) delete gitEnv[name];
-  const run = async (...args) => (await exec(git, args, { cwd: source, env: gitEnv, windowsHide: true, maxBuffer: 2 * 1024 * 1024 })).stdout.replace(/\r?\n$/, '');
+  return async (...args) => (await exec(git, args, { cwd, env: gitEnv, timeout, windowsHide: true, maxBuffer: 2 * 1024 * 1024 })).stdout.replace(/\r?\n$/, '');
+}
+
+async function openProjectGit(source, env, t) {
+  const run = gitCommand(source, env);
+  if (!run) throw new Error(t('创建 Git worktree 需要安装 Git 并将其加入 PATH。'));
   const topLevel = await run('rev-parse', '--show-toplevel').catch(() => null);
   if (!topLevel) throw new Error(t('此文件夹需要是 Git 仓库才能创建 worktree。'));
   return { run, repository: projectPath(topLevel) };
+}
+
+export async function readGitHead(cwd, env) {
+  const run = gitCommand(cwd, env, 2000);
+  if (!run) return null;
+  try {
+    const ref = await run('symbolic-ref', '--quiet', 'HEAD');
+    return { branch: ref.replace(/^refs\/heads\//, '') };
+  } catch (error) {
+    if (error.code !== 1) return null;
+    const commit = await run('rev-parse', '--short', 'HEAD').catch(() => null);
+    return commit ? { commit } : null;
+  }
 }
 
 export async function listProjectBranches({ project, env, t = text => text }) {

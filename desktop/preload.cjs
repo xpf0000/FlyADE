@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('flyade', {
   removeSession: invoke('session:remove'),
   stop: invoke('terminal:stop'),
   attach: invoke('terminal:attach'),
+  terminalGitHead: invoke('terminal:git-head'),
   terminalDraft: invoke('terminal:draft'),
   draftApplied: invoke('terminal:draft-applied'),
   readTerminalClipboard: invoke('terminal:clipboard-text'),

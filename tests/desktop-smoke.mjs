@@ -53,7 +53,7 @@ if (windows) {
 let app;
 async function open() {
   app = await electron.launch({ executablePath, args: executablePath ? [] : ['.'], env: {
-    ...process.env, FLYADE_DATA_DIR: dataDir, LC_ALL: 'C', LANG: 'C', ZDOTDIR: base,
+    ...process.env, FLYADE_DATA_DIR: dataDir, LC_ALL: 'C', LANG: 'C', ZDOTDIR: base, HOME: base,
     CODEX_HOME: join(base, 'codex-history'), CLAUDE_CONFIG_DIR: join(base, 'claude-history'),
     KIMI_CODE_HOME: join(base, 'kimi-history'), COPILOT_HOME: join(base, 'copilot-history'),
     OPENCODE_DB: join(base, 'opencode-history.sqlite'),
@@ -414,6 +414,16 @@ try {
   };
   await openShell({ required: false });
   await page.locator('.xterm-screen').waitFor();
+  const gitHead = page.locator('.terminal-pane[data-position="1"] .terminal-git-head');
+  const originalBranch = initialBranch.slice('refs/heads/'.length);
+  await gitHead.getByText(originalBranch, { exact: true }).waitFor({ timeout: 6000 });
+  projectGit('switch', '-qc', 'terminal-header-test');
+  await gitHead.getByText('terminal-header-test', { exact: true }).waitFor({ timeout: 6000 });
+  projectGit('switch', '-q', '--detach', 'HEAD');
+  const detachedCommit = projectGit('rev-parse', '--short', 'HEAD').toString().trim();
+  await gitHead.getByText(`分离 HEAD · ${detachedCommit}`, { exact: true }).waitFor({ timeout: 6000 });
+  projectGit('switch', '-q', originalBranch);
+  await gitHead.getByText(originalBranch, { exact: true }).waitFor({ timeout: 6000 });
   const id = await page.evaluate(async () => (await window.flyade.workspace()).terminals.find(item => item.running && item.agent === 'shell').id);
   assert.equal(await page.evaluate(async id => (await window.flyade.attach(id)).cwd, id), await realpath(projectDir));
   const command = windows
@@ -572,6 +582,7 @@ try {
   assert.match(isolated.worktree.branch, /^flyade\//);
   assert.notEqual(isolated.cwd, projectDir);
   assert.equal(execFileSync('git', ['-C', isolated.cwd, 'branch', '--show-current'], { encoding: 'utf8' }).trim(), isolated.worktree.branch);
+  await gitHead.getByText(isolated.worktree.branch, { exact: true }).waitFor({ timeout: 6000 });
   const canvas = await terminalCanvas(secondShell).elementHandle();
   const size = await canvas.evaluate(element => [element.width, element.height]);
   await shellTab(firstShell).click();
@@ -583,6 +594,8 @@ try {
   assert.deepEqual(await canvas.evaluate(element => [element.width, element.height]), size);
   await page.getByRole('button', { name: '分屏查看' }).click();
   assert.equal(await page.locator('.terminal-panes.split .xterm-screen:visible').count(), 2);
+  const displayedBranches = page.locator('.terminal-panes.split .terminal-git-head:visible');
+  assert.deepEqual((await displayedBranches.allTextContents()).sort(), [originalBranch, isolated.worktree.branch].sort());
   await page.locator('.terminal-panes.split .xterm-screen > canvas:not([class])').nth(1).waitFor();
   const layoutSize = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
   await page.getByRole('button', { name: '项目文件', exact: true }).click();
@@ -835,17 +848,22 @@ try {
     await waitForStops([first, second]);
     const resumed = await page.evaluate(async ({ first, second, projectId }) => {
       const reused = await window.flyade.start({ id: second, projectId });
-      const fork = await window.flyade.start({ id: first, projectId });
+      const original = await window.flyade.start({ id: first, projectId });
       const state = await window.flyade.workspace();
-      return { reused, fork, terminals: state.terminals.filter(item => item.running), sessions: state.sessions };
+      return { reused, original, terminals: state.terminals.filter(item => item.running) };
     }, { first, second, projectId: snapshot.projects[0].id });
     assert.equal(resumed.reused, second);
     assert.equal(resumed.terminals.find(item => item.id === second).cwd, parallel.find(item => item.id === second).cwd);
-    assert.notEqual(resumed.fork, first);
-    assert.ok(resumed.terminals.find(item => item.id === resumed.fork).worktree);
-    assert.notEqual(resumed.sessions.find(item => item.id === resumed.fork).nativeId, parallel.find(item => item.id === first).nativeId);
-    await page.evaluate(async ids => { await Promise.all(ids.map(id => window.flyade.stop(id))); }, [resumed.reused, resumed.fork]);
-    await waitForStops([resumed.reused, resumed.fork]);
+    assert.equal(resumed.original, first);
+    assert.equal(resumed.terminals.find(item => item.id === first).cwd, parallel.find(item => item.id === first).cwd);
+    await page.evaluate(async ids => { await Promise.all(ids.map(id => window.flyade.stop(id))); }, [first, second]);
+    await waitForStops([first, second]);
+    const fork = await page.evaluate(({ id, projectId }) => window.flyade.start({ id, projectId, worktree: true }),
+      { id: first, projectId: snapshot.projects[0].id });
+    assert.notEqual(fork, first);
+    assert.ok(await page.evaluate(async id => (await window.flyade.workspace()).terminals.find(item => item.id === id).worktree, fork));
+    await page.evaluate(id => window.flyade.stop(id), fork);
+    await waitForStops([fork]);
 
     for (const [agent, command] of addedAgents) {
       await writeFile(join(base, `${command}.cmd`), [
@@ -884,8 +902,38 @@ try {
       }
     }
     const additionalIds = additional.terminals.map(item => item.id);
+    const kiro = additional.sessions[2];
+    const kiroNativeId = 'a720a0d1-1322-4480-8598-abc000000001';
+    const kiroHistory = join(base, '.kiro', 'sessions', 'cli');
+    await mkdir(kiroHistory, { recursive: true });
+    await writeFile(join(kiroHistory, `${kiroNativeId}.json`), JSON.stringify({
+      session_id: kiroNativeId, cwd: kiro.cwd, created_at: new Date().toISOString(), title: 'Worktree history',
+    }));
+    await page.waitForFunction(({ id, nativeId }) => window.flyade.workspace().then(state => state.sessions.some(item => item.id === id && item.nativeId === nativeId)),
+      { id: kiro.id, nativeId: kiroNativeId }, { timeout: 10000 });
     await page.evaluate(async ids => { await Promise.all(ids.map(id => window.flyade.stop(id))); }, additionalIds);
     await waitForStops(additionalIds);
+    const otherWorktreeSession = additional.sessions[1];
+    await page.evaluate(({ id, projectId }) => window.flyade.start({ id, projectId }), otherWorktreeSession);
+    const scopedHistory = await page.evaluate(({ id, projectId }) => window.flyade.nativeHistory({ projectId, sessionId: id }), kiro);
+    assert.deepEqual(scopedHistory.map(item => item.nativeId), [kiroNativeId]);
+    assert.equal(await page.evaluate(input => window.flyade.resumeHistory(input), {
+      agent: 'kiro', projectId: kiro.projectId, nativeId: kiroNativeId,
+    }), kiro.id);
+    assert.equal(await page.evaluate(async id => (await window.flyade.attach(id)).cwd, kiro.id), kiro.cwd);
+    await page.evaluate(async ids => { await Promise.all(ids.map(id => window.flyade.stop(id))); }, [kiro.id, otherWorktreeSession.id]);
+    await waitForStops([kiro.id, otherWorktreeSession.id]);
+    const moved = `${kiro.cwd}-moved`;
+    await rename(kiro.cwd, moved);
+    try {
+      await assert.rejects(() => page.evaluate(({ id, projectId }) => window.flyade.start({ id, projectId }), kiro), /原会话目录不可用/);
+      await assert.rejects(() => page.evaluate(({ id, projectId }) => window.flyade.nativeHistory({ projectId, sessionId: id }), kiro), /原会话目录不可用/);
+      const imported = await page.evaluate(({ id, projectId, agent, nativeId }) => window.flyade.importSession({ id, projectId, agent, nativeId }),
+        { ...kiro, nativeId: kiroNativeId });
+      assert.equal(imported.cwd, kiro.cwd);
+    } finally {
+      await rename(moved, kiro.cwd);
+    }
 
     const otherProject = join(base, '备用项目');
     await mkdir(otherProject);
@@ -895,6 +943,7 @@ try {
       return window.flyade.start({ projectId: project.id, agent: 'shell' });
     }, otherProject);
     const otherProjectId = await page.evaluate(async id => (await window.flyade.attach(id)).projectId, otherId);
+    assert.equal(await page.evaluate(id => window.flyade.terminalGitHead(id), otherId), null);
     await assert.rejects(() => page.evaluate(projectId => window.flyade.start({ projectId, agent: 'shell' }), otherProjectId), /Git 仓库/);
     const otherLabel = '终端 2 · 备用项目';
     const otherTab = liveRail.getByRole('button', { name: otherLabel });

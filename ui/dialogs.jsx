@@ -85,11 +85,11 @@ export function InstallEnvironmentDialog({ agent, issues, busy, close, retry, do
   </Modal>;
 }
 
-export function WorktreeOption({ required, change }) {
+export function WorktreeOption({ required, change, label = t('新建 Git worktree') }) {
   const [selected, setSelected] = useState(false);
   return <div className="launch-mode">
     <label className="check-label"><input name="worktree" type="checkbox" checked={required || selected} disabled={required}
-      onChange={event => { setSelected(event.target.checked); change?.(event.target.checked); }} />{t('新建 Git worktree')}</label>
+      onChange={event => { setSelected(event.target.checked); change?.(event.target.checked); }} />{label}</label>
     <span>{t(required ? '项目已有终端运行，新终端会使用独立的 Git worktree。' : '从已提交的代码创建独立分支和工作目录。')}</span>
   </div>;
 }

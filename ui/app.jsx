@@ -205,7 +205,8 @@ function Sessions({ sessions, terminals, agents, select, menu, activeMenu, actio
               <button onClick={() => action('import', session)} disabled={terminal?.running}>{t("关联原生 ID")}</button>
               {terminal && <button onClick={() => action('output', session)}>{t("查看终端输出")}</button>}
               {session.delivery && <button onClick={() => action('delivery', session)}>{t('查看交付文件')}</button>}
-              {session.nativeId && <button onClick={() => action('resume-worktree', session)} disabled={terminal?.running || !projectAvailable}>{t('在新 worktree 中续接')}</button>}
+              {session.nativeId && agents.find(agent => agent.id === session.agent)?.resumeInNewWorktree !== false &&
+                <button onClick={() => action('resume-worktree', session)} disabled={terminal?.running || !projectAvailable}>{t('在新 worktree 中续接')}</button>}
               {session.nativeId && agents.some(agent => agent.id === session.agent && agent.yolo) &&
                 <button onClick={() => action('resume-yolo', session)} disabled={terminal?.running || !projectAvailable}>{t("使用 YOLO 续接")}</button>}
               <button onClick={() => action('handoff', session)} disabled={terminal?.running || !projectAvailable}>{t("交接给另一位 Agent")}</button>
@@ -682,6 +683,11 @@ function App({ initialSettings }) {
   }
 
   async function resumeHistory(input) {
+    if (modal.session) {
+      const { id, agent, projectId } = modal.session;
+      await api.importSession({ id, agent, projectId, nativeId: input.nativeId });
+      return start({ id, projectId, yolo: input.yolo, worktree: input.worktree });
+    }
     const id = await api.resumeHistory({ agent: input.agent, nativeId: input.nativeId, yolo: input.yolo, worktree: input.worktree, projectId: activeId });
     showTerminal({ id, projectId: activeId });
     closeModal();
@@ -693,7 +699,7 @@ function App({ initialSettings }) {
     } else if (session.nativeId) {
       void run(() => start({ id: session.id, projectId: session.projectId }));
     } else {
-      setModal({ kind: 'history', preferred: session.agent });
+      setModal({ kind: 'history', preferred: session.agent, session });
     }
   }
 
@@ -871,11 +877,11 @@ function App({ initialSettings }) {
       closeModal();
       showNotice(t("原生会话已关联。"));
     }} />}
-    {currentModal === 'history' && project && <HistoryDialog project={project} agents={agents} initialAgent={modal.preferred} sessions={sessions}
-      api={api} resume={resumeHistory} manual={() => setModal({ kind: 'import' })} close={closeModal} worktreeRequired={worktreeRequired} />}
+    {currentModal === 'history' && project && <HistoryDialog project={project} agents={agents} initialAgent={modal.preferred} sessions={sessions} sessionId={modal.session?.id}
+      api={api} resume={resumeHistory} manual={() => setModal({ kind: 'import', session: modal.session })} close={closeModal} />}
     {currentModal === 'resume-yolo' && <SimpleDialog title={t("使用 YOLO 续接")} subtitle={t("仅本次生效。该 Agent 会减少或跳过工具与命令确认。")}
-      action={t("使用 YOLO 续接")} close={closeModal} save={data => start({ id: modal.session.id, projectId: modal.session.projectId, yolo: true, worktree: worktreeRequired || data.has('worktree') })}>
-      <WorktreeOption required={worktreeRequired} />
+      action={t("使用 YOLO 续接")} close={closeModal} save={data => start({ id: modal.session.id, projectId: modal.session.projectId, yolo: true, worktree: data.has('worktree') })}>
+      {agents.find(agent => agent.id === modal.session.agent)?.resumeInNewWorktree !== false && <WorktreeOption label={t('在新 worktree 中续接')} />}
     </SimpleDialog>}
     {currentModal === 'rename' && <SimpleDialog title={t("重命名会话")} action={t("保存名称")} session={modal.session} close={closeModal}
       save={async form => { await api.editSession({ id: modal.session.id, title: form.get('title') }); closeModal(); }} />}

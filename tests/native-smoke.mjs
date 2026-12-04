@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { gunzipSync, zstdDecompressSync } from 'node:zlib';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { _electron as electron } from 'playwright';
 
@@ -129,6 +130,9 @@ async function terminal(id) {
 
 try {
   await Promise.all([mkdir(codexHome, { recursive: true }), mkdir(dataDir), mkdir(project), mkdir(join(home, '.claude'), { recursive: true })]);
+  execFileSync('git', ['-C', project, 'init', '-q']);
+  execFileSync('git', ['-C', project, '-c', 'user.name=FlyADE', '-c', 'user.email=test@example.invalid',
+    'commit', '-qm', 'Initial commit', '--allow-empty']);
   await writeFile(join(dataDir, 'preferences.json'), JSON.stringify({ language: 'zh' }));
   await writeFile(shell, "#!/bin/sh\nprintf '\\0__FLYADE_ENV__\\0'\n/usr/bin/env -0\n");
   await chmod(shell, 0o755);
@@ -159,10 +163,11 @@ trust_level = "trusted"
   await open();
   const projectId = await page.evaluate(async path => (await window.flyade.openProject(path)).id, project);
   const sessions = {};
+  let codexSession;
   for (const agent of nativeAgents) {
     try {
       sessions[agent] = await page.evaluate(({ projectId, agent }) => window.flyade.start({
-        projectId, agent, title: agent, prompt: `FLYADE_${agent}_INITIAL`, includeContext: true,
+        projectId, agent, title: agent, prompt: `FLYADE_${agent}_INITIAL`, includeContext: true, worktree: agent === 'codex',
       }), { projectId, agent });
       await page.evaluate(({ id, projectId }) => {
         localStorage.setItem('flyade.terminal', id);
@@ -202,8 +207,9 @@ trust_level = "trusted"
         assert.equal(await inputEditor.inputValue(), '下一条草稿');
         assert.equal(await page.evaluate(async id => (await window.flyade.attach(id)).running, sessions[agent]), true);
       }
-      await eventually(() => page.evaluate(async id => (await window.flyade.workspace()).sessions.find(session => session.id === id)?.nativeId,
+      const linked = await eventually(() => page.evaluate(async id => (await window.flyade.workspace()).sessions.find(session => session.id === id && session.nativeId),
         sessions[agent]));
+      if (agent === 'codex') codexSession = linked;
     } catch (error) {
       const output = sessions[agent] ? await terminal(sessions[agent]) : '';
       console.error(agent, output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').slice(-2200));
@@ -218,14 +224,35 @@ trust_level = "trusted"
   const codexSent = requests.find(request => request.path.endsWith('/responses') && request.body.includes('FLYADE_codex_INITIAL') && request.body.includes('当前项目'));
   assert.ok(codexSent, JSON.stringify(requests.map(({ path, body }) => [path, body.length, body.includes('FLYADE_codex_INITIAL'), body.includes('当前项目')])));
   if (!windows) assert.ok(requests.some(request => request.path.endsWith('/messages') && request.body.includes('FLYADE_claude_INITIAL') && request.body.includes('当前项目')));
+  await page.evaluate(() => localStorage.removeItem('flyade.terminal'));
   await app.close();
+  const workspace = new DatabaseSync(join(dataDir, 'workspace.sqlite'));
+  try {
+    assert.equal(workspace.prepare('UPDATE sessions SET native_id = NULL WHERE id = ?').run(codexSession.id).changes, 1);
+  } finally {
+    workspace.close();
+  }
   await open();
+  const codexRow = page.locator('.session-row').filter({ hasText: 'codex' });
+  const continueCodex = codexRow.getByRole('button', { name: '继续', exact: true });
+  await continueCodex.waitFor();
   const records = await page.evaluate(async () => (await window.flyade.workspace()).sessions);
   assert.equal(records.length, nativeAgents.length);
-  for (const { id, agent, nativeId } of records) {
+  for (const { id, agent, nativeId, cwd } of records) {
     assert.match(nativeId, /^[0-9a-f-]{36}$/i);
     try {
-      await page.evaluate(({ projectId, id }) => window.flyade.start({ projectId, id }), { projectId, id });
+      if (agent === 'codex') {
+        assert.equal(nativeId, codexSession.nativeId);
+        assert.notEqual(cwd, project);
+        await continueCodex.click();
+        const resumed = await eventually(() => page.evaluate(async id => {
+          const terminal = await window.flyade.attach(id);
+          return terminal?.running && terminal.cwd;
+        }, id));
+        assert.equal(resumed, cwd);
+      } else {
+        await page.evaluate(({ projectId, id }) => window.flyade.start({ projectId, id }), { projectId, id });
+      }
       await page.evaluate(id => localStorage.setItem('flyade.terminal', id), id);
       await page.reload();
       await page.locator('.xterm-screen').waitFor();
@@ -238,7 +265,7 @@ trust_level = "trusted"
       await stop(id);
     }
   }
-  console.log('Native CLI startup and resume passed. Codex sent the editor text and cancelled an in-flight response with Escape.');
+  console.log('Native CLI startup and resume passed. Codex interrupted a response and an unlinked worktree session resumed from Recent Sessions.');
 } finally {
   await app?.close().catch(() => {});
   await new Promise(resolve => server.close(resolve));

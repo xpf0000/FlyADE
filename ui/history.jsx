@@ -9,7 +9,7 @@ function displayTime(timestamp) {
   return new Intl.DateTimeFormat(localeTag(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(date);
 }
 
-export function HistoryDialog({ project, agents, initialAgent, sessions, api, resume, manual, close, worktreeRequired }) {
+export function HistoryDialog({ project, agents, initialAgent, sessions, sessionId, api, resume, manual, close }) {
   const [provider, setProvider] = useState(initialAgent ?? '');
   const [query, setQuery] = useState('');
   const [yolo, setYolo] = useState(false);
@@ -24,12 +24,12 @@ export function HistoryDialog({ project, agents, initialAgent, sessions, api, re
     let current = true;
     setLoading(true);
     setError('');
-    api.nativeHistory({ projectId: project.id, refresh: request > 0 }).then(records => {
+    api.nativeHistory({ projectId: project.id, sessionId, refresh: request > 0 }).then(records => {
       if (current) setItems(records);
     }).catch(failure => { if (current) setError(failure.message); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [project.id, request]);
+  }, [project.id, request, sessionId]);
 
   const search = query.trim().toLocaleLowerCase();
   const matches = items.filter(item => (!provider || item.agent === provider) &&
@@ -39,7 +39,7 @@ export function HistoryDialog({ project, agents, initialAgent, sessions, api, re
     const key = `${item.agent}:${item.nativeId}`;
     setResuming(key);
     setError('');
-    try { await resume({ ...item, yolo, worktree: worktreeRequired || worktree }); }
+    try { await resume({ ...item, yolo, worktree }); }
     catch (failure) { setError(failure.message); }
     finally { setResuming(null); }
   }
@@ -58,6 +58,7 @@ export function HistoryDialog({ project, agents, initialAgent, sessions, api, re
         {matches.map(item => {
           const key = `${item.agent}:${item.nativeId}`;
           const agent = adapter(item.agent);
+          const requiresOriginal = worktree && agent?.resumeInNewWorktree === false;
           const linked = sessions.some(session => session.agent === item.agent && session.nativeId === item.nativeId);
           return <div className="history-row" key={key}>
             <span className={`session-icon ${item.agent}`}><Terminal size={16} /></span>
@@ -66,8 +67,9 @@ export function HistoryDialog({ project, agents, initialAgent, sessions, api, re
               <small>{agent?.label ?? item.agent}{item.updatedAt ? ` · ${displayTime(item.updatedAt)}` : ''}{linked ? t(" · 已在工作台") : ''}</small>
             </div>
             <button type="button" className="button secondary" aria-label={t("继续 {0}", item.title)}
-              disabled={!!resuming || !agent?.available || (yolo && !agent?.yolo)}
-              title={!agent?.available ? t("本机尚未检测到此 Agent") : yolo && !agent?.yolo ? t("此 Agent 不支持 YOLO") : undefined}
+              disabled={!!resuming || !agent?.available || (yolo && !agent?.yolo) || requiresOriginal}
+              title={!agent?.available ? t("本机尚未检测到此 Agent") : yolo && !agent?.yolo ? t("此 Agent 不支持 YOLO")
+                : requiresOriginal ? t('{0} 只能在原会话目录续接。', agent.label) : undefined}
               onClick={() => open(item)}>
               {resuming === key ? t("正在打开…") : <>{t("继续")} <ArrowRight size={14} /></>}
             </button>
@@ -75,7 +77,7 @@ export function HistoryDialog({ project, agents, initialAgent, sessions, api, re
         })}
       </div> : <div className="history-empty"><Clock3 size={20} /><div><strong>{provider || search ? t("没有匹配的会话") : t("还没有找到这个项目的会话")}</strong>
         <small>{provider || search ? t("试试清除筛选或搜索词。") : t("Agent 保存对话后，可以在这里刷新并继续。")}</small></div></div>}
-    <WorktreeOption required={worktreeRequired} change={setWorktree} />
+    <WorktreeOption label={t('在新 worktree 中续接')} change={setWorktree} />
     <div className="history-footer">
       <label className={yolo ? 'history-yolo selected' : 'history-yolo'}>
         <input type="checkbox" checked={yolo} disabled={!!resuming || (!!provider && !adapter(provider)?.yolo)} onChange={event => setYolo(event.target.checked)} />

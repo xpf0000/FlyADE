@@ -21,6 +21,8 @@
   font: 13px/1.4 "JetBrains Mono", "FlyADE Terminal CJK", monospace;
 }
 .terminal-input-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; font-size: 11px; }
+.terminal-git-head { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 42%; color: var(--terminal-text); }
+.terminal-git-head svg { flex: none; color: var(--terminal-muted); }
 .terminal-mode {
   flex: 0 0 auto;
   padding: 2px 4px;

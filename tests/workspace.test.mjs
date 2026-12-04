@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { zstdCompressSync } from 'node:zlib';
 import { Workspace } from '../desktop/workspace.mjs';
-import { agentCommand, findCodexSession } from '../desktop/agents.mjs';
+import { agentCommand } from '../desktop/agents.mjs';
+import { findCodexSession } from '../desktop/history.mjs';
 
 test('removing a project hides its sessions and re-adding restores its workspace data', t => {
   const dir = mkdtempSync(join(tmpdir(), 'flyade-remove-'));
@@ -117,4 +119,26 @@ test('Codex records can only be associated with the launching project and time',
   } finally {
     rmSync(home, { force: true, recursive: true });
   }
+});
+
+test('Codex finds a worktree rollout written with an equivalent path', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'flyade-worktree-codex-'));
+  t.after(() => rmSync(home, { force: true, recursive: true }));
+  const project = join(home, 'project');
+  const worktree = join(home, 'worktree');
+  const alias = join(home, 'worktree-alias');
+  mkdirSync(project);
+  mkdirSync(worktree);
+  symlinkSync(worktree, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const date = new Date();
+  const folder = join(home, 'sessions', String(date.getFullYear()), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0'));
+  mkdirSync(folder, { recursive: true });
+
+  const launchId = '11111111-1111-4111-8111-111111111111';
+  const id = '12345678-1234-4234-8234-123456789abc';
+  const payload = { id, cwd: alias, originator: `FlyADE-${launchId}`, timestamp: date.toISOString() };
+  writeFileSync(join(folder, `rollout-${id}.jsonl.zst`), zstdCompressSync(JSON.stringify({ type: 'session_meta', payload }) + '\n'));
+
+  assert.equal(await findCodexSession(home, worktree, +date, undefined, { launchId }), id);
+  assert.equal(await findCodexSession(home, project, +date, undefined, { launchId }), null);
 });

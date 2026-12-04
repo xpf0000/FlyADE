@@ -1,11 +1,11 @@
 import { constants } from 'node:fs';
-import { lstat, open, opendir, readlink, realpath } from 'node:fs/promises';
+import { lstat, open, opendir, readdir, readlink, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { constants as zstd, createZstdDecompress } from 'node:zlib';
-import { codexHome, isCodexSubagent, piAgentHome, validAgentNativeId, zcodeHome } from './agents.mjs';
+import { codexHome, codexOriginator, isCodexSubagent, piAgentHome, validAgentNativeId, zcodeHome } from './agents.mjs';
 import { listMuseSessions } from './muse-history.mjs';
 
 const historyLimit = 100;
@@ -13,6 +13,7 @@ const candidateLimit = 400;
 const titleLimit = 120;
 const openingLimit = 192 * 1024;
 const indexLimit = 1024 * 1024;
+const codexRolloutPattern = /^rollout-.*\.jsonl(?:\.zst)?$/;
 
 function userHome(env) {
   return env.HOME || homedir();
@@ -125,9 +126,9 @@ function timestamp(value, fallback = 0) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
 }
 
-function entry(agent, nativeId, value, updatedAt) {
+function entry(agent, nativeId, value, updatedAt, createdAt) {
   if (!validAgentNativeId(agent, nativeId)) return null;
-  return { agent, nativeId, title: title(value) || '未命名会话', updatedAt };
+  return { agent, nativeId, title: title(value) || '未命名会话', updatedAt, createdAt: timestamp(createdAt) };
 }
 
 async function matchers(cwd) {
@@ -158,6 +159,41 @@ function sessionFiles(entries, pattern) {
   return entries.filter(item => item.isFile() && pattern.test(item.name)).map(item => item.name).sort().reverse();
 }
 
+function codexSessionMeta(raw, newline = raw.indexOf('\n')) {
+  const entry = newline < 0 ? null : parseJSON(raw.slice(0, newline));
+  const meta = entry?.type === 'session_meta' && entry.payload;
+  return meta && validAgentNativeId('codex', meta.id) && !isCodexSubagent(meta) ? meta : null;
+}
+
+function codexDayFolder(home, time) {
+  const date = new Date(time);
+  return join(home, 'sessions', String(date.getFullYear()), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0'));
+}
+
+export async function findCodexSession(home, cwd, startedAt, endedAt = Date.now(), { launchId } = {}) {
+  const day = 24 * 60 * 60 * 1000;
+  const folders = new Set([startedAt, startedAt + day, endedAt - day, endedAt].map(time => codexDayFolder(home, time)));
+  const originator = codexOriginator(launchId);
+  const scope = await matchers(cwd);
+  const matches = new Set();
+  for (const folder of folders) {
+    const entries = await readdir(folder, { withFileTypes: true }).catch(() => []);
+    const files = sessionFiles(entries, codexRolloutPattern).map(name => join(folder, name));
+    const ids = await mapFiles(files, async file => {
+      const stats = await fileStat(file);
+      if (!stats || stats.mtimeMs < startedAt) return null;
+      const opening = await readRollout(file);
+      const meta = opening && codexSessionMeta(opening.raw);
+      if (meta?.originator !== originator) return null;
+      const time = Date.parse(meta.timestamp);
+      if (!(time >= startedAt && time <= endedAt)) return null;
+      return meta.cwd === cwd || await scope?.matches(meta.cwd) ? meta.id : null;
+    });
+    for (const id of ids) matches.add(id);
+  }
+  return matches.size === 1 ? [...matches][0] : null;
+}
+
 async function optionsFor(folder, names, limit) {
   return (await Promise.all(names.map(async name => {
     const file = join(folder, name);
@@ -183,7 +219,7 @@ async function codexRollouts(home) {
   }
   const result = [];
   for (const folder of folders.slice(0, candidateLimit)) {
-    const names = new Set(sessionFiles(await directoryEntries(folder, candidateLimit), /^rollout-.*\.jsonl(?:\.zst)?$/));
+    const names = new Set(sessionFiles(await directoryEntries(folder, candidateLimit), codexRolloutPattern));
     const files = [...names].filter(name => !name.endsWith('.zst') || !names.has(name.slice(0, -4)));
     for (const file of files.slice(0, candidateLimit - result.length)) result.push(join(folder, file));
     if (result.length >= candidateLimit) break;
@@ -254,10 +290,8 @@ async function codexHistory(env, scope) {
     const opening = await readRollout(file);
     if (!opening) return null;
     const newline = opening.raw.indexOf('\n');
-    const first = newline < 0 ? undefined : parseJSON(opening.raw.slice(0, newline));
-    const meta = first?.type === 'session_meta' && first.payload;
-    if (!meta || !validAgentNativeId('codex', meta.id) || isCodexSubagent(meta) ||
-        !(await scope.matches(meta.cwd))) return null;
+    const meta = codexSessionMeta(opening.raw, newline);
+    if (!meta || !(await scope.matches(meta.cwd))) return null;
     const recorded = names.get(meta.id);
     const stored = metadata.get(file);
     if (stored && stored.id !== meta.id) return null;
@@ -271,7 +305,7 @@ async function codexHistory(env, scope) {
         .map(item => messageText(item.payload.content)).find(realPrompt);
     }
     const indexedTime = typeof stored?.updatedAt === 'number' ? stored.updatedAt * 1000 : 0;
-    return entry('codex', meta.id, display, Math.max(timestamp(recorded?.updated_at), opening.mtime, indexedTime));
+    return entry('codex', meta.id, display, Math.max(timestamp(recorded?.updated_at), opening.mtime, indexedTime), meta.timestamp);
   });
 }
 
@@ -309,7 +343,7 @@ async function claudeHistory(env, scope) {
         newestFirst.find(item => item.type === 'ai-title' && item.aiTitle)?.aiTitle ||
         records.filter(item => item.type === 'user' && !item.isMeta && !item.toolUseResult)
           .map(item => messageText(item.message?.content)).find(realPrompt);
-      return entry('claude', nativeId, display, opening.mtime);
+      return entry('claude', nativeId, display, opening.mtime, records.find(item => timestamp(item.timestamp))?.timestamp);
     }));
   }
   return results;
@@ -342,7 +376,7 @@ async function kimiHistory(env, scope) {
     const legacy = state.version === undefined && state.id === undefined && state.cwd === undefined &&
       typeof state.agents === 'object' && timestamp(state.createdAt) > 0;
     if (!legacy && (state.id !== id || !(await scope.matches(state.cwd)))) return null;
-    return entry('kimi', id, state.title, timestamp(state.updatedAt, stored.mtime));
+    return entry('kimi', id, state.title, timestamp(state.updatedAt, stored.mtime), state.createdAt ?? state.created_at);
   });
 }
 
@@ -366,17 +400,20 @@ async function openCodeHistory(env, scope) {
   const home = join(env.XDG_DATA_HOME || join(userHome(env), '.local/share'), 'opencode');
   const setting = env.OPENCODE_DB || 'opencode.db';
   const file = isAbsolute(setting) ? setting : join(home, setting);
-  const placeholders = scope.paths.map(() => '?').join(', ');
+  const windows = process.platform === 'win32';
+  const paths = windows ? scope.paths.map(path => path.replaceAll('\\', '/')) : scope.paths;
+  const directory = windows ? "replace(directory, char(92), '/') COLLATE NOCASE" : 'directory';
   const rows = await readDatabase(file, db => {
     const columns = new Set(db.prepare('PRAGMA table_info(session)').all().map(item => item.name));
     const active = columns.has('time_archived') ? 'AND time_archived IS NULL' : '';
+    const created = columns.has('time_created') ? 'time_created' : 'NULL';
     return db.prepare(`
-      SELECT id, substr(title, 1, 4096) AS title, time_updated AS updatedAt
-      FROM session WHERE directory IN (${placeholders}) AND parent_id IS NULL ${active}
+      SELECT id, substr(title, 1, 4096) AS title, time_updated AS updatedAt, ${created} AS createdAt
+      FROM session WHERE ${directory} IN (${paths.map(() => '?').join(', ')}) AND parent_id IS NULL ${active}
       ORDER BY time_updated DESC LIMIT ?
-    `).all(...scope.paths, historyLimit);
+    `).all(...paths, historyLimit);
   });
-  return rows.map(row => entry('opencode', row.id, row.title, timestamp(row.updatedAt))).filter(Boolean);
+  return rows.map(row => entry('opencode', row.id, row.title, timestamp(row.updatedAt), row.createdAt)).filter(Boolean);
 }
 
 async function zcodeHistory(env, scope) {
@@ -397,13 +434,14 @@ async function zcodeHistory(env, scope) {
     const active = inactive.map(name => `AND ${name} IS NULL`).join(' ');
     const purging = db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'session_purge'").get()
       ? 'AND NOT EXISTS (SELECT 1 FROM session_purge WHERE session_id = session.id)' : '';
+    const created = columns.has('time_created') ? 'time_created' : 'NULL';
     return db.prepare(`
-      SELECT id, substr(title, 1, 4096) AS title, time_updated AS updatedAt
+      SELECT id, substr(title, 1, 4096) AS title, time_updated AS updatedAt, ${created} AS createdAt
       FROM session WHERE ${directory} IN (${paths.map(() => '?').join(', ')}) AND parent_id IS NULL ${active} ${purging}
       ORDER BY time_updated DESC LIMIT ?
     `).all(...paths, historyLimit);
   });
-  return rows.map(row => entry('zcode', row.id, row.title, timestamp(row.updatedAt))).filter(Boolean);
+  return rows.map(row => entry('zcode', row.id, row.title, timestamp(row.updatedAt), row.createdAt)).filter(Boolean);
 }
 
 async function copilotIndex(home, scope) {
@@ -458,11 +496,13 @@ async function copilotHistory(env, scope) {
     const start = records.find(item => item.type === 'session.start')?.data;
     if (start?.sessionId && start.sessionId !== nativeId) return null;
     if (start?.context?.cwd && !(await scope.matches(start.context.cwd))) return null;
-    if (indexed && indexed.updatedAt >= timestamp(workspace.updated_at) && indexed.updatedAt >= log.mtime) return indexed;
+    if (indexed && indexed.updatedAt >= timestamp(workspace.updated_at) && indexed.updatedAt >= log.mtime) {
+      return { ...indexed, createdAt: timestamp(workspace.created_at) };
+    }
     const first = records.find(item => item.type === 'user.message' && !item.data?.parentAgentTaskId &&
       realPrompt(item.data?.content))?.data.content;
     const updatedAt = Math.max(timestamp(workspace.updated_at, timestamp(workspace.created_at)), log.mtime, indexed?.updatedAt ?? 0);
-    return entry('copilot', nativeId, workspace.name || first || indexed?.title, updatedAt);
+    return entry('copilot', nativeId, workspace.name || first || indexed?.title, updatedAt, workspace.created_at);
   });
 }
 
@@ -495,7 +535,7 @@ async function antigravityHistory(env, scope) {
       const uri = firstProtoMessage(firstProtoMessage(blob?.data));
       return uri ? fileURLToPath(Buffer.from(uri).toString('utf8')) : null;
     });
-    if (await scope.matches(workspace)) matches.push(entry('antigravity', nativeId, nativeId, stats.mtimeMs));
+    if (await scope.matches(workspace)) matches.push(entry('antigravity', nativeId, nativeId, stats.mtimeMs, stats.birthtimeMs));
   }
   return matches;
 }
@@ -504,7 +544,7 @@ async function museHistory(env, scope) {
   const sessions = await listMuseSessions(scope.paths[0], env);
   return (await mapFiles(sessions, async session => {
     if (!session || session.parentSessionId || session.kind === 'subagent' || !(await scope.matches(session.workspaceRoot))) return null;
-    return entry('muse', session.sessionId, session.title || session.name || session.firstUserPrompt, timestamp(session.updatedAt));
+    return entry('muse', session.sessionId, session.title || session.name || session.firstUserPrompt, timestamp(session.updatedAt), session.createdAt);
   })).filter(Boolean);
 }
 
@@ -527,7 +567,7 @@ async function piHistory(env, scope) {
     const prompt = typeof firstUser === 'string' ? firstUser : Array.isArray(firstUser) ? firstUser.find(part => part?.type === 'text')?.text : '';
     const tail = contents.clipped ? parseLines((await readSlice(file, openingLimit, true))?.raw ?? '') : records;
     const name = tail.findLast(record => record.type === 'session_info')?.name;
-    return entry('pi', header.id, name || prompt, contents.mtime);
+    return entry('pi', header.id, name || prompt, contents.mtime, header.timestamp);
   });
 }
 
@@ -542,7 +582,7 @@ async function kiroHistory(env, scope) {
     const id = basename(file, '.json');
     const storedId = metadata.session_id ?? metadata.id;
     if (storedId && storedId !== id) return null;
-    return entry('kiro', id, metadata.title || metadata.name, timestamp(metadata.updated_at, contents.mtime));
+    return entry('kiro', id, metadata.title || metadata.name, timestamp(metadata.updated_at, contents.mtime), metadata.created_at ?? metadata.createdAt);
   });
 }
 
@@ -559,7 +599,7 @@ const readers = new Map([
   ['kiro', kiroHistory],
 ]);
 
-export async function listNativeHistory({ cwd, env = process.env, agents = [...readers.keys()] }) {
+async function nativeHistory(cwd, env, agents) {
   const scope = await matchers(cwd);
   if (!scope) return [];
   const groups = await Promise.all([...new Set(agents)].map(
@@ -572,4 +612,19 @@ export async function listNativeHistory({ cwd, env = process.env, agents = [...r
     if (unique.size >= historyLimit) break;
   }
   return [...unique.values()];
+}
+
+export async function listNativeHistory({ cwd, env = process.env, agents = [...readers.keys()] }) {
+  return (await nativeHistory(cwd, env, agents)).map(({ createdAt, ...item }) => item);
+}
+
+export async function findNativeSessionId(session, env, { before, worktree, endedAt = Date.now() } = {}) {
+  const { id, agent, cwd, createdAt } = session;
+  if (agent === 'codex') return findCodexSession(codexHome(env), cwd, createdAt, endedAt, { launchId: id });
+  const history = await nativeHistory(cwd, env, [agent]);
+  const matches = history.filter(item => {
+    const time = item.createdAt || ((before || worktree) ? item.updatedAt : 0);
+    return !before?.has(item.nativeId) && time >= createdAt && time <= endedAt;
+  });
+  return matches.length === 1 ? matches[0].nativeId : null;
 }

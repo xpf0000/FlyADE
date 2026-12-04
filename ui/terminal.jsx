@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { ArrowLeft, Bell, Camera, ClipboardPaste, Columns2, FileInput, FolderOpen, Keyboard, LoaderCircle, Send, Square, Terminal as TerminalIcon } from 'lucide-react';
+import { ArrowLeft, Bell, Camera, ClipboardPaste, Columns2, FileInput, FolderOpen, GitBranch, Keyboard, LoaderCircle, Send, Square, Terminal as TerminalIcon } from 'lucide-react';
 import { terminalDraftText, terminalPathText } from './terminal-input.mjs';
 import { activateWebgl, terminalFont } from './terminal-renderer.mjs';
 import { codexTerminalOutput, codexTerminalTheme } from './codex-terminal-colors.mjs';
@@ -77,6 +77,7 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
   const [dragging, setDragging] = useState(false);
   const [inputOpen, setInputOpen] = useState(false);
   const [inputText, setInputText] = useState('');
+  const [gitHead, setGitHead] = useState(null);
   const canInput = item.running && !item.stopping;
   const interactive = visible && canInput && ready;
   useLayoutEffect(() => {
@@ -92,6 +93,20 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
     available.current = interactive;
     return () => { available.current = false; };
   }, [interactive]);
+
+  useEffect(() => {
+    if (!visible || !item.projectId || !item.cwd) return;
+    let active = true;
+    let timer;
+    async function refreshGitHead() {
+      const head = await api.terminalGitHead(id).catch(() => null);
+      if (!active) return;
+      setGitHead(previous => previous?.branch === head?.branch && previous?.commit === head?.commit ? previous : head);
+      if (item.running) timer = setTimeout(refreshGitHead, 2400);
+    }
+    void refreshGitHead();
+    return () => { active = false; clearTimeout(timer); };
+  }, [api, id, item.cwd, item.projectId, item.running, visible]);
 
   useEffect(() => {
     if (!opened) return;
@@ -365,10 +380,14 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
   const attention = session?.attention;
   const deliveryCount = session?.delivery?.paths.length ?? 0;
   const deliveryLabel = t('查看交付文件（{0}）', deliveryCount);
+  const headLabel = gitHead && (gitHead.branch ?? t('分离 HEAD · {0}', gitHead.commit));
   return <section className="terminal-pane" data-position={position} inert={!visible} onKeyDown={forwardEscape}>
     <div className="terminal-pane-header">
       <TerminalIcon size={15} /><strong title={item.cwd ? `${label}\n${item.cwd}` : label}>{label}</strong>
-      {item.worktree && <span className="terminal-mode" title={`${item.worktree.branch}\n${item.cwd}`}>Worktree</span>}
+      {headLabel && <span className="terminal-git-head" title={gitHead.branch ? t('Git 分支 {0}', headLabel) : headLabel}>
+        <GitBranch size={13} /><span className="truncate">{headLabel}</span>
+      </span>}
+      {item.worktree && <span className="terminal-mode" title={item.cwd}>Worktree</span>}
       {item.yolo && <span className="terminal-mode" title={t("YOLO 模式")}>YOLO</span>}
       <span className="terminal-result" data-install={Boolean(item.installation)} role={item.installation ? 'status' : undefined} title={item.installation ? result : undefined}>{result}</span>
       <div className="terminal-pane-actions">

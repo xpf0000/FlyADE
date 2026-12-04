@@ -96,13 +96,32 @@ test('Pi and Kiro history only expose native records for the selected workspace'
   ]);
 });
 
+test('automatic association only accepts a unique new native record from the session directory', async t => {
+  const { findNativeSessionId } = await import('../desktop/history.mjs');
+  const { base, cwd, other, env } = await fixture(t);
+  const kiro = join(base, '.kiro', 'sessions', 'cli');
+  await mkdir(kiro, { recursive: true });
+  const createdAt = Date.now() - 500;
+  const olderTime = new Date(createdAt - 10_000).toISOString();
+  const newTime = new Date(createdAt + 100).toISOString();
+  const write = (sessionId, directory, created, updated = newTime) => writeFile(join(kiro, `${sessionId}.json`),
+    JSON.stringify({ session_id: sessionId, cwd: directory, created_at: created, updated_at: updated }));
+  await write(legacyId, cwd, olderTime);
+  await write(id, cwd, newTime);
+  await write(otherId, other, newTime);
+  const session = { agent: 'kiro', cwd, createdAt };
+  assert.equal(await findNativeSessionId(session, { ...env, HOME: base }), id);
+  await write(otherId, cwd, newTime);
+  assert.equal(await findNativeSessionId(session, { ...env, HOME: base }), null);
+});
+
 test('Muse history uses a workspace-scoped read-only session listing', async t => {
-  const { listNativeHistory } = await import('../desktop/history.mjs');
+  const { findNativeSessionId, listNativeHistory } = await import('../desktop/history.mjs');
   const { base, cwd, other, env } = await fixture(t);
   const script = join(base, 'muse-fixture.mjs');
   const launcher = join(base, windows ? 'muse.cmd' : 'muse');
   const sessions = [
-    { sessionId: id, workspaceRoot: cwd, title: 'Muse task', updatedAt: 300 },
+    { sessionId: id, workspaceRoot: cwd, title: 'Muse task', createdAt: 200, updatedAt: 300 },
     { sessionId: otherId, workspaceRoot: other, name: 'Other project', updatedAt: 500 },
     { sessionId: legacyId, workspaceRoot: cwd, parentSessionId: id, name: 'Subagent', updatedAt: 600 },
   ];
@@ -127,12 +146,14 @@ for await (const line of createInterface({ input: process.stdin })) {
 `);
   await writeFile(launcher, windows ? `@echo off\r\n"${process.execPath}" "${script}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`);
   if (!windows) await chmod(launcher, 0o755);
-  assert.deepEqual(await listNativeHistory({ cwd, env: { ...process.env, ...env, PATH: base }, agents: ['muse'] }),
+  const museEnv = { ...process.env, ...env, PATH: base };
+  assert.deepEqual(await listNativeHistory({ cwd, env: museEnv, agents: ['muse'] }),
     [{ agent: 'muse', nativeId: id, title: 'Muse task', updatedAt: 300 }]);
+  assert.equal(await findNativeSessionId({ agent: 'muse', cwd, createdAt: 150 }, museEnv, { endedAt: 250 }), id);
 });
 
 test('Antigravity history matches the workspace metadata and resumes the original identifier', async t => {
-  const { listNativeHistory } = await import('../desktop/history.mjs');
+  const { findNativeSessionId, listNativeHistory } = await import('../desktop/history.mjs');
   const { cwd, other, env } = await fixture(t);
   const path = join(env.GEMINI_HOME, 'antigravity-cli', 'conversations');
   await mkdir(path, { recursive: true });
@@ -151,11 +172,13 @@ test('Antigravity history matches the workspace metadata and resumes the origina
       ]));
     } finally { db.close(); }
   }
+  const createdAt = Date.now() - 1000;
   write(id, cwd);
   write(otherId, other);
   write(legacyId, cwd, otherId);
   const items = await listNativeHistory({ cwd, env, agents: ['antigravity'] });
   assert.deepEqual(items.map(({ nativeId }) => nativeId), [id]);
+  assert.equal(await findNativeSessionId({ agent: 'antigravity', cwd, createdAt }, env), id);
   assert.deepEqual(adapters.agentCommand(items[0].agent, { nativeId: items[0].nativeId }).args, ['--conversation', id]);
 });
 
@@ -165,15 +188,15 @@ async function jsonl(file, records) {
 }
 
 test('ZCode history reads the configured store and exposes only active root sessions for the workspace', async t => {
-  const { listNativeHistory } = await import('../desktop/history.mjs');
+  const { findNativeSessionId, listNativeHistory } = await import('../desktop/history.mjs');
   const { base, cwd, other, env } = await fixture(t);
   const file = join(base, 'zcode.sqlite');
   const nativeId = `sess_${id}`;
   const db = new DatabaseSync(file);
   try {
     db.exec(`CREATE TABLE session (id TEXT, directory TEXT, parent_id TEXT, title TEXT,
-      time_updated INTEGER, time_deleted INTEGER, time_archived INTEGER)`);
-    const insert = db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?, ?)');
+      time_updated INTEGER, time_deleted INTEGER, time_archived INTEGER, time_created INTEGER)`);
+    const insert = db.prepare('INSERT INTO session VALUES (?, ?, ?, ?, ?, ?, ?, 70)');
     const directory = windows ? cwd.replaceAll('\\', '/') : cwd;
     insert.run(nativeId, directory, null, 'Continue this project', 100, null, null);
     insert.run(`sess_${otherId}`, other, null, 'Other project', 500, null, null);
@@ -181,12 +204,14 @@ test('ZCode history reads the configured store and exposes only active root sess
     insert.run(`session_${otherId}`, directory, null, 'Deleted', 300, 300, null);
     insert.run(`session_${legacyId}`, directory, null, 'Archived', 200, null, 200);
   } finally { db.close(); }
-  assert.deepEqual(await listNativeHistory({ cwd, env: { ...env, ZCODE_SESSION_DB_PATH: file }, agents: ['zcode'] }),
+  const zcodeEnv = { ...env, ZCODE_SESSION_DB_PATH: file };
+  assert.deepEqual(await listNativeHistory({ cwd, env: zcodeEnv, agents: ['zcode'] }),
     [{ agent: 'zcode', nativeId, title: 'Continue this project', updatedAt: 100 }]);
+  assert.equal(await findNativeSessionId({ agent: 'zcode', cwd, createdAt: 60 }, zcodeEnv, { endedAt: 90 }), nativeId);
 });
 
 test('indexes only the selected project, preserving native IDs and returning display metadata', async t => {
-  const { listNativeHistory } = await import('../desktop/history.mjs');
+  const { findNativeSessionId, listNativeHistory } = await import('../desktop/history.mjs');
   const { cwd, other, env, base } = await fixture(t);
   const alias = join(base, 'alias');
   await symlink(cwd, alias, windows ? 'junction' : 'dir');
@@ -227,7 +252,7 @@ test('indexes only the selected project, preserving native IDs and returning dis
     { sessionId: managedId, workDir: cwd, sessionDir: kimiManaged },
   ]);
   await jsonl(join(kimiDir, 'state.json'), [
-    { id: kimiId, cwd, title: 'Kimi history title', updatedAt: 1795860000000, arbitraryTranscript: 'hidden' },
+    { id: kimiId, cwd, title: 'Kimi history title', createdAt: 1795859990000, updatedAt: 1795860000000, arbitraryTranscript: 'hidden' },
   ]);
   await jsonl(join(kimiWrong, 'state.json'), [
     { id: `ses_${otherId}`, cwd: other, title: 'Mismatched workspace' },
@@ -245,6 +270,8 @@ test('indexes only the selected project, preserving native IDs and returning dis
   insertOpen.run(openId, null, cwd, 'OpenCode history title', 1795860100000, null);
   insertOpen.run(openChild, openId, cwd, 'OpenCode subagent', 1795860200000, null);
   opencode.close();
+  assert.equal(await findNativeSessionId({ agent: 'kimi', cwd, createdAt: 1795859980000 }, env, { endedAt: 1795860001000 }), kimiId);
+  assert.equal(await findNativeSessionId({ agent: 'opencode', cwd, createdAt: 1795860090000 }, env, { before: new Set(), endedAt: 1795860101000 }), openId);
 
   await mkdir(env.COPILOT_HOME);
   const copilot = new DatabaseSync(join(env.COPILOT_HOME, 'session-store.db'));
