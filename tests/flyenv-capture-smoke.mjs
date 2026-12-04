@@ -475,6 +475,38 @@ try {
   await page.getByRole('dialog', { name: '移到废纸篓' }).getByRole('button', { name: '移到废纸篓' }).click();
   await renamed.waitFor({ state: 'detached' });
   assert.equal((await readFile(discardedCapture)).subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+
+  const otherProject = join(base, 'Other Project');
+  await mkdir(otherProject);
+  await page.evaluate(path => window.flyade.openProject(path), otherProject);
+  const otherProjectButton = page.getByRole('navigation', { name: '本地项目' }).getByRole('button', { name: 'Other Project' });
+  await otherProjectButton.click();
+  const otherHome = page.getByRole('heading', { name: 'Other Project', exact: true });
+  await otherHome.waitFor();
+  const runningTerminal = page.locator('.running-list').getByRole('button', { name: '终端 1 · Capture Project' });
+  const beforeCapture = await readdir(captureDir);
+  const beforeInput = await readFile(inputLog, 'utf8');
+  const homeCapture = await openSelector(toolbarCapture);
+  await drag(homeCapture, 80, 80, 200, 200);
+  const captureTools = homeCapture.getByRole('toolbar', { name: '截图工具' });
+  await captureTools.waitFor();
+  const sendHomeCapture = captureTools.getByRole('button', { name: '发送到终端', exact: true });
+  assert.equal(await sendHomeCapture.count(), 1, 'Project home should keep the globally selected terminal as the capture target.');
+  await Promise.all([homeCapture.waitForEvent('close'), sendHomeCapture.click()]);
+  await page.getByText('截图路径已插入终端。', { exact: true }).waitFor();
+  const homeFile = (await readdir(captureDir)).find(name => !beforeCapture.includes(name));
+  assert.match(homeFile, /^FlyADE-Screenshot-\d{13}\.png$/);
+  const expectedHomeInput = `${beforeInput}${quote(join(captureDir, homeFile))} `;
+  assert.equal(await waitForTerminalInput(expectedHomeInput.length), expectedHomeInput);
+  assert.equal(await otherHome.isVisible(), true);
+  assert.equal(await runningTerminal.getAttribute('aria-current'), 'true');
+  await runningTerminal.click();
+  await page.getByRole('button', { name: '截图到终端' }).waitFor();
+  assert.equal(await otherProjectButton.getAttribute('aria-current'), 'page');
+  assert.equal(await page.locator('.terminal-tabs').getByRole('button', { name: '返回工作台' }).count(), 0);
+  await otherProjectButton.click();
+  await otherHome.waitFor();
+
   assert.equal(await app.evaluate(() => globalThis.flyadeCaptureClipboardWrites), 0);
   console.log('FlyEnv capture smoke passed: overlay, native selection, exact pixels, terminal input, and screenshot management.');
 } finally {

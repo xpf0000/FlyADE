@@ -73,6 +73,8 @@ async function open() {
 
 try {
   let page = await open();
+  const openProjectHome = () => page.getByRole('navigation', { name: '本地项目' })
+    .getByRole('button', { name: '咖啡工坊', exact: true }).click();
   await page.getByRole('heading', { name: '打开一个项目' }).waitFor();
   assert.equal(await page.locator('link[rel="modulepreload"][href*="xterm-runtime-"]').count(), 0);
   if (artifacts) await page.screenshot({ path: join(artifacts, 'onboarding.png') });
@@ -166,7 +168,7 @@ try {
     assert.equal(result.agent.path, join(dataDir, 'agent-bin', 'zcode.cmd'));
     await app.evaluate(() => { globalThis.flyadeInstallFixture.restore(); });
     await rm(join(base, 'git.exe'));
-    await page.getByRole('button', { name: '返回工作台' }).click();
+    await page.locator('.sidebar').getByRole('button', { name: '工作台', exact: true }).click();
   }
   const footerFolders = page.locator('.app-footer .footer-files');
   assert.deepEqual(await footerFolders.allTextContents(), ['截图文件', '下载', '桌面']);
@@ -571,7 +573,7 @@ try {
   await page.reload();
   await page.locator('.xterm-screen').waitFor();
   assert.equal(await page.evaluate(async id => (await window.flyade.attach(id)).running, id), true);
-  await page.getByRole('button', { name: '返回工作台' }).click();
+  await openProjectHome();
   await openShell({ required: true });
   const shellTab = label => page.locator('.terminal-tab-list').getByRole('button', { name: label });
   const terminalCanvas = label => page.getByLabel(label, { exact: true }).locator('.xterm-screen > canvas:not([class])');
@@ -645,7 +647,6 @@ try {
     JSON.stringify(states.map(({ title, chunks }) => ({ title, output: chunks.map(chunk => chunk.data).join('').slice(-1200) }))));
   await page.locator('.terminal-deck').waitFor({ state: 'detached', timeout: 6000 });
   await page.getByRole('heading', { name: '咖啡工坊', exact: true }).waitFor();
-  const backToProject = () => page.getByRole('button', { name: '返回工作台' }).click();
   const split = () => page.getByRole('button', { name: '分屏查看' }).click();
   const shellLabel = number => `终端 ${number} · 咖啡工坊`;
   const rail = page.locator('.running-list');
@@ -655,7 +656,7 @@ try {
   const currentShell = number => railShell(number).and(rail.locator('[aria-current="true"]'));
 
   await openShell({ required: false, worktree: true });
-  await backToProject();
+  await openProjectHome();
   await openShell({ required: true });
   await split();
   await pane(4).getByRole('button', { name: '结束', exact: true }).click();
@@ -664,8 +665,9 @@ try {
   await pane(3).waitFor();
   await currentShell(3).waitFor({ timeout: 4000 });
 
-  await backToProject();
-  assert.equal(await rail.locator('[aria-current]').count(), 0);
+  await openProjectHome();
+  await currentShell(3).waitFor();
+  await page.getByRole('heading', { name: '咖啡工坊', exact: true }).waitFor();
   await openShell();
   await split();
   await pane(3).locator('.xterm-screen').click();
@@ -785,7 +787,7 @@ try {
     }
 
     const first = await launchFixture('并行测试一');
-    await backToProject();
+    await openProjectHome();
     await page.getByRole('button', { name: /启动会话/ }).click();
     const parallelLaunch = page.getByRole('dialog', { name: '启动 Agent' });
     await parallelLaunch.waitFor({ timeout: 6000 });
@@ -1006,7 +1008,7 @@ try {
     await page.getByRole('button', { name: '关闭文件栏', exact: true }).click();
     await page.getByRole('button', { name: '上下文', exact: true }).click();
     await exitShell(otherId);
-    await backToProject();
+    await openProjectHome();
     await page.locator('.terminal-deck').waitFor({ state: 'detached', timeout: 6000 });
     await page.getByRole('button', { name: '咖啡工坊', exact: true }).click();
     const row = page.locator('.session-row').filter({ hasText: '自然退出测试' });
@@ -1018,7 +1020,7 @@ try {
     await row.getByRole('button', { name: '查看终端输出' }).click();
     await page.getByText('已退出 · 0', { exact: true }).waitFor();
     assert.ok(await page.evaluate(async id => (await window.flyade.attach(id)).chunks.map(chunk => chunk.data).join('').includes('AGENT_FIXTURE_READY'), id));
-    await backToProject();
+    await openProjectHome();
     await app.close();
     page = await open();
     const reopened = await page.evaluate(async id => (await window.flyade.workspace()).sessions.find(item => item.id === id), id);

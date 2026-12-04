@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
-import { ArrowLeft, Bell, Camera, ClipboardPaste, Columns2, FileInput, FolderOpen, GitBranch, Keyboard, LoaderCircle, Send, Square, Terminal as TerminalIcon } from 'lucide-react';
+import { Bell, Camera, ClipboardPaste, Columns2, FileInput, FolderOpen, GitBranch, Keyboard, LoaderCircle, Send, Square, Terminal as TerminalIcon } from 'lucide-react';
 import { terminalDraftText, terminalPathText } from './terminal-input.mjs';
 import { activateWebgl, terminalFont } from './terminal-renderer.mjs';
 import { codexTerminalOutput, codexTerminalTheme } from './codex-terminal-colors.mjs';
@@ -236,7 +236,7 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
       // PTY's output must not send those device responses into the live prompt.
       if (state.replay) term.write('', finishAttach);
       else finishAttach();
-    }).catch(() => { if (!disposed) term.writeln(t("无法连接终端，请返回工作台重试。")); });
+    }).catch(() => { if (!disposed) term.writeln(t("无法连接终端，请从左侧重新打开。")); });
     return () => {
       disposed = true;
       clearTimeout(submitTimer.current);
@@ -268,8 +268,8 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
     if (inputOpen && interactive) editor.current?.focus();
   }, [inputOpen, interactive]);
 
-  function paste(text) {
-    if (!terminal.current || !available.current) return false;
+  function paste(text, { allowHidden = false } = {}) {
+    if (!terminal.current || !(allowHidden ? canInput && ready : available.current)) return false;
     if (text.length > 500_000) throw new Error(t("插入的内容过长，请分批粘贴。"));
     if (!text) return false;
     clearTimeout(submitTimer.current);
@@ -279,7 +279,7 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
   }
 
   function useScreenshot(path) {
-    if (paste(`${terminalPathText([path], platform)} `)) notice(t("截图路径已插入终端。"));
+    if (paste(`${terminalPathText([path], platform)} `, { allowHidden: true })) notice(t("截图路径已插入终端。"));
     else notice(t("截图已保存至 {0}", path));
   }
 
@@ -288,7 +288,7 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
     return api.onCaptureResult(result => {
       if (result.terminalId === id && result.path) useScreenshot(result.path);
     });
-  }, [api, id, notice, opened]);
+  }, [api, canInput, id, notice, opened, ready]);
 
   function fileDrag(event) {
     if (!hasFilePaths(event.dataTransfer)) return;
@@ -445,7 +445,7 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
 }
 
 export function TerminalDeck({
-  terminal, other, firstPaneId, variants, labelFor, choose, setSplit, back, stop, sessionFor, sessionAction, theme,
+  terminal, other, firstPaneId, variants, labelFor, choose, setSplit, stop, sessionFor, sessionAction, theme,
   draftFor = () => null, onDraftApplied = () => {}, notice = () => {},
 }) {
   const captureLock = useRef(false);
@@ -473,7 +473,6 @@ export function TerminalDeck({
   if (!variants.length) return null;
   return <div className="terminal-deck" hidden={!terminal}>
     <div className="terminal-tabs">
-      <button type="button" className="icon-button deck-back" onClick={back} title={t("返回工作台")} aria-label={t("返回工作台")}><ArrowLeft size={17} /></button>
       <div className="terminal-tab-list" aria-label={t("打开的终端")}>
         {variants.map(item => <button type="button" key={item.id} aria-current={item.id === primaryId ? 'true' : undefined}
           className={item.id === primaryId ? 'selected' : ''} onClick={() => choose(item)}>

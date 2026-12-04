@@ -342,9 +342,9 @@ function App({ initialSettings }) {
   const [data, setData] = useState(empty);
   const [ready, setReady] = useState(false);
   const [painted, setPainted] = useState(false);
-  const [active, setActive] = useState(() => initialValue('flyade.project'));
-  const [terminalView, setTerminalView] = useState(() => ({ id: initialValue('flyade.terminal'), split: null }));
-  const { id: terminalId, split, output } = terminalView;
+  const [homeProjectId, setHomeProjectId] = useState(() => initialValue('flyade.project'));
+  const [terminalView, setTerminalView] = useState(() => ({ id: initialValue('flyade.terminal'), split: null, shown: true }));
+  const { id: terminalId, split, output, shown: terminalShown } = terminalView;
   const [panel, showPanel] = useState(false);
   const [mode, setMode] = useState('context');
   const [requestedScope, changeScope] = useState('project');
@@ -458,15 +458,9 @@ function App({ initialSettings }) {
     return () => { mounted = false; unsubscribe(); };
   }, []);
 
-  const project = data.projects.find(item => item.id === active);
   const agents = data.agents.length ? data.agents : agentDefaults;
   const canQuickSetup = configuredClients && (setupRetry || agents.some(agent => agent.available && memoryAgentIds.includes(agent.id) && !configuredClients.includes(agent.id)));
   const mcpLabel = t(memoryService?.running ? 'MCP 运行中' : memoryService ? 'MCP 已停止' : 'MCP 正在读取');
-  const activeId = project?.id;
-  const contextSelection = contextSelections[activeId] ?? emptyContextSelection;
-  const context = contextResult?.modal === modal && contextResult.projectId === activeId && contextResult.selection === contextSelection
-    && contextResult.language === settings.language && contextResult.memoryVersion === memoryVersion ? contextResult.value : null;
-  const worktreeRequired = Boolean(project && data.terminals.some(item => item.running && (item.projectId === activeId || (!item.installation && item.cwd === project.path))));
   const installations = data.terminals.filter(item => item.installation);
   const activeInstall = installations.find(item => ['running', 'checking'].includes(item.installation.status));
   const terminals = data.terminals.filter(item => (item.installation && (item.id === terminalId || split?.includes(item.id)))
@@ -475,10 +469,21 @@ function App({ initialSettings }) {
   const requestedTerminal = data.terminals.find(item => item.id === terminalId);
   const closingSelection = requestedTerminal && !terminals.includes(requestedTerminal);
   const splitTerminal = split && terminals.find(item => item.id !== terminalId && split.includes(item.id));
-  const selectedTerminal = closingSelection
+  const fallbackTerminal = closingSelection && terminalShown
     ? splitTerminal ?? running.find(item => item.projectId === requestedTerminal.projectId) ?? running[0]
-    : requestedTerminal;
-  const secondary = closingSelection ? null : splitTerminal;
+    : null;
+  const currentTerminal = closingSelection ? fallbackTerminal : requestedTerminal;
+  const selectedTerminal = terminalShown ? currentTerminal : null;
+  const secondary = terminalShown && !closingSelection ? splitTerminal : null;
+  const homeProject = data.projects.find(item => item.id === homeProjectId);
+  const project = selectedTerminal && !selectedTerminal.installation
+    ? data.projects.find(item => item.id === selectedTerminal.projectId)
+    : homeProject;
+  const activeId = project?.id;
+  const contextSelection = contextSelections[activeId] ?? emptyContextSelection;
+  const context = contextResult?.modal === modal && contextResult.projectId === activeId && contextResult.selection === contextSelection
+    && contextResult.language === settings.language && contextResult.memoryVersion === memoryVersion ? contextResult.value : null;
+  const worktreeRequired = Boolean(project && data.terminals.some(item => item.running && (item.projectId === activeId || (!item.installation && item.cwd === project.path))));
   const primaryDraft = selectedTerminal?.draftPending ? selectedTerminal.id : null;
   const secondaryDraft = secondary?.draftPending ? secondary.id : null;
   const scope = project ? requestedScope : 'global';
@@ -490,11 +495,11 @@ function App({ initialSettings }) {
       ?? (exitedAbnormally(session, terminal) ? '退出异常' : session.attention ? '等我处理' : null);
     return reason ? [{ ...session, terminal, reason, projectName: data.projects.find(item => item.id === session.projectId)?.name }] : [];
   }).sort((a, b) => (b.alert?.sequence ?? 0) - (a.alert?.sequence ?? 0));
-  const shortcutTerminalId = !modal && selectedTerminal?.running && !selectedTerminal.stopping ? selectedTerminal.id : null;
+  const captureTerminalId = !modal && currentTerminal?.running && !currentTerminal.stopping ? currentTerminal.id : null;
 
   useEffect(() => {
-    if (api) void api.captureTarget(shortcutTerminalId).catch(() => {});
-  }, [shortcutTerminalId]);
+    if (api) void api.captureTarget(captureTerminalId).catch(() => {});
+  }, [captureTerminalId]);
 
   useEffect(() => api?.onCaptureResult(result => {
     if (result.error) showNotice(result.error, true);
@@ -504,14 +509,14 @@ function App({ initialSettings }) {
   useEffect(() => api?.onMemoryChanged(() => refreshMemory(value => value + 1)), []);
 
   useEffect(() => {
-    if (closingSelection) {
+    if (closingSelection && terminalShown) {
       if (selectedTerminal) showTerminal(selectedTerminal);
       else hideTerminal();
     }
-    if (split && !secondary) setTerminalView(view => ({
+    if (split && (closingSelection || !currentTerminal || !splitTerminal)) setTerminalView(view => ({
       ...view, split: null, output: view.output?.id === view.id ? view.output : null,
     }));
-  }, [closingSelection, selectedTerminal, secondary, split]);
+  }, [closingSelection, currentTerminal, selectedTerminal, split, splitTerminal, terminalShown]);
 
   useEffect(() => {
     let current = true;
@@ -552,13 +557,13 @@ function App({ initialSettings }) {
 
   function hideTerminal() {
     setWorkspaceKey(value => value + 1);
-    setTerminalView({ id: null, split: null });
+    setTerminalView(view => ({ ...view, shown: false, output: null }));
     storeSelection('flyade.terminal', null);
   }
 
   function chooseProject(id) {
     setFileReveal(null);
-    setActive(id);
+    setHomeProjectId(id);
     storeSelection('flyade.project', id);
     hideTerminal();
     setMenu(null);
@@ -577,18 +582,17 @@ function App({ initialSettings }) {
     setWorkspaceKey(value => value + 1);
     if (!item.installation && item.projectId !== activeId) {
       setFileReveal(null);
-      setActive(item.projectId);
-      storeSelection('flyade.project', item.projectId);
       changeScope('project');
     }
     setTerminalView(view => {
-      const panes = view.split && !view.split.includes(item.id)
-        ? view.split.map(id => id === view.id ? item.id : id)
-        : view.split;
+      const previousSplit = view.shown || view.split?.includes(item.id) ? view.split : null;
+      const panes = previousSplit && !previousSplit.includes(item.id)
+        ? previousSplit.map(id => id === view.id ? item.id : id)
+        : previousSplit;
       const retainedOutput = item.running === false && item.agent !== 'shell'
         ? { id: item.id, startedAt: item.startedAt }
         : panes?.includes(view.output?.id) ? view.output : null;
-      return { id: item.id, split: panes, output: retainedOutput };
+      return { id: item.id, split: panes, output: retainedOutput, shown: true };
     });
     storeSelection('flyade.terminal', item.id);
     setMenu(null);
@@ -723,7 +727,7 @@ function App({ initialSettings }) {
       showTerminal(item.terminal);
       return;
     }
-    if (item.projectId !== activeId) chooseProject(item.projectId);
+    if (item.projectId !== homeProjectId) chooseProject(item.projectId);
     else hideTerminal();
     setMenu(item.id);
     setTimeout(() => document.querySelector('.session-menu')?.scrollIntoView({ block: 'nearest' }), 40);
@@ -758,7 +762,7 @@ function App({ initialSettings }) {
       <div className="breadcrumb"><span>{t("工作台")}</span>{project && <><ChevronRight size={13} /><strong className="truncate">{project.name}</strong></>}</div>
       <div className="top-actions">
         <ToolbarButton icon={Camera} label={t('截图')} onClick={() => run(() => api.captureDesktop({
-          terminalId: selectedTerminal?.running ? selectedTerminal.id : null,
+          terminalId: captureTerminalId,
         }))} />
         <ToolbarButton icon={BookOpen} label={t('AI 记忆')} onClick={() => setModal({ kind: 'memory-center' })} />
         {canQuickSetup && <ToolbarButton icon={Zap} label={t('一键启用 AI 记忆')} className="memory-quick-setup" disabled={mcpBusy}
@@ -772,7 +776,7 @@ function App({ initialSettings }) {
       </div>
     </header>
     <div className="app-body">
-      <Sidebar projects={data.projects} active={activeId} agents={agents} running={running} currentTerminalId={selectedTerminal?.id} add={() => setModal({ kind: 'project' })}
+      <Sidebar projects={data.projects} active={homeProject?.id} agents={agents} running={running} currentTerminalId={currentTerminal?.id} add={() => setModal({ kind: 'project' })}
         change={chooseProject} showAgents={() => setModal({ kind: 'agents' })} open={showTerminal} labelFor={labelFor} />
       <main className="main-area">
         <FilesWorkbench project={filesRoot} open={Boolean(filesScope && filesRoot)} theme={appearance} onClose={() => toggleFiles(null)}
@@ -793,7 +797,7 @@ function App({ initialSettings }) {
                 ? { ...view, split: null, output: view.output?.id === view.id ? view.output : null }
                 : { ...view, split: [selectedTerminal.id, next.id] });
             }}
-            back={hideTerminal} stop={item => run(() => api.stop(item.id))}
+            stop={item => run(() => api.stop(item.id))}
             draftFor={id => drafts[id]}
             onDraftApplied={id => run(() => api.draftApplied(id))}
             notice={showNotice}
@@ -842,7 +846,7 @@ function App({ initialSettings }) {
       subtitle={t('从工作台移除「{0}」。本地文件、记忆和会话索引会保留，重新添加同一文件夹即可恢复。', modal.project.name)}
       save={async () => {
         await api.removeProject(modal.project.id);
-        if (active === modal.project.id) chooseProject(null);
+        if (homeProjectId === modal.project.id) chooseProject(null);
         closeModal();
       }} />}
     {launchModal && project && <LaunchDialog key={project.path} project={project} agents={agents} initialAgent={modal.preferred ?? (modal.session && agents.find(agent => agent.available && agent.id !== modal.session.agent)?.id)}
