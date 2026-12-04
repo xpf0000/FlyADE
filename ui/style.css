@@ -455,6 +455,23 @@ summary.delivery-row::-webkit-details-marker { display: none; }
 .launch-mode { display: flex; align-items: center; min-height: 36px; justify-content: space-between; gap: 9px; padding: 7px 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--canvas); }
 .launch-mode.selected, .history-yolo.selected { color: var(--accent); border-color: light-dark(#d9b3a7, #755547); background: light-dark(#f6eae1, #3b2d24); }
 .launch-mode span, .mode-description { color: var(--muted); font-size: 11px; line-height: 1.55; }
+.branch-picker { min-width: 0; margin: 0; padding: 0; border: 0; }
+.branch-picker legend { padding: 0; margin-bottom: 5px; font-size: 12px; font-weight: 650; }
+.branch-picker-selection { display: flex; min-width: 0; align-items: center; gap: 7px; padding: 8px 9px; border: 1px solid var(--line); border-radius: 7px 7px 0 0; background: var(--canvas); }
+.branch-picker-selection svg { flex: none; color: var(--accent); }
+.branch-picker-selection span { font: 12px var(--mono); }
+.branch-picker-selection small { flex: none; margin-left: auto; color: var(--muted); }
+.branch-tree { max-height: min(230px, 36vh); overflow: auto; padding: 4px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 7px 7px; }
+.branch-tree .branch-tree-row { display: flex; min-width: 0; min-height: 27px; align-items: center; gap: 6px; padding: 3px 5px; border-radius: 5px; font-size: 12px; font-weight: 450; cursor: pointer; }
+.branch-tree .branch-tree-source { font-weight: 650; }
+.branch-tree-row:hover, .branch-choice:has(input:checked) { background: var(--canvas); }
+.branch-choice:has(input:checked) { color: var(--accent); }
+.branch-tree-row svg, .branch-tree-row input { flex: none; }
+.branch-tree-row input { margin: 0; accent-color: var(--accent); }
+.branch-tree-row::-webkit-details-marker { display: none; }
+.branch-tree details[open] > summary .branch-chevron { transform: rotate(90deg); }
+.branch-tree-children { margin-inline-start: 11px; padding-inline-start: 5px; border-inline-start: 1px solid var(--line); }
+.branch-tree-empty { padding: 4px 5px; color: var(--muted); font-size: 11px; }
 .mode-description { margin-top: 5px; }
 .modal.history-modal { width: min(640px, calc(100% - 40px)); }
 .history-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin: 15px 0 10px; }

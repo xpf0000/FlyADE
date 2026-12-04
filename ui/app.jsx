@@ -839,9 +839,9 @@ function App({ initialSettings }) {
         if (active === modal.project.id) chooseProject(null);
         closeModal();
       }} />}
-    {launchModal && project && <LaunchDialog project={project} agents={agents} initialAgent={modal.preferred ?? (modal.session && agents.find(agent => agent.available && agent.id !== modal.session.agent)?.id)}
+    {launchModal && project && <LaunchDialog key={project.path} project={project} agents={agents} initialAgent={modal.preferred ?? (modal.session && agents.find(agent => agent.available && agent.id !== modal.session.agent)?.id)}
       handoff={modal.session} context={context} contextOptions={contextOptions} close={closeModal} start={start} help={id => run(() => api.agentHelp(id))}
-      install={installAgent} activeInstall={activeInstall} checkingInstall={checkingInstall} openInstallation={openInstallation} worktreeRequired={worktreeRequired} />}
+      install={installAgent} activeInstall={activeInstall} checkingInstall={checkingInstall} openInstallation={openInstallation} worktreeRequired={worktreeRequired} loadBranches={api.worktreeBranches} />}
     {currentModal === 'shell' && project && <SimpleDialog title={t('打开终端')} subtitle={project.name} action={t('启动终端')} close={closeModal}
       save={data => start({ agent: 'shell', worktree: worktreeRequired || data.has('worktree') })}>
       <WorktreeOption required={worktreeRequired} />

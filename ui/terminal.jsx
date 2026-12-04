@@ -349,6 +349,15 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
     }
   }
 
+  function forwardEscape(event) {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing ||
+      event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !interactive ||
+      element.current?.contains(event.target)) return;
+    event.preventDefault();
+    clearTimeout(submitTimer.current);
+    api.write(id, '\x1b');
+  }
+
   if (!opened) return null;
   const result = item.stopping ? t("正在结束") : item.installation
     ? t(item.installation.error && item.installation.status === 'failed' ? '安装失败' : installResults[item.installation.status], item.exitCode ?? t('未知'))
@@ -356,7 +365,7 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
   const attention = session?.attention;
   const deliveryCount = session?.delivery?.paths.length ?? 0;
   const deliveryLabel = t('查看交付文件（{0}）', deliveryCount);
-  return <section className="terminal-pane" data-position={position} inert={!visible}>
+  return <section className="terminal-pane" data-position={position} inert={!visible} onKeyDown={forwardEscape}>
     <div className="terminal-pane-header">
       <TerminalIcon size={15} /><strong title={item.cwd ? `${label}\n${item.cwd}` : label}>{label}</strong>
       {item.worktree && <span className="terminal-mode" title={`${item.worktree.branch}\n${item.cwd}`}>Worktree</span>}

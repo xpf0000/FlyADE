@@ -15,6 +15,8 @@ const dataDir = join(base, 'profile');
 const project = join(base, 'workspace');
 const requests = [];
 const responseText = 'FLYADE_LOOPBACK_REPLY';
+const interruptPrompt = 'FLYADE_EDITOR_INTERRUPT';
+let interruptedResponse;
 const id = 'msg_flyade_loopback';
 const usage = { input_tokens: 20, output_tokens: 6 };
 const claudeUsage = { ...usage, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
@@ -39,6 +41,12 @@ const server = createServer(async (request, response) => {
   requests.push({ path, body });
   if (path.endsWith('/responses')) {
     const info = { id: 'resp_flyade', object: 'response', model: 'flyade-loopback', created_at: 1, output: [], status: 'in_progress' };
+    if (body.includes(interruptPrompt)) {
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      response.write(`event: response.created\ndata: ${JSON.stringify({ type: 'response.created', response: info })}\n\n`);
+      interruptedResponse = response;
+      return;
+    }
     events(response, [
       ['response.created', { response: info }],
       ['response.output_item.added', { output_index: 0, item: { ...codexMessage, status: 'in_progress', content: [] } }],
@@ -178,6 +186,21 @@ trust_level = "trusted"
         await page.getByRole('textbox', { name: '终端输入' }).fill(text);
         await page.getByRole('button', { name: '发送', exact: true }).click();
         await eventually(() => requests.some(request => request.path.endsWith('/responses') && request.body.includes(text)));
+
+        const inputToggle = page.getByRole('button', { name: '输入框', exact: true });
+        const inputEditor = page.getByRole('textbox', { name: '终端输入' });
+        await inputToggle.click();
+        await inputEditor.fill(interruptPrompt);
+        await page.getByRole('button', { name: '发送', exact: true }).click();
+        await eventually(() => interruptedResponse);
+        await inputToggle.click();
+        await inputEditor.fill('下一条草稿');
+        await inputEditor.press('Escape');
+        await eventually(() => interruptedResponse.destroyed).catch(() => {
+          throw new Error('Escape in the terminal input editor did not cancel the in-flight Codex response');
+        });
+        assert.equal(await inputEditor.inputValue(), '下一条草稿');
+        assert.equal(await page.evaluate(async id => (await window.flyade.attach(id)).running, sessions[agent]), true);
       }
       await eventually(() => page.evaluate(async id => (await window.flyade.workspace()).sessions.find(session => session.id === id)?.nativeId,
         sessions[agent]));
@@ -215,7 +238,7 @@ trust_level = "trusted"
       await stop(id);
     }
   }
-  console.log('Native CLI startup and resume passed. Codex sent the editor text to the loopback model.');
+  console.log('Native CLI startup and resume passed. Codex sent the editor text and cancelled an in-flight response with Escape.');
 } finally {
   await app?.close().catch(() => {});
   await new Promise(resolve => server.close(resolve));

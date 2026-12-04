@@ -16,7 +16,7 @@ import { resolveAgentFile, trackAgentFiles } from './agent-files.mjs';
 import { prepareOpenCodeSession } from './opencode-notifications.mjs';
 import { listNativeHistory } from './history.mjs';
 import { createProjectFiles } from './project-files.mjs';
-import { createProjectWorktree, listProjectWorktrees } from './project-worktrees.mjs';
+import { createProjectWorktree, listProjectBranches, listProjectWorktrees } from './project-worktrees.mjs';
 import { fileLocations, worktreeFileLocation } from './file-locations.mjs';
 import { createScreenCapture } from './capture.mjs';
 import { createCaptureSelector, flyenvWindowBounds, flyenvWindowManager, focusCapturedWindow } from './capture-selector.mjs';
@@ -421,7 +421,7 @@ async function boot() {
         if (source !== project && !existing) {
           throw new Error('此会话记录绑定到之前的文件夹。请在当前项目的原生历史中重新打开，或手动关联。');
         }
-        const worktree = isolated ? await createProjectWorktree({ ...options, env: await loginEnvironment(agentBin), t: message }) : existing;
+        const worktree = isolated ? await createProjectWorktree({ ...options, baseRef: input.worktreeBaseRef, env: await loginEnvironment(agentBin), t: message }) : existing;
         const cwd = worktree?.cwd ?? project;
         reservation.cwd = cwd;
         if (closingTerminals || quitting) throw new Error('FlyADE 正在退出。');
@@ -604,6 +604,7 @@ async function boot() {
       changed();
     },
     'projects:reveal': id => shell.showItemInFolder(attachedProjectPath(id)),
+    'projects:worktree-branches': async id => listProjectBranches({ project: attachedProjectPath(id), env: await loginEnvironment(agentBin), t: message }),
     'agents:refresh': () => refreshAgents(),
     'agents:install': id => startAgentInstall(id),
     'agents:download-flyenv': () => shell.openExternal('https://flyenv.com/download'),

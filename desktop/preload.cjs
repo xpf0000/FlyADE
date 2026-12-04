@@ -39,6 +39,7 @@ contextBridge.exposeInMainWorld('flyade', {
   saveProject: invoke('projects:save'),
   removeProject: invoke('projects:remove'),
   revealProject: invoke('projects:reveal'),
+  worktreeBranches: invoke('projects:worktree-branches'),
   refreshAgents: invoke('agents:refresh'),
   installAgent: invoke('agents:install'),
   downloadFlyEnv: invoke('agents:download-flyenv'),

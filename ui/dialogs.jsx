@@ -1,8 +1,9 @@
 import { t } from './i18n.mjs';
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronRight, Copy, File, Folder, FolderOpen, Pin, Terminal, X, Zap } from 'lucide-react';
 import { useModalToastHost } from './toast.jsx';
 import ScrollArea from './scroll-area.jsx';
+import WorktreeBranchPicker from './worktree-branches.jsx';
 
 export function Modal({ title, subtitle, children, close, className = '' }) {
   const dialog = useRef(null);
@@ -115,7 +116,7 @@ function ContextPreview({ context, options }) {
   </div>;
 }
 
-export function LaunchDialog({ project, agents, initialAgent, handoff, context, contextOptions, close, start, help, install, activeInstall, checkingInstall, openInstallation, worktreeRequired }) {
+export function LaunchDialog({ project, agents, initialAgent, handoff, context, contextOptions, close, start, help, install, activeInstall, checkingInstall, openInstallation, worktreeRequired, loadBranches }) {
   const choices = agents.filter(agent => agent.id !== handoff?.agent);
   const [agentId, setAgent] = useState(initialAgent ?? choices.find(agent => agent.available)?.id ?? choices[0]?.id);
   const initial = handoff ? t("继续下面的工作。先检查交接里提到的文件和当前状态，再决定下一步。\n\n") : '';
@@ -125,15 +126,32 @@ export function LaunchDialog({ project, agents, initialAgent, handoff, context, 
   const [includeContext, setIncludeContext] = useState(true);
   const [expanded, setExpanded] = useState(false);
   const [yolo, setYolo] = useState(false);
+  const [worktreeSelected, setWorktreeSelected] = useState(false);
+  const [branchOptions, setBranchOptions] = useState(null);
+  const useWorktree = worktreeRequired || worktreeSelected;
+  useEffect(() => {
+    if (!useWorktree) {
+      setBranchOptions(null);
+      return;
+    }
+    let active = true;
+    loadBranches(project.id).then(result => {
+      if (active) setBranchOptions(result);
+    }, error => {
+      if (active) setBranchOptions({ error: error.message });
+    });
+    return () => { active = false; };
+  }, [loadBranches, project.id, useWorktree]);
   const selected = choices.find(agent => agent.id === agentId);
   const selectedInstall = activeInstall?.installation.agent === agentId;
   const hasPrompt = !!handoff || !!prompt.trim();
   const usesDraft = hasPrompt && selected?.initialPrompt === 'draft';
   return <Modal className="launch-modal" title={handoff ? t("交接给另一位 Agent") : t("启动 Agent")} subtitle={project.name} close={close}>
     <Form label={usesDraft ? t("启动并准备草稿") : hasPrompt ? t("启动并发送") : t("启动会话")} close={close} scrollLabel={t("会话启动选项")}
-      disabled={!selected?.available || (handoff && (!outcome.trim() || !next.trim()))}
+      disabled={!selected?.available || (handoff && (!outcome.trim() || !next.trim())) || (useWorktree && !branchOptions?.branches)}
       submit={data => start({
-        agent: agentId, title: data.get('title'), includeContext, yolo: yolo && !!selected?.yolo, worktree: worktreeRequired || data.has('worktree'),
+        agent: agentId, title: data.get('title'), includeContext, yolo: yolo && !!selected?.yolo, worktree: useWorktree,
+        worktreeBaseRef: useWorktree ? data.get('worktreeBaseRef') || undefined : undefined,
         prompt: handoff
           ? t("{0}\n\n上一会话：{1}\n已完成和相关文件：{2}\n下一步和注意事项：{3}", prompt.trim(), handoff.title, outcome.trim(), next.trim())
           : prompt,
@@ -145,7 +163,10 @@ export function LaunchDialog({ project, agents, initialAgent, handoff, context, 
           <strong>{agent.label}</strong><span>{agent.available ? t("已检测到") : t("未检测到")}</span>
         </label>)}
       </fieldset>
-      <WorktreeOption required={worktreeRequired} />
+      <WorktreeOption required={worktreeRequired} change={setWorktreeSelected} />
+      {useWorktree && (branchOptions?.branches ? <WorktreeBranchPicker {...branchOptions} />
+        : branchOptions ? <p className="form-error" role="alert">{branchOptions.error}</p>
+        : <p className="mode-description" role="status">{t('正在读取 Git 分支…')}</p>)}
       {selected && !selected.available && <div className="form-callout">
         <span>{t(selected.problem || "请先在本机安装并登录此 CLI。", selected.command)}</span>
         <div className="agent-install-actions">

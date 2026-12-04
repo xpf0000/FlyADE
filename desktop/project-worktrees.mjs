@@ -14,7 +14,7 @@ function within(root, path) {
   return !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`);
 }
 
-export async function createProjectWorktree({ dataPath, projectId, project, source = project, env, t = text => text }) {
+async function openProjectGit(source, env, t) {
   const git = executable('git', process.platform === 'win32' ? { ...env, PATHEXT: '.EXE' } : env);
   if (!git) throw new Error(t('创建 Git worktree 需要安装 Git 并将其加入 PATH。'));
   const gitEnv = { ...env };
@@ -23,13 +23,38 @@ export async function createProjectWorktree({ dataPath, projectId, project, sour
   const run = async (...args) => (await exec(git, args, { cwd: source, env: gitEnv, windowsHide: true, maxBuffer: 2 * 1024 * 1024 })).stdout.replace(/\r?\n$/, '');
   const topLevel = await run('rev-parse', '--show-toplevel').catch(() => null);
   if (!topLevel) throw new Error(t('此文件夹需要是 Git 仓库才能创建 worktree。'));
-  const head = await run('rev-parse', '--verify', 'HEAD^{commit}').catch(() => null);
-  if (!head) throw new Error(t('Git 仓库至少需要一次提交才能创建 worktree。'));
-  const repository = projectPath(topLevel);
+  return { run, repository: projectPath(topLevel) };
+}
+
+export async function listProjectBranches({ project, env, t = text => text }) {
+  const { run } = await openProjectGit(project, env, t);
+  const [refs, current] = await Promise.all([
+    run('for-each-ref', '--format=%(refname)%09%(symref)', 'refs/heads/', 'refs/remotes/'),
+    run('symbolic-ref', '--quiet', 'HEAD').catch(() => null),
+  ]);
+  const branches = refs.split(/\r?\n/).flatMap(line => {
+    const [ref, symbolic] = line.split('\t');
+    return ref && !symbolic ? [ref] : [];
+  });
+  return { branches, currentRef: branches.includes(current) ? current : null };
+}
+
+export async function createProjectWorktree({ dataPath, projectId, project, source = project, baseRef, env, t = text => text }) {
+  const { run, repository } = await openProjectGit(source, env, t);
+  let startPoint;
+  if (baseRef == null) {
+    startPoint = await run('rev-parse', '--verify', 'HEAD^{commit}').catch(() => null);
+    if (!startPoint) throw new Error(t('Git 仓库至少需要一次提交才能创建 worktree。'));
+  } else {
+    if (typeof baseRef === 'string' && /^refs\/(heads|remotes)\//.test(baseRef)) {
+      startPoint = await run('show-ref', '--verify', '--hash', '--', baseRef).catch(() => null);
+    }
+    if (!startPoint) throw new Error(t('所选基准分支不可用，请重新选择。'));
+  }
   const subdirectory = relative(repository, source);
   if (subdirectory && (!within(repository, source) ||
-    await run('cat-file', '-t', `${head}:${subdirectory.split(sep).join('/')}`).catch(() => null) !== 'tree')) {
-    throw new Error(t('请先将项目子目录提交到 Git，再创建 worktree。'));
+    await run('cat-file', '-t', `${startPoint}:${subdirectory.split(sep).join('/')}`).catch(() => null) !== 'tree')) {
+    throw new Error(t(baseRef == null ? '请先将项目子目录提交到 Git，再创建 worktree。' : '所选基准分支不包含项目子目录。'));
   }
   const parent = folder(dataPath, projectId);
   await mkdir(parent, { recursive: true });
@@ -39,7 +64,7 @@ export async function createProjectWorktree({ dataPath, projectId, project, sour
   const record = join(parent, `${id}.json`);
   await writeFile(record, JSON.stringify({ project, subdirectory }), { flag: 'wx' });
   try {
-    await run(...(process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : []), 'worktree', 'add', '-b', branch, checkout, head);
+    await run(...(process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : []), 'worktree', 'add', '-b', branch, checkout, startPoint);
   } catch (error) {
     await rm(record, { force: true }).catch(() => {});
     const detail = error.stderr?.trim().slice(-3000) || error.message;
