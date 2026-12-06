@@ -188,7 +188,7 @@ export function createCaptureSelector({ BrowserWindow, dialog, nativeImage, scre
         });
         if (canceled || !filePath || done) return { saved: false };
         await writeCopy(filePath, png);
-        setImmediate(() => settle({ savedPath: filePath }));
+        setImmediate(() => settle({ savedPath: filePath, png }));
         return { saved: true };
       } catch (error) {
         return { error: `${text('saveError')} ${error.message}` };

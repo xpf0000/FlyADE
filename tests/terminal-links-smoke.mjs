@@ -40,11 +40,12 @@ while IFS= read -r line; do
 done
 `);
   await chmod(command, 0o755);
+  await writeFile(join(fixture, '.zshrc'), 'exec "$ZDOTDIR/fixture-shell"\n');
 
   const executablePath = process.env.FLYADE_TEST_EXECUTABLE;
   app = await electron.launch({
     executablePath, args: executablePath ? [] : ['.'],
-    env: { ...process.env, FLYADE_DATA_DIR: profile, SHELL: command },
+    env: { ...process.env, FLYADE_DATA_DIR: profile, SHELL: command, ZDOTDIR: fixture },
   });
   const page = await app.firstWindow();
   await page.evaluate(() => {

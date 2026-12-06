@@ -36,6 +36,7 @@ const nestedSessionVariables = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_
 
 function interactiveEnv(env) {
   const clean = { ...env, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
+  if (process.platform === 'darwin') clean.BASH_SILENCE_DEPRECATION_WARNING ??= '1';
   for (const name of nestedSessionVariables) delete clean[name];
   if (process.platform === 'win32') return clean;
   const locale = clean.LC_ALL || clean.LC_CTYPE || clean.LANG || '';
@@ -113,6 +114,7 @@ export async function loginEnvironment(managedBin) {
 }
 
 export function shellCommand(env) {
+  if (process.platform === 'darwin') return { file: '/bin/zsh', args: ['-l'], env: { ...env, SHELL: '/bin/zsh' } };
   if (process.platform === 'win32') return { file: systemPowerShell(), args: ['-NoLogo'] };
   return { file: isAbsolute(env.SHELL ?? '') ? env.SHELL : '/bin/zsh', args: ['-l'] };
 }

@@ -85,7 +85,7 @@ export default function FileEditor({ projectId, path, text, onChange, onSave, th
       previewImage={previewImage} renderMarkdown={renderMarkdown} />}
     {isMarkdown && <div className="files-markdown-modes" role="group" aria-label={t('Markdown 查看模式')}>
       {[['source', '源码'], ['split', '分栏'], ['preview', '预览']].map(([value, label]) => <button key={value} type="button" aria-pressed={mode === value}
-        onClick={() => onModeChange(value)}>{label}</button>)}
+        onClick={() => onModeChange(value)}>{t(label)}</button>)}
     </div>}
   </div>;
 }

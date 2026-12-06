@@ -138,3 +138,73 @@ test('cancelling a turn discards its changes and allows a clean restart', async 
   await writeFile(join(root, 'new.md'), 'second turn');
   assert.deepEqual(await tracker.finish(), ['new.md']);
 });
+
+test('a workspace alias permits its own deliveries and rejects links inside the workspace', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'flyade-agent-alias-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const project = join(root, 'project');
+  const cwd = join(root, 'alias');
+  await mkdir(project);
+  await symlink(project, cwd, 'junction');
+  await writeFile(join(project, 'result.md'), 'review');
+  await symlink(root, join(project, 'outside'), 'junction');
+  await writeFile(join(root, 'private.md'), 'outside the workspace');
+  const delivery = { cwd, paths: ['result.md', 'outside/private.md'] };
+  assert.equal(await resolveAgentFile(delivery, 'result.md'), join(cwd, 'result.md'));
+  await assert.rejects(resolveAgentFile(delivery, 'outside/private.md'));
+});
+
+test('macOS resolves writes in back-to-back turns without waiting for native events', { skip: process.platform !== 'darwin' }, async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'flyade-agent-immediate-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const tracker = trackAgentFiles(cwd);
+  t.after(() => tracker.cancel());
+  tracker.start();
+  await writeFile(join(cwd, 'first.md'), 'first');
+  const first = tracker.finish();
+  tracker.start();
+  await writeFile(join(cwd, 'second.md'), 'second');
+  const second = tracker.finish();
+  assert.deepEqual(await Promise.all([first, second]), [['first.md'], ['second.md']]);
+});
+
+test('refuses an earlier delivery after a workspace alias is redirected', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'flyade-agent-replaced-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = join(root, 'selected');
+  const project = join(root, 'project');
+  const replacement = join(root, 'replacement');
+  await mkdir(project);
+  await mkdir(replacement);
+  await symlink(project, cwd, 'junction');
+  const tracker = trackAgentFiles(cwd);
+  t.after(() => tracker.cancel());
+  tracker.start();
+  await writeFile(join(cwd, 'result.md'), 'original');
+  const paths = await tracker.finish();
+  assert.deepEqual(paths, ['result.md']);
+  await rm(cwd);
+  await symlink(replacement, cwd, 'junction');
+  await writeFile(join(replacement, 'result.md'), 'different workspace');
+  await assert.rejects(resolveAgentFile({ cwd, paths }, 'result.md'));
+});
+
+test('macOS tracks two immediate turns in a directory larger than the boundary sample', { skip: process.platform !== 'darwin' }, async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'flyade-agent-busy-directory-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  for (let start = 0; start < 512; start += 64) {
+    await Promise.all(Array.from({ length: 64 }, (_, index) => writeFile(join(cwd, 'base-' + (start + index)), '')));
+  }
+  await writeFile(join(cwd, 'zz-existing.md'), 'before');
+  const tracker = trackAgentFiles(cwd);
+  t.after(() => tracker.cancel());
+  tracker.start();
+  await writeFile(join(cwd, 'zz-existing.md'), 'after');
+  await writeFile(join(cwd, 'zz-first.md'), 'first');
+  const first = tracker.finish();
+  tracker.start();
+  await writeFile(join(cwd, 'zz-second.md'), 'second');
+  const second = tracker.finish();
+  assert.deepEqual(new Set(await first), new Set(['zz-existing.md', 'zz-first.md']));
+  assert.deepEqual(await second, ['zz-second.md']);
+});

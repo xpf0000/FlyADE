@@ -59,7 +59,7 @@ async function saveImage(userDataPath, png, signal) {
 }
 
 export function createScreenCapture({
-  desktopCapturer, screen, nativeImage, selectRegion, windowManager, getWindowManager,
+  desktopCapturer, screen, nativeImage, selectRegion, copyImage, windowManager, getWindowManager,
   getWindowBounds = window => window.getBounds(), platform = process.platform,
 }) {
   let capturing = false;
@@ -79,8 +79,13 @@ export function createScreenCapture({
       const context = { signal, language, toTerminal };
       async function saveExport(exported) {
         if (signal?.aborted || !exported) return null;
-        if (exported.savedPath) return exported.savedPath;
-        return saveImage(userDataPath, decodeCapturePng(nativeImage, exported, language), signal);
+        const png = exported.savedPath ? exported.png : decodeCapturePng(nativeImage, exported, language);
+        const path = exported.savedPath ?? await saveImage(userDataPath, png, signal);
+        if (path && !signal?.aborted) {
+          try { await copyImage(png); }
+          catch (error) { console.warn('Screenshot saved, but copying the image to the clipboard failed:', error); }
+        }
+        return path;
       }
       let display = active.bounds;
       let image;

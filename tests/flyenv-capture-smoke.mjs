@@ -60,6 +60,18 @@ async function waitForTerminalInput(length) {
   assert.fail('The terminal did not receive the saved screenshot path.');
 }
 
+async function assertClipboardImage(path) {
+  const matches = await app.evaluate(async (_electron, path) => {
+    const items = globalThis.flyadeCaptureClipboardItems;
+    const [item] = items;
+    if (items.length !== 1 || item.types.length !== 1 || item.types[0] !== 'image/png') return false;
+    const blob = await item.getType('image/png');
+    const saved = await process.getBuiltinModule('node:fs/promises').readFile(path);
+    return saved.equals(Buffer.from(await blob.arrayBuffer()));
+  }, path);
+  assert.equal(matches, true, 'The clipboard image must match the final saved PNG.');
+}
+
 try {
   await Promise.all([mkdir(projectDir), mkdir(dataDir), writeFile(inputLog, ''), writeFile(reader, `
     const { appendFileSync } = require('node:fs');
@@ -201,12 +213,15 @@ try {
       });
     };
     globalThis.flyadeCaptureClipboardWrites = 0;
-    for (const method of ['clear', 'write', 'writeBuffer', 'writeImage', 'writeText', 'writeHTML', 'writeRTF', 'writeBookmark', 'writeFindText']) {
-      clipboard[method] = () => {
-        globalThis.flyadeCaptureClipboardWrites++;
-        throw new Error('Unexpected clipboard write');
-      };
-    }
+    globalThis.flyadeCaptureClipboardItems = [];
+    clipboard.write = async items => {
+      globalThis.flyadeCaptureClipboardItems = items;
+      globalThis.flyadeCaptureClipboardWrites++;
+    };
+    clipboard.clear = clipboard.writeText = () => {
+      globalThis.flyadeCaptureClipboardWrites++;
+      throw new Error('Expected a clipboard image');
+    };
   }, { projectDir, saveCopy, discardedCapture });
 
   const captureFiles = page.locator('.app-footer').getByRole('button', { name: '截图文件', exact: true });
@@ -249,6 +264,7 @@ try {
     }
   }
   await Promise.all([toolbarSelector.waitForEvent('close'), toolbarSelector.keyboard.down('Escape')]);
+  assert.equal(await app.evaluate(() => globalThis.flyadeCaptureClipboardWrites), 0);
   await app.evaluate(() => { globalThis.flyadeUseRealWindowHit = false; });
   await page.getByRole('button', { name: '打开终端', exact: true }).first().click();
   await page.getByRole('button', { name: '启动终端', exact: true }).click();
@@ -306,6 +322,7 @@ try {
   const [fileName] = shotsOnDisk;
   assert.match(fileName, /^FlyADE-Screenshot-\d{13}\.png$/);
   const png = join(captureDir, fileName);
+  await assertClipboardImage(png);
   await shots.first().locator('time').waitFor();
   assert.equal(await shots.first().getAttribute('title'), fileName);
   assert.deepEqual(await app.evaluate(() => globalThis.flyadeRevealedScreenshots), []);
@@ -352,6 +369,8 @@ try {
   assert.equal(savedCopy.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
   const sentPaths = `${input}${quote(saveCopy)} `;
   assert.equal(await waitForTerminalInput(sentPaths.length), sentPaths);
+  await assertClipboardImage(saveCopy);
+  assert.equal(await app.evaluate(() => globalThis.flyadeCaptureClipboardWrites), 2);
 
   const cancel = await openSelector(button);
   await drag(cancel, 80, 80, 200, 200);
@@ -359,6 +378,7 @@ try {
   await Promise.all([cancel.waitForEvent('close', { timeout: 10_000 }), cancel.keyboard.down('Escape')]);
   await page.waitForFunction(() => document.querySelector('.terminal-capture')?.disabled === false);
   assert.deepEqual(await readdir(captureDir), shotsOnDisk);
+  assert.equal(await app.evaluate(() => globalThis.flyadeCaptureClipboardWrites), 2);
   assert.equal(await readFile(inputLog, 'utf8'), sentPaths);
   assert.deepEqual(await app.evaluate(() => globalThis.flyadeRevealedScreenshots), []);
 
@@ -386,6 +406,7 @@ try {
       windowToolbar.getByRole('button', { name: '发送到终端', exact: true }).click(),
     ]);
     const windowPng = await wholeWindow;
+    await assertClipboardImage(windowPng);
     const windowResult = await app.evaluate(({ BrowserWindow, nativeImage }, path) => {
       const image = nativeImage.createFromPath(path);
       const pixels = image.toBitmap();
@@ -507,7 +528,7 @@ try {
   await otherProjectButton.click();
   await otherHome.waitFor();
 
-  assert.equal(await app.evaluate(() => globalThis.flyadeCaptureClipboardWrites), 0);
+  await assertClipboardImage(join(captureDir, homeFile));
   console.log('FlyEnv capture smoke passed: overlay, native selection, exact pixels, terminal input, and screenshot management.');
 } finally {
   await app?.close().catch(() => {});

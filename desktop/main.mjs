@@ -76,6 +76,7 @@ async function boot() {
   const captureScreen = createScreenCapture({
     desktopCapturer, screen, nativeImage, getWindowManager: flyenvWindowManager, getWindowBounds: flyenvWindowBounds,
     selectRegion: createCaptureSelector({ BrowserWindow, dialog, nativeImage, screen }),
+    copyImage: png => clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]),
   });
   let markdownRenderer;
   const files = createProjectFiles({
@@ -428,7 +429,7 @@ async function boot() {
         if (closingTerminals || quitting) throw new Error('FlyADE 正在退出。');
         if (attachedProjectPath(projectId) !== project) throw new Error('项目的文件夹已经更改，请重试。');
         if (session) return openAgentSession(input, { session, project, cwd, file, nativeId, newId, worktree, fork });
-        terminals.start({ id, projectId, agent, ...shellCommand(env), cwd, env });
+        terminals.start({ id, projectId, agent, cwd, env, ...shellCommand(env) });
         if (worktree) runtimeOptions.set(id, { worktree });
         historyCache.delete(projectId);
         changed();

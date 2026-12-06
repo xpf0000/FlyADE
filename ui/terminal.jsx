@@ -205,15 +205,14 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
       fitCurrent.current = fitTerminal;
       fitTerminal();
       observer.observe(element.current);
-      void import('@xterm/addon-webgl').then(({ WebglAddon }) => {
-        if (!disposed) activateWebgl(term, WebglAddon, fitTerminal);
-      }).catch(() => {});
-      void loadCjkFont().then(fonts => {
-        if (disposed || !fonts.length) return;
-        // Glyphs drawn during font load may already be in xterm's texture atlas.
-        term.clearTextureAtlas();
-        fitTerminal();
-        term.refresh(0, term.rows - 1);
+      // Keep rendering with the DOM while fonts load. xterm shares its WebGL atlas
+      // across panes, but clearing it invalidates only the calling pane's model.
+      void Promise.all([loadCjkFont(), import('@xterm/addon-webgl').catch(() => null)]).then(([, webgl]) => {
+        if (disposed) return;
+        if (!webgl || !activateWebgl(term, webgl.WebglAddon, fitTerminal)) {
+          fitTerminal();
+          term.refresh(0, term.rows - 1);
+        }
       });
     });
     Promise.all([render, api.attach(id)]).then(([, state]) => {

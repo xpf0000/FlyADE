@@ -37,10 +37,11 @@ while IFS= read -r line; do
 done
 `);
   await chmod(shell, 0o755);
+  await writeFile(join(fixture, '.zshrc'), 'exec "$ZDOTDIR/fixture-shell"\n');
   const executablePath = process.env.FLYADE_TEST_EXECUTABLE;
   app = await electron.launch({
     executablePath, args: executablePath ? [] : ['.'],
-    env: { ...process.env, FLYADE_DATA_DIR: profile, SHELL: shell },
+    env: { ...process.env, FLYADE_DATA_DIR: profile, SHELL: shell, ZDOTDIR: fixture },
   });
   const page = await app.firstWindow();
   await app.evaluate(({ BrowserWindow, dialog }, path) => {
@@ -49,10 +50,24 @@ done
     dialog.showMessageBoxSync = () => 1;
   }, project);
   await page.getByRole('button', { name: '打开文件夹' }).click();
+  // Hold font readiness so we can inspect a live terminal before WebGL takes over.
+  await page.evaluate(() => {
+    const load = document.fonts.load.bind(document.fonts);
+    const gate = new Promise(resolve => { window.releaseTerminalFont = resolve; });
+    document.fonts.load = async (font, text) => {
+      const faces = await load(font, text);
+      if (font.includes('FlyADE Terminal CJK')) await gate;
+      return faces;
+    };
+  });
   await page.getByRole('button', { name: '打开终端', exact: true }).click();
   await page.getByRole('button', { name: '启动终端', exact: true }).click();
   const host = page.locator('.xterm-host').first();
-  await host.locator('.xterm-screen > canvas:not([class])').waitFor();
+  await host.locator('.xterm-rows').getByText(/FIRST_SIZE:/).waitFor({ timeout: 5000 });
+  const canvas = host.locator('.xterm-screen > canvas:not([class])');
+  assert.equal(await canvas.count(), 0, 'GPU glyphs must only be cached after the fonts settle');
+  await page.evaluate(() => window.releaseTerminalFont());
+  await canvas.waitFor();
   const id = await page.evaluate(async () => (await window.flyade.workspace()).terminals[0].id);
   const output = () => page.evaluate(async terminalId => {
     const snapshot = await window.flyade.attach(terminalId);

@@ -1,5 +1,5 @@
 import { localeTag, t } from './i18n.mjs';
-import { lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Eye, EyeOff, ExternalLink, File, FileCode2,
   FilePlus2, FileSymlink, Files, Folder, FolderOpen, FolderPlus, Image, MoreHorizontal, Pencil, RefreshCw, Save,
   Scissors, Terminal, Trash2, X } from 'lucide-react';
@@ -112,18 +112,24 @@ function FileActionDialog({ dialog, rootLabel, dirtyCount, close, submit }) {
 function CopyPrompt({ prompt }) {
   const { answer } = prompt;
   const close = () => answer(null);
+  const nameField = useRef(null);
+  useLayoutEffect(() => {
+    // The child Modal has now called showModal() and set native dialog focus.
+    const input = nameField.current;
+    if (!input) return;
+    const name = input.value;
+    const dot = name.lastIndexOf('.');
+    const hasExtension = prompt.type === 'file' && dot > 0 && dot < name.length - 1;
+    input.focus();
+    input.setSelectionRange(0, hasExtension ? dot : name.length);
+  }, [prompt]);
   if (prompt.kind === 'name') {
     return <Modal title={t('复制到文件夹')} subtitle={t('位置：{0}', prompt.destination)} close={close}>
       <form className="modal-form" onSubmit={event => {
         event.preventDefault();
         answer(new FormData(event.currentTarget).get('name'));
       }}>
-        <label>{t('名称')}<input name="name" defaultValue={prompt.name} autoFocus required spellCheck={false}
-          onFocus={event => {
-            const value = event.currentTarget.value;
-            const extension = value.lastIndexOf('.');
-            event.currentTarget.setSelectionRange(0, prompt.type === 'file' && extension > 0 ? extension : value.length);
-          }} /></label>
+        <label>{t('名称')}<input ref={nameField} name="name" defaultValue={prompt.name} required spellCheck={false} /></label>
         {prompt.error && <p className="form-error" role="alert">{prompt.error}</p>}
         <div className="modal-actions">
           <button type="button" className="button quiet" onClick={close}>{t('取消')}</button>

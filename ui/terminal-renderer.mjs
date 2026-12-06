@@ -5,6 +5,9 @@ export function activateWebgl(terminal, WebglAddon, onRendererChange = () => {})
   try {
     addon = new WebglAddon();
     terminal.loadAddon(addon);
+    // A page merge moves glyphs during a draw. Schedule the next frame even
+    // when the PTY goes idle, so existing cells use the new texture coordinates.
+    addon.onRemoveTextureAtlasCanvas(() => terminal.refresh(0, terminal.rows - 1));
     addon.onContextLoss(() => {
       addon.dispose();
       onRendererChange();

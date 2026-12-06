@@ -217,6 +217,23 @@ try {
   ].join('\n'));
   await page.getByRole('button', { name: '项目文件', exact: true }).click();
   await page.getByRole('treeitem', { name: 'preview.md', exact: true }).click();
+  await page.keyboard.press('F5');
+  const copyDialog = page.getByRole('dialog', { name: '复制到文件夹' });
+  const copyField = copyDialog.getByRole('textbox', { name: '名称' });
+  const assertCopySelection = async () => {
+    await copyField.waitFor();
+    assert.deepEqual(await copyField.evaluate(input => [
+      document.activeElement === input, input.value, input.selectionStart, input.selectionEnd,
+    ]), [true, 'preview.md', 0, 'preview'.length]);
+  };
+  await assertCopySelection();
+  await page.keyboard.press('Enter');
+  await page.getByRole('dialog', { name: '复制冲突' }).getByRole('button', { name: '改名' }).click();
+  await assertCopySelection();
+  await page.keyboard.insertText('副本');
+  await page.keyboard.press('Enter');
+  await page.getByRole('treeitem', { name: '副本.md', exact: true }).waitFor();
+  assert.deepEqual(await readFile(join(projectDir, '副本.md')), await readFile(join(projectDir, 'preview.md')));
   const markdownModes = page.getByRole('group', { name: 'Markdown 查看模式' });
   const markdownSource = markdownModes.getByRole('button', { name: '源码', exact: true });
   const markdownEditor = page.locator('.files-monaco');
@@ -272,10 +289,10 @@ try {
     await pasteFromSystem([incoming[0]]);
     const copyName = page.getByRole('dialog', { name: '复制到文件夹' });
     const copyNameField = copyName.getByRole('textbox', { name: '名称' });
-    await copyNameField.press('Control+a');
-    await page.keyboard.insertText('重新命名.txt');
+    await copyNameField.waitFor();
+    await page.keyboard.insertText('重新命名');
     assert.equal(await copyNameField.inputValue(), '重新命名.txt');
-    await copyName.getByRole('button', { name: '复制', exact: true }).click();
+    await page.keyboard.press('Enter');
     await projectTree.getByRole('treeitem', { name: '重新命名.txt', exact: true }).waitFor();
     assert.equal(await readFile(join(projectDir, '重新命名.txt'), 'utf8'), 'Downloaded file');
 
@@ -628,8 +645,8 @@ try {
   const activeIds = await page.evaluate(async () => (await window.flyade.workspace()).terminals
     .filter(item => item.running).map(item => item.id));
   assert.equal(activeIds.length, 2);
-  const exitShell = id => page.evaluate(({ id, command }) => window.flyade.write(id, command),
-    { id, command: windows ? 'exit 0\r' : 'exit\r' });
+  // A bare exit inherits the last status, including that of zsh's login files.
+  const exitShell = id => page.evaluate(id => window.flyade.write(id, 'exit 0\r'), id);
   const [otherShell, activeShell] = activeIds;
   await exitShell(activeShell);
   await page.locator('.terminal-pane').filter({ hasText: '终端 2 · 咖啡工坊' }).waitFor({ state: 'detached', timeout: 6000 });

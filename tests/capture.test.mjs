@@ -33,6 +33,7 @@ function desktop(options = {}) {
   };
   const service = createScreenCapture({
     platform: 'linux',
+    copyImage: async () => {},
     desktopCapturer: {
       getSources: async request => {
         assert.deepEqual(request, { types: ['screen'], thumbnailSize: { width: 2000, height: 1500 } });
@@ -57,7 +58,8 @@ function desktop(options = {}) {
 
 test('captures the display under the cursor and saves the selector’s PNG privately', async t => {
   const dataPath = await profile(t);
-  const { service } = desktop();
+  const copied = [];
+  const { service } = desktop({ copyImage: async bytes => copied.push(bytes) });
   const file = await service(dataPath);
   assert.equal(dirname(file), join(dataPath, 'captures'));
   assert.match(basename(file), /^FlyADE-Screenshot-\d{13}\.png$/);
@@ -66,6 +68,7 @@ test('captures the display under the cursor and saves the selector’s PNG priva
     assert.equal((await stat(file)).mode & 0o777, 0o600);
   }
   assert.deepEqual(await readFile(file), png);
+  assert.deepEqual(copied, [png]);
   assert.notEqual(await service(dataPath), file);
 });
 

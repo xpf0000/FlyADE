@@ -12,6 +12,14 @@ const shell = {
   env: { ...process.env, LC_ALL: 'en_US.UTF-8' },
 };
 
+test('macOS local terminals use login zsh even when FlyADE inherits Bash', { skip: process.platform !== 'darwin' }, () => {
+  const inherited = { SHELL: '/bin/bash', LANG: 'en_US.UTF-8' };
+  assert.deepEqual(shellCommand(inherited), {
+    file: '/bin/zsh', args: ['-l'], env: { ...inherited, SHELL: '/bin/zsh' },
+  });
+  assert.equal(inherited.SHELL, '/bin/bash');
+});
+
 test('PTY supports input, resize, Unicode, replay and exit', { timeout: 7000 }, async () => {
   const service = new Terminals();
   if (windows) {
