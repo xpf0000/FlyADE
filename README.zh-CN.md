@@ -1,16 +1,12 @@
 # FlyADE
 
-[English](README.md) · [下载](https://github.com/xpf0000/FlyADE/releases/latest) · [问题反馈](https://github.com/xpf0000/FlyADE/issues)
+[官网](https://flyade.app/zh/) · [下载](https://flyade.app/zh/#download) · [English](README.md) · [问题反馈](https://github.com/xpf0000/FlyADE/issues)
 
-**让 AI CLI 开发工作流集中在一个工作台。**
+FlyADE 是面向 AI 智能体的开源桌面工作空间。你可以在同一处使用 Codex、Claude Code 等原生命令行工具，沿用已有的账号和会话记录。
 
-FlyADE 是一个开源桌面工作台，让使用 AI 编程 CLI 进行日常开发变得更加方便。
+按项目组织终端、文件和相关仓库。多个智能体并行工作时，可以在「关注」面板查看哪个任务已完成、哪个需要回复，以及哪项操作正在等待批准。
 
-使用 AI Agent 开发时，我们往往需要同时处理多个项目、终端窗口、文件、截图和对话。可能需要反复向 Agent 解释关联项目的背景，在多个终端之间切换查看任务状态，或者在文件夹中寻找 Agent 刚刚生成的文件。
-
-FlyADE 把这些日常工具和操作集中到一个应用里。你可以继续使用自己熟悉的 AI Agent、编辑器和开发方式。
-
-![screen-zh](./screen-zh-1.png)
+![FlyADE 中并排运行的 Codex 和 Claude Code 终端，右侧是待处理事项。](docs/images/multi-agent-workspace.png)
 
 ## 下载
 
@@ -44,6 +40,8 @@ FlyADE 支持 macOS、Windows 和 Linux。
 
 遇到需要向 Agent 展示的界面问题时，可以截取窗口或屏幕选区，对截图进行标注，再把截图路径插入当前对话。不必反复切换应用、寻找截图文件。
 
+![截图标注工具中用红框和箭头标出了活动时间线的筛选项。](docs/images/screenshot-annotation.png)
+
 ### 查看 Agent 的工作结果
 
 Agent 完成任务后，应该能够方便地找到它生成或修改的文件。
@@ -56,6 +54,8 @@ Agent 完成任务后，应该能够方便地找到它生成或修改的文件�
 
 继续之前的任务，不需要在另一个聊天界面中重新建立对话上下文。
 
+![Atlas Web 的原生会话历史，包含搜索框、智能体筛选和每条会话的继续入口。](docs/images/native-session-history.png)
+
 ### 使用 Git worktree 并行处理任务
 
 通过 Git worktree 和独立分支隔离同一个仓库中的并行任务。
@@ -67,6 +67,8 @@ Agent 完成任务后，应该能够方便地找到它生成或修改的文件�
 使用 **AI 记忆**保存项目约定、常用命令、偏好、决策、操作流程和项目状态等信息。支持全局和项目级记忆，在本机搜索和管理，并通过内置 MCP Server 提供给兼容的 Agent 使用。
 
 如果在任务中途切换 Agent，也可以通过任务交接传递当前进度和下一步计划，减少重复说明。
+
+![AI 记忆图谱及一条项目决策的详情：按工作空间时区整理活动记录。](docs/images/project-memory.png)
 
 ## 支持的 AI 编程 CLI
 

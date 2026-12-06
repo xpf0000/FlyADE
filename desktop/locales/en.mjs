@@ -307,6 +307,8 @@ export default { code: 'en', tag: 'en', messages: {
   "复制": "Copy",
   "剪切": "Cut",
   "复制到系统剪贴板": "Copy files to clipboard",
+  "复制路径": "Copy path",
+  "已复制路径": "Path copied",
   "已复制 {0} 到系统剪贴板": "Copied {0} to the clipboard",
   "在 Finder 中显示": "Reveal in Finder",
   "在资源管理器中显示": "Show in File Explorer",

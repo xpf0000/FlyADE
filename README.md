@@ -1,16 +1,12 @@
 # FlyADE
 
-[简体中文](README.zh-CN.md) · [Download](https://github.com/xpf0000/FlyADE/releases/latest) · [Issues](https://github.com/xpf0000/FlyADE/issues)
+[Website](https://flyade.app/) · [Download](https://flyade.app/#download) · [简体中文](README.zh-CN.md) · [Issues](https://github.com/xpf0000/FlyADE/issues)
 
-**Your AI CLI workflow, in one place.**
+FlyADE is an open-source desktop workspace for AI agents. Run Codex, Claude Code, and other native CLI tools with the accounts and session history you already use.
 
-FlyADE is an open-source desktop workspace that makes everyday development with AI coding CLIs easier.
+Keep terminals, files, and related repositories together by project. When several agents are running, the **Attention** panel shows which tasks have finished, which agents have questions, and which actions need your approval.
 
-Working with AI coding agents often means juggling multiple projects, terminal windows, files, screenshots, and conversations. You may find yourself repeatedly explaining related projects, switching between terminals to check on agents, or searching through folders to find what an agent has created.
-
-FlyADE brings these everyday tools and tasks together in one application. Keep using the AI agents, editors, and development workflows you already know.
-
-![FlyADE workspace](./screen-en-1.png)
+![Codex and Claude Code running side by side in FlyADE, with the Attention queue on the right.](docs/images/multi-agent-workspace.png)
 
 ## Download
 
@@ -44,6 +40,8 @@ Not every small file operation needs a full IDE. Browse project files, make quic
 
 When you need to show an agent a visual issue, capture a window or a screen region, annotate the screenshot, and insert its file path into the conversation. You can keep working without searching through folders or repeatedly switching applications.
 
+![A red box and arrow mark the activity timeline filters in the screenshot annotation tool.](docs/images/screenshot-annotation.png)
+
 ### Find what your agents have done
 
 After an agent works on a task, finding the files it produced or modified should be straightforward.
@@ -56,6 +54,8 @@ Search native agent session history by project and title, filter conversations b
 
 Continue an earlier task without having to recreate the conversation in a separate chat interface.
 
+![Native session history for Atlas Web, with search, an agent filter, and a Resume action for each session.](docs/images/native-session-history.png)
+
 ### Work in parallel with Git worktrees
 
 Use Git worktrees and separate branches to isolate parallel tasks within the same repository.
@@ -67,6 +67,8 @@ When a project is idle, start a terminal in its main directory or create a workt
 Save project conventions, useful commands, preferences, decisions, procedures, and project state in **AI Memory**. Organize memories at global or project scope, search and manage them locally, and make them available to compatible agents through the built-in MCP server.
 
 When switching agents during a task, use handoff to pass along the current progress and next steps.
+
+![The AI Memory graph with a saved project decision to group activity by the workspace time zone.](docs/images/project-memory.png)
 
 ## Supported AI coding CLIs
 

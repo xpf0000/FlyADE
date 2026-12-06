@@ -1,6 +1,6 @@
 import { localeTag, t } from './i18n.mjs';
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, ClipboardPaste, Copy, Eye, EyeOff, ExternalLink, File, FileCode2,
+import { ChevronDown, ChevronRight, ClipboardCopy, ClipboardPaste, Copy, Eye, EyeOff, ExternalLink, File, FileCode2,
   FilePlus2, FileSymlink, Files, Folder, FolderOpen, FolderPlus, Image, MoreHorizontal, Pencil, RefreshCw, Save,
   Scissors, Terminal, Trash2, X } from 'lucide-react';
 import { Modal } from './dialogs.jsx';
@@ -697,7 +697,14 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
         report(paths.length === 1 ? t("已复制 {0} 到系统剪贴板", entry.name) : t('已复制 {0} 项到系统剪贴板', paths.length));
       }) }] : []),
     );
-    if (transferable(entry)) list.push({ label: t(revealLabel), icon: FolderOpen, run: () => run(() => api.reveal(input(entry.path))) });
+    if (transferable(entry)) list.push(
+      { label: t("复制路径"), icon: ClipboardCopy, run: () => run(async () => {
+        const path = await api.resolve(input(entry.path));
+        await window.flyade.copy(path);
+        report(t("已复制路径"));
+      }) },
+      { label: t(revealLabel), icon: FolderOpen, run: () => run(() => api.reveal(input(entry.path))) },
+    );
     if (entry.path) list.push(
       { label: t("重命名"), icon: Pencil, run: () => setDialog({ kind: 'rename', path: entry.path, type: entry.kind }) },
       { label: t("移到废纸篓…"), icon: Trash2, danger: true, run: () => confirmTrash(entry) },

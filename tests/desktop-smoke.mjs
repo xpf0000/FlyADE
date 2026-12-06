@@ -210,12 +210,31 @@ try {
   const logoUrl = 'https://markdown-preview.example/logo.png';
   await page.route(logoUrl, route => route.fulfill({ contentType: 'image/png', body: previewPng }));
   await writeFile(join(projectDir, 'preview image.png'), previewPng);
+  await mkdir(join(projectDir, '参考 资料'));
   await writeFile(join(projectDir, 'preview.md'), [
     '# 预览验证', '**正文**', '', 'FlyEnv 表情 :rocket:', '', '| 列名 |', '| --- |', '| 示例 |', '',
     `<div align="center" onclick="void 0"><h2>HTML 小标题</h2><img src="${logoUrl}" alt="远程图片"></div>`, '',
     '![本地图片](./preview%20image.png)', '',
   ].join('\n'));
   await page.getByRole('button', { name: '项目文件', exact: true }).click();
+  for (const [label, path] of [
+    ['项目根目录', projectDir],
+    ['参考 资料', join(projectDir, '参考 资料')],
+    ['preview image.png', join(projectDir, 'preview image.png')],
+  ]) {
+    await app.evaluate(({ clipboard }) => {
+      const original = clipboard.writeText;
+      globalThis.copiedPath = null;
+      clipboard.writeText = async text => {
+        clipboard.writeText = original;
+        globalThis.copiedPath = text;
+      };
+    });
+    await page.getByRole('treeitem', { name: label, exact: true }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '复制路径', exact: true }).click({ timeout: 3000 });
+    await page.getByText('已复制路径', { exact: true }).waitFor();
+    assert.equal(await app.evaluate(() => globalThis.copiedPath), await realpath(path));
+  }
   await page.getByRole('treeitem', { name: 'preview.md', exact: true }).click();
   await page.keyboard.press('F5');
   const copyDialog = page.getByRole('dialog', { name: '复制到文件夹' });
