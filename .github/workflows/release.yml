@@ -126,6 +126,10 @@ jobs:
           for installer in "${installers[@]}"; do
             test -s "$installer"
           done
+          if [[ "$TARGET_PLATFORM" == win ]]; then
+            test -s release/latest.yml
+            test -s "${installers[0]}.blockmap"
+          fi
 
       - name: Upload installers for release
         uses: actions/upload-artifact@v7
@@ -135,6 +139,8 @@ jobs:
             release/*.dmg
             release/*.zip
             release/FlyADE-Setup-*.exe
+            release/FlyADE-Setup-*.exe.blockmap
+            release/latest.yml
             release/FlyADE-Portable-*.exe
             release/*.deb
             release/*.rpm
@@ -162,7 +168,7 @@ jobs:
           shopt -s nullglob
           tag="$GITHUB_REF_NAME"
           installers=(artifacts/*/*)
-          [[ ${#installers[@]} -eq 10 ]]
+          [[ ${#installers[@]} -eq 12 ]]
 
           declare -A names
           for installer in "${installers[@]}"; do

@@ -1,6 +1,6 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, screen, shell, Tray } from 'electron';
+import { app, autoUpdater, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, realpath } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpath } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative } from 'node:path';
@@ -23,6 +23,7 @@ import { createCaptureSelector, flyenvWindowBounds, flyenvWindowManager, focusCa
 import { captureFolder, createCaptureController, normalizeCaptureShortcut } from './capture-controller.mjs';
 import { clipboardFiles, copyClipboardFiles } from './finder-clipboard.mjs';
 import { createPreferences } from './preferences.mjs';
+import { createAppUpdates } from './app-updates.mjs';
 import { loadLocale, translator } from './locales/index.mjs';
 import { loadWindowState } from './window-state.mjs';
 
@@ -62,6 +63,7 @@ async function boot() {
   let preparingInstall = false;
   let quitting = false;
   let closingTerminals = false;
+  let restartForUpdate = false;
   let dirtyFiles = 0;
   let dirtyProjects = new Set();
   const terminals = new Terminals();
@@ -118,6 +120,23 @@ async function boot() {
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(channel, value);
   };
   const changed = () => { if (!quitting) send('workspace:changed', snapshot()); };
+  let updater;
+  if (app.isPackaged && process.platform === 'darwin') {
+    updater = autoUpdater;
+  } else if (app.isPackaged && process.platform === 'win32' && !process.env.PORTABLE_EXECUTABLE_FILE
+    && existsSync(join(process.resourcesPath, 'app-update.yml'))) {
+    updater = (await import('electron-updater')).default.autoUpdater;
+    updater.autoInstallOnAppQuit = false;
+    updater.allowPrerelease = false;
+  }
+  const updates = createAppUpdates({
+    updater, current: app.getVersion(), fetch: (url, options) => net.fetch(url, options),
+    choosePath: async name => (await dialog.showSaveDialog(window, { defaultPath: join(app.getPath('downloads'), name) })).filePath,
+    notify: state => {
+      if (restartForUpdate && state.error) { restartForUpdate = false; closingTerminals = false; }
+      send('updates:changed', state);
+    },
+  });
 
   function refreshProjectAvailability() {
     if (quitting || availabilityCheck) return;
@@ -402,7 +421,7 @@ async function boot() {
     const nativeId = known?.nativeId ?? historical?.nativeId;
     const file = adapter && agentExecutable(adapter, env);
     if (adapter && !file) throw new Error(message('未检测到 {0}，请安装后重新检测。', adapter.label));
-    const isolated = input.worktree === true || (!nativeId && projectHasOpenTerminal(projectId, source));
+    const isolated = input.worktree === true || (agent !== 'shell' && !nativeId && projectHasOpenTerminal(projectId, source));
     if (nativeId && isolated && adapter.resumeInNewWorktree === false) {
       throw new Error(message('{0} 只能在原会话目录续接。', adapter.label));
     }
@@ -548,6 +567,17 @@ async function boot() {
       return snapshot();
     },
     'settings:get': () => preferences.get(),
+    'updates:get': updates.state,
+    'updates:check': updates.check,
+    'updates:install': () => {
+      if (updates.state().phase !== 'ready' || restartForUpdate || quitting) return;
+      restartForUpdate = true;
+      app.quit();
+    },
+    'updates:download': updates.download,
+    'updates:cancel': updates.cancel,
+    'updates:release': () => shell.openExternal(updates.releaseUrl()),
+    'updates:reveal': () => { if (updates.savedPath()) shell.showItemInFolder(updates.savedPath()); },
     'settings:update': async input => {
       const updates = input && typeof input === 'object' ? { ...input } : input;
       if (typeof updates?.shortcut === 'string') {
@@ -927,7 +957,7 @@ async function boot() {
     window.on('blur', () => globalShortcut.setSuspended(false));
     window.once('closed', () => capture.abort());
     window.on('close', event => {
-      if (quitting) return;
+      if (quitting || updates.state().phase === 'installing') return;
       event.preventDefault();
       windowState.remember(window);
       window.hide();
@@ -962,7 +992,8 @@ async function boot() {
     if (quitting) return;
     capture.abort();
     if (!closingTerminals && (dirtyFiles || terminals.running().length) && window && !window.isDestroyed() && !window.isVisible()) showWindow();
-    if (!closingTerminals && !confirmDiscardingFiles()) {
+    if (!closingTerminals && updates.state().phase !== 'installing' && !confirmDiscardingFiles()) {
+      restartForUpdate = false;
       event.preventDefault();
       return;
     }
@@ -974,7 +1005,7 @@ async function boot() {
         detail: message('Agent 已保存的原生会话可以在下次打开时继续。'),
         buttons: [message('取消'), message('结束并退出')], defaultId: 0, cancelId: 0,
       });
-      if (choice === 0) return;
+      if (choice === 0) { restartForUpdate = false; return; }
       closingTerminals = true;
       const deadline = setTimeout(() => app.quit(), 1300);
       const drain = () => {
@@ -985,6 +1016,12 @@ async function boot() {
       };
       terminals.on('end', drain);
       terminals.stopAll();
+      return;
+    }
+    if (restartForUpdate && updates.state().phase === 'ready') {
+      event.preventDefault();
+      closingTerminals = true;
+      setImmediate(() => updates.install());
       return;
     }
     for (const item of running.filter(item => item.agent !== 'shell')) {
@@ -1004,6 +1041,7 @@ async function boot() {
     nativeTheme.off('updated', refreshWindowBackground);
     event.preventDefault();
     void Promise.all([
+      updates.close(),
       windowState.flush(),
       memoryLoading?.then(service => service.close()).catch(error => console.error('FlyADE memory shutdown:', error.message)),
     ]).finally(() => {

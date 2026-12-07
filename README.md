@@ -20,6 +20,8 @@ FlyADE is available for macOS, Windows, and Linux.
 
 Open the [latest release](https://github.com/xpf0000/FlyADE/releases/latest), expand **Assets**, and download the package for your operating system and CPU architecture.
 
+Open **Settings → App updates → Check for updates** to update FlyADE. On macOS and the Windows installer edition, choose **Restart and update** when the download finishes. On Linux and Windows portable, download the package for your installation.
+
 ## What FlyADE helps with
 
 ### Keep your projects organized
@@ -60,7 +62,7 @@ Continue an earlier task without having to recreate the conversation in a separa
 
 Use Git worktrees and separate branches to isolate parallel tasks within the same repository.
 
-When a project is idle, start a terminal in its main directory or create a worktree. When the project already has an active terminal, each new terminal starts in its own worktree and branch. Worktrees are created from a commit and remain on disk after the terminal closes.
+Local terminals open in the project directory by default and can share it. Select the Git worktree option when you want a separate branch. New agent sessions use a separate worktree when the project already has an active terminal. Worktrees are created from a commit and remain on disk after the terminal closes.
 
 ### Reuse knowledge across agents
 

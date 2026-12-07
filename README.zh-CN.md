@@ -20,6 +20,8 @@ FlyADE 支持 macOS、Windows 和 Linux。
 
 打开 [最新版本发布页面](https://github.com/xpf0000/FlyADE/releases/latest)，展开 **Assets**，选择适合自己操作系统和 CPU 架构的安装包。
 
+打开「设置 → 应用更新 → 检查更新」即可检查新版本。macOS 和 Windows 安装版下载完成后可选择「重启并更新」。Linux 和 Windows 便携版可在同一处下载对应的更新包。
+
 ## FlyADE 能帮你做什么
 
 ### 整理项目和背景信息
@@ -60,7 +62,7 @@ Agent 完成任务后，应该能够方便地找到它生成或修改的文件�
 
 通过 Git worktree 和独立分支隔离同一个仓库中的并行任务。
 
-项目空闲时，可以在主目录或新建的 worktree 中启动终端。当项目已经有终端在运行时，每个新终端都会在独立的 worktree 和分支中启动。worktree 基于某个提交创建，终端关闭后也会保留在磁盘上。
+本地终端默认在项目目录打开，多个终端可以共用该目录。需要独立分支时，勾选“新建 Git worktree”即可。项目已有终端运行时，新启动的 Agent 会话会使用独立的 worktree。worktree 基于某个提交创建，终端关闭后也会保留在磁盘上。
 
 ### 在不同 Agent 之间复用项目知识
 

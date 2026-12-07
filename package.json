@@ -1,6 +1,6 @@
 {
   "name": "flyade",
-  "version": "0.3.15",
+  "version": "0.3.16",
   "private": true,
   "description": "FlyADE local AI agent workspace",
   "author": "FlyADE",
@@ -44,6 +44,7 @@
     "@xterm/addon-webgl": "0.19.0",
     "@xterm/xterm": "6.0.0",
     "dompurify": "3.4.17",
+    "electron-updater": "6.8.11",
     "jsonc-parser": "3.3.1",
     "lucide-react": "1.82.0",
     "markdown-it": "14.3.3",
@@ -58,6 +59,7 @@
     "picocolors": "1.1.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "semver": "7.8.6",
     "shiki": "3.23.0",
     "three": "0.187.0"
   },
@@ -98,7 +100,13 @@
       "icon": "assets/flyade-desktop.png"
     },
     "win": {
-      "icon": "assets/flyade-app.png"
+      "icon": "assets/flyade-app.png",
+      "publish": {
+        "provider": "github",
+        "owner": "xpf0000",
+        "repo": "FlyADE",
+        "channel": "latest"
+      }
     },
     "linux": {
       "category": "Development",

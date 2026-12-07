@@ -35,6 +35,15 @@ export function Settings({ settings, save, close, openFolder, clearFolder, suspe
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [removedCount, setRemovedCount] = useState(null);
+  const [update, setUpdate] = useState(null);
+  const updates = window.flyade.updates;
+
+  useEffect(() => {
+    let initial = true;
+    const unsubscribe = updates.onChanged(state => { initial = false; setUpdate(state); });
+    updates.state().then(state => { if (initial) setUpdate(state); }).catch(failure => { if (initial) setError(failure.message); });
+    return () => { initial = false; unsubscribe(); };
+  }, [updates]);
 
   useEffect(() => {
     if (!recording) return;
@@ -57,6 +66,7 @@ export function Settings({ settings, save, close, openFolder, clearFolder, suspe
   }
 
   const change = (key, value) => act(() => save({ [key]: value }));
+  const reportError = failure => setError(failure.message);
 
   return <Modal title={t('设置')} close={close} className="settings-dialog">
     <section className="settings-section" aria-label={t('语言与外观')}>
@@ -111,6 +121,41 @@ export function Settings({ settings, save, close, openFolder, clearFolder, suspe
         </div>
       </div>}
     </section>
+    {update && <section className="settings-section" aria-label={t('应用更新')}>
+      <h3>{t('应用更新')}</h3>
+      <div className="settings-row">
+        <div><strong>{t('当前版本 {0}', update.current)}</strong>
+          <p role="status">
+            {update.phase === 'checking' && t('正在检查更新…')}
+            {update.phase === 'current' && t('已是最新版本。')}
+            {update.phase === 'preparingUpdate' && t('正在下载应用更新…')}
+            {update.phase === 'ready' && t('更新已就绪，重启即可安装。')}
+            {update.phase === 'installing' && t('正在重启…')}
+            {update.phase === 'available' && t('可更新至 {0}。', update.latest)}
+            {update.phase === 'downloading' && t('正在下载 {0} · {1}%', update.latest, update.percent)}
+            {update.phase === 'saved' && t('安装包已保存，打开后即可安装。')}
+          </p>
+        </div>
+        <div className="settings-buttons">
+          {update.phase === 'ready'
+            ? <button className="button primary" onClick={() => updates.install().catch(reportError)}>{t('重启并更新')}</button>
+            : <button className="button secondary" disabled={['checking', 'choosing', 'downloading', 'preparingUpdate', 'installing'].includes(update.phase)}
+              onClick={() => updates.check().catch(reportError)}>{t('检查更新')}</button>}
+          <button className="button quiet" onClick={() => updates.release().catch(reportError)}>{t('查看发布页')}</button>
+        </div>
+      </div>
+      {['available', 'saved'].includes(update.phase) && <div className="settings-buttons">
+        {update.phase === 'saved' && <button className="button secondary" onClick={() => updates.reveal().catch(reportError)}>{t('显示安装包')}</button>}
+        {update.packages.map(name => <button className="button secondary" key={name}
+          onClick={() => updates.download(name).catch(reportError)}>{t('下载 {0}', name)}</button>)}
+      </div>}
+      {update.phase === 'downloading' && <div className="settings-buttons">
+        <progress value={update.percent} max="100" aria-label={t('下载进度')} />
+        <button className="button quiet" onClick={() => updates.cancel().catch(reportError)}>{t('取消下载')}</button>
+      </div>}
+      {update.phase === 'preparingUpdate' && <progress value={update.percent ?? undefined} max="100" aria-label={t('下载进度')} />}
+      {update.error && <p className="form-error" role="alert">{t(update.error)}</p>}
+    </section>}
     {error && <p className="form-error" role="alert">{error}</p>}
     {removedCount !== null && <p className="settings-feedback" role="status">
       {removedCount === 1 ? t('已清理 1 张截图。') : t('已清理 {0} 张截图。', removedCount)}

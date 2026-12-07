@@ -24,6 +24,11 @@ function dropPaths(items) {
 
 contextBridge.exposeInMainWorld('flyade', {
   settings: invoke('settings:get'),
+  updates: {
+    state: invoke('updates:get'), check: invoke('updates:check'), install: invoke('updates:install'), download: invoke('updates:download'),
+    cancel: invoke('updates:cancel'), release: invoke('updates:release'), reveal: invoke('updates:reveal'),
+    onChanged: callback => subscribe('updates:changed', callback),
+  },
   updateSettings: invoke('settings:update'),
   captureTarget: invoke('capture:target'),
   suspendCaptureShortcut: invoke('capture:suspend-shortcut'),

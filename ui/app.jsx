@@ -853,8 +853,8 @@ function App({ initialSettings }) {
       handoff={modal.session} context={context} contextOptions={contextOptions} close={closeModal} start={start} help={id => run(() => api.agentHelp(id))}
       install={installAgent} activeInstall={activeInstall} checkingInstall={checkingInstall} openInstallation={openInstallation} worktreeRequired={worktreeRequired} loadBranches={api.worktreeBranches} />}
     {currentModal === 'shell' && project && <SimpleDialog title={t('打开终端')} subtitle={project.name} action={t('启动终端')} close={closeModal}
-      save={data => start({ agent: 'shell', worktree: worktreeRequired || data.has('worktree') })}>
-      <WorktreeOption required={worktreeRequired} />
+      save={data => start({ agent: 'shell', worktree: data.has('worktree') })}>
+      <WorktreeOption />
     </SimpleDialog>}
     {currentModal === 'agents' && <AgentsDialog agents={agents} close={closeModal} refresh={() => run(api.refreshAgents)}
       help={id => run(() => api.agentHelp(id))} install={installAgent} installations={installations} activeInstall={activeInstall}

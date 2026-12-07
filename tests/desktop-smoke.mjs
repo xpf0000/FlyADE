@@ -436,21 +436,19 @@ try {
     await page.getByRole('button', { name: '关闭侧栏' }).click();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1440, 940));
   }
-  const openShell = async ({ required, worktree = false } = {}) => {
+  const openShell = async ({ worktree = false } = {}) => {
     await page.getByRole('button', { name: '打开终端', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '打开终端' });
     const option = dialog.getByRole('checkbox', { name: '新建 Git worktree' });
-    if (required !== undefined) {
-      assert.equal(await option.isDisabled(), required);
-      assert.equal(await option.isChecked(), required);
-    }
+    assert.equal(await option.isEnabled(), true);
+    assert.equal(await option.isChecked(), false);
     if (worktree) await option.check();
     await dialog.getByRole('button', { name: '启动终端', exact: true }).click();
     await Promise.race([dialog.waitFor({ state: 'detached' }), dialog.getByRole('alert').waitFor().then(async () => {
       throw new Error(await dialog.getByRole('alert').innerText());
     })]);
   };
-  await openShell({ required: false });
+  await openShell();
   await page.locator('.xterm-screen').waitFor();
   const gitHead = page.locator('.terminal-pane[data-position="1"] .terminal-git-head');
   const originalBranch = initialBranch.slice('refs/heads/'.length);
@@ -610,7 +608,7 @@ try {
   await page.locator('.xterm-screen').waitFor();
   assert.equal(await page.evaluate(async id => (await window.flyade.attach(id)).running, id), true);
   await openProjectHome();
-  await openShell({ required: true });
+  await openShell({ worktree: true });
   const shellTab = label => page.locator('.terminal-tab-list').getByRole('button', { name: label });
   const terminalCanvas = label => page.getByLabel(label, { exact: true }).locator('.xterm-screen > canvas:not([class])');
   const firstShell = '终端 1 · 咖啡工坊';
@@ -691,9 +689,13 @@ try {
   const pane = number => page.locator('.terminal-pane').filter({ hasText: shellLabel(number) });
   const currentShell = number => railShell(number).and(rail.locator('[aria-current="true"]'));
 
-  await openShell({ required: false, worktree: true });
+  await openShell();
   await openProjectHome();
-  await openShell({ required: true });
+  await openShell();
+  const shellDirectories = await page.evaluate(async () => (await window.flyade.workspace()).terminals
+    .filter(item => item.running && item.agent === 'shell').map(item => item.cwd));
+  const sharedDirectory = await realpath(projectDir);
+  assert.deepEqual(shellDirectories, [sharedDirectory, sharedDirectory]);
   await split();
   await pane(4).getByRole('button', { name: '结束', exact: true }).click();
   await railShell(4).waitFor({ state: 'detached' });
@@ -982,7 +984,7 @@ try {
     }, otherProject);
     const otherProjectId = await page.evaluate(async id => (await window.flyade.attach(id)).projectId, otherId);
     assert.equal(await page.evaluate(id => window.flyade.terminalGitHead(id), otherId), null);
-    await assert.rejects(() => page.evaluate(projectId => window.flyade.start({ projectId, agent: 'shell' }), otherProjectId), /Git 仓库/);
+    await assert.rejects(() => page.evaluate(projectId => window.flyade.start({ projectId, agent: 'shell', worktree: true }), otherProjectId), /Git 仓库/);
     const otherLabel = '终端 2 · 备用项目';
     const otherTab = liveRail.getByRole('button', { name: otherLabel });
     await otherTab.click();
