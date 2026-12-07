@@ -479,8 +479,13 @@ try {
     const context = canvas.getContext('webgl2');
     if (!context) return false;
     const extension = context.getExtension('WEBGL_lose_context');
-    if (extension) extension.loseContext();
-    else canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    if (extension) {
+      window.restoreTerminalContext = () => extension.restoreContext();
+      extension.loseContext();
+    } else {
+      window.restoreTerminalContext = () => canvas.dispatchEvent(new Event('webglcontextrestored'));
+      canvas.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+    }
     return true;
   }), true);
   await gpuCanvas.waitFor({ state: 'detached' });
@@ -603,6 +608,9 @@ try {
     await page.locator('.xterm-rows').getByText('INTERRUPT_OK', { exact: true }).waitFor({ timeout: 6000 });
     assert.doesNotMatch(await ttyOutput(), /SLEEP_DONE/);
   }
+  await page.evaluate(() => window.restoreTerminalContext());
+  await gpuCanvas.waitFor();
+  assert.equal(await gpuCanvas.evaluate(canvas => canvas.getContext('webgl2')?.isContextLost()), false);
   if (artifacts) await page.screenshot({ path: join(artifacts, 'terminal.png') });
   await page.reload();
   await page.locator('.xterm-screen').waitFor();

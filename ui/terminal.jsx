@@ -130,6 +130,7 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
     term.loadAddon(fit);
     term.loadAddon(new WebLinksAddon(openLink));
     let disposed = false;
+    const rendererLifetime = new AbortController();
     let attached = false;
     let historyEnd = 0;
     const queued = [];
@@ -209,7 +210,7 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
       // across panes, but clearing it invalidates only the calling pane's model.
       void Promise.all([loadCjkFont(), import('@xterm/addon-webgl').catch(() => null)]).then(([, webgl]) => {
         if (disposed) return;
-        if (!webgl || !activateWebgl(term, webgl.WebglAddon, fitTerminal)) {
+        if (!webgl || !activateWebgl(term, webgl.WebglAddon, fitTerminal, rendererLifetime.signal)) {
           fitTerminal();
           term.refresh(0, term.rows - 1);
         }
@@ -238,6 +239,7 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
     }).catch(() => { if (!disposed) term.writeln(t("无法连接终端，请从左侧重新打开。")); });
     return () => {
       disposed = true;
+      rendererLifetime.abort();
       clearTimeout(submitTimer.current);
       terminal.current = null;
       fitCurrent.current = null;

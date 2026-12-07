@@ -2,26 +2,36 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { activateWebgl } from '../ui/terminal-renderer.mjs';
 
-test('redraws the current viewport on atlas page removal and restores DOM on context loss', () => {
-  let lost;
+test('keeps the buffer on DOM during loss and redraws it with a new WebGL addon on recovery', () => {
   let pageRemoved;
   let active;
   const fittedRenderers = [];
   const redraws = [];
+  const loaded = [];
+  const lifetime = new AbortController();
   class Addon {
-    onContextLoss(fn) { lost = fn; }
     onRemoveTextureAtlasCanvas(fn) { pageRemoved = fn; }
     dispose() { active = false; }
   }
-  const term = { rows: 24, loadAddon() { active = true; }, refresh(...range) { redraws.push(range); } };
-  assert.equal(activateWebgl(term, Addon, () => fittedRenderers.push(active)), true);
+  const term = { element: new EventTarget(), rows: 24, loadAddon(addon) { active = true; loaded.push(addon); }, refresh(...range) { redraws.push(range); } };
+  assert.equal(activateWebgl(term, Addon, () => fittedRenderers.push(active), lifetime.signal), true);
   assert.equal(active, true);
   term.rows = 31;
   pageRemoved();
   assert.deepEqual(redraws, [[0, 30]]);
-  lost();
+  const loss = new Event('webglcontextlost', { cancelable: true });
+  term.element.dispatchEvent(loss);
+  assert.equal(loss.defaultPrevented, true);
   assert.equal(active, false);
-  assert.deepEqual(fittedRenderers, [true, false]);
+  term.element.dispatchEvent(new Event('webglcontextrestored'));
+  assert.equal(loaded.length, 2);
+  assert.notEqual(loaded[0], loaded[1]);
+  assert.deepEqual(redraws, [[0, 30], [0, 30]]);
+  assert.deepEqual(fittedRenderers, [true, false, true]);
+  term.element.dispatchEvent(new Event('webglcontextlost', { cancelable: true }));
+  lifetime.abort();
+  term.element.dispatchEvent(new Event('webglcontextrestored'));
+  assert.equal(loaded.length, 2);
 });
 
 test('a partially initialized WebGL renderer is disposed without interrupting the terminal', () => {
