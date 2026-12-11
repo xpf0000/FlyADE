@@ -1,9 +1,11 @@
-import { lstatSync, opendirSync, realpathSync, watch } from 'node:fs';
+import { lstatSync, opendirSync, realpath as realpathCallback, realpathSync, watch } from 'node:fs';
 import { lstat, opendir, realpath } from 'node:fs/promises';
-import { isAbsolute, join, posix, relative, sep } from 'node:path';
+import { isAbsolute, join, parse, posix, relative, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 
 const excluded = new Set(['.git', 'node_modules', '.venv', '__pycache__']);
+const canonicalPath = process.platform === 'win32' ? promisify(realpathCallback.native) : realpath;
 // The main process retains the original paths array for each in-memory delivery.
 const deliveryRoots = new WeakMap();
 function workspacePath(cwd, path) {
@@ -18,6 +20,32 @@ async function regularFile(target, modifiedSince = -Infinity) {
     const info = await lstat(target);
     return info.isFile() && info.mtimeMs >= modifiedSince && relative(target, await realpath(target)) === '';
   } catch { return false; }
+}
+
+export async function reportedAgentPath(path) {
+  if (typeof path !== 'string' || !path || path.length > 8192 || path.includes('\0') ||
+      !isAbsolute(path) || (process.platform === 'win32' && parse(path).root.length === 1)) return null;
+  try {
+    const target = await canonicalPath(path);
+    return (await lstat(target)).isFile() ? target : null;
+  } catch { return null; }
+}
+
+export function mergeAgentFiles(cwd, watched, reports) {
+  const recorded = deliveryRoots.get(watched);
+  const root = recorded?.root ?? cwd;
+  const paths = new Set(watched);
+  const reported = new Map();
+  for (const file of reports) {
+    const local = relative(root, file.path);
+    const external = !workspacePath(root, local);
+    const key = external ? file.path : local.split(sep).join('/');
+    paths.add(key);
+    reported.set(key, { ...file, external });
+  }
+  const merged = [...paths];
+  if (recorded) deliveryRoots.set(merged, recorded);
+  return { cwd, paths: merged, reported: Object.fromEntries(reported) };
 }
 
 function wallTime() {
@@ -172,6 +200,12 @@ export function trackAgentFiles(cwd, onError = () => {}) {
 export async function resolveAgentFile(delivery, path) {
   const unavailable = () => new Error('文件已移动、删除或无法访问。');
   if (!delivery?.paths.includes(path)) throw unavailable();
+  if (delivery.reported && Object.hasOwn(delivery.reported, path)) {
+    const original = delivery.reported[path].path;
+    const target = await reportedAgentPath(original);
+    if (target && !relative(original, target)) return target;
+    throw unavailable();
+  }
   const { cwd } = delivery;
   const target = workspacePath(cwd, path);
   const root = await realpath(cwd).catch(() => null);

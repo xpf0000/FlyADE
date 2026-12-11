@@ -255,34 +255,49 @@ function deliveryDirectory(paths) {
   return root;
 }
 
-function DeliveryFolder({ name, entries, reveal }) {
+function DeliveryFolder({ name, entries, reported, reveal }) {
   const [opened, setOpened] = useState(false);
   return <details onToggle={event => setOpened(event.currentTarget.open)}>
     <summary className="delivery-row">
       <ChevronRight size={13} className="delivery-chevron" aria-hidden="true" />
       <Folder size={15} aria-hidden="true" /><span>{name}</span>
     </summary>
-    {opened && <DeliveryEntries entries={entries} reveal={reveal} />}
+    {opened && <DeliveryEntries entries={entries} reported={reported} reveal={reveal} />}
   </details>;
 }
 
-function DeliveryEntries({ entries, reveal }) {
+function DeliveryFile({ name, path, report, reveal }) {
+  return <button type="button" className="delivery-row delivery-file" title={report?.path ?? path}
+    aria-label={t('在文件管理器中定位 {0}', path)} onClick={() => reveal(path)}>
+    <File size={15} aria-hidden="true" />
+    <span>{name}
+      {report?.external && <small className="delivery-file-details">{path}</small>}
+      {report?.description && <small className="delivery-file-details">{report.description}</small>}
+    </span>
+  </button>;
+}
+
+function DeliveryEntries({ entries, reported, reveal }) {
   const ordered = [...entries].sort(([a, left], [b, right]) =>
     Number(right instanceof Map) - Number(left instanceof Map) || deliveryOrder.compare(a, b));
   return <ul className="delivery-files">{ordered.map(([name, entry]) => <li key={name}>
-    {entry instanceof Map ? <DeliveryFolder name={name} entries={entry} reveal={reveal} />
-      : <button type="button" className="delivery-row delivery-file" title={entry}
-        aria-label={t('在文件管理器中定位 {0}', entry)} onClick={() => reveal(entry)}>
-        <File size={15} aria-hidden="true" /><span>{name}</span>
-      </button>}
+    {entry instanceof Map ? <DeliveryFolder name={name} entries={entry} reported={reported} reveal={reveal} />
+      : <DeliveryFile name={name} path={entry} report={reported?.[entry]} reveal={reveal} />}
   </li>)}</ul>;
 }
 
 export function SessionFilesDialog({ session, close, reveal }) {
-  const entries = useMemo(() => deliveryDirectory(session.delivery.paths), [session.delivery.paths]);
+  const { paths, reported } = session.delivery;
+  const { entries, external } = useMemo(() => ({
+    entries: deliveryDirectory(paths.filter(path => !reported?.[path]?.external)),
+    external: paths.filter(path => reported?.[path]?.external).sort(deliveryOrder.compare),
+  }), [paths, reported]);
   return <Modal title={t('交付文件')} subtitle={session.title} close={close} className="context-modal">
     <ScrollArea className="context-scroll" label={t('交付文件')}>
-      <DeliveryEntries entries={entries} reveal={reveal} />
+      {entries.size > 0 && <DeliveryEntries entries={entries} reported={reported} reveal={reveal} />}
+      {external.length > 0 && <ul className="delivery-files">{external.map(path => <li key={path}>
+        <DeliveryFile name={path.split(/[\\/]/).at(-1)} path={path} report={reported[path]} reveal={reveal} />
+      </li>)}</ul>}
     </ScrollArea>
   </Modal>;
 }

@@ -215,6 +215,9 @@
 .memory-operation-panel h3, .memory-operations-tools h3, .memory-snippet h3 { font-size: 14px; }
 .memory-operation-actions { flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .memory-path { font: 11px/1.5 var(--mono); overflow-wrap: anywhere; }
+.memory-delivery-results { display: grid; gap: 6px; padding: 0 12px; margin: 0; list-style: none; }
+.memory-delivery-results li { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; }
+.memory-delivery-results span { color: var(--muted); }
 .memory-snippet header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .memory-snippet pre { max-height: 310px; }
 .memory-operations-tools h3 span { margin-inline-start: 4px; color: var(--muted); }

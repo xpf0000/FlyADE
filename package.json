@@ -1,6 +1,6 @@
 {
   "name": "flyade",
-  "version": "0.3.17",
+  "version": "0.3.18",
   "private": true,
   "description": "FlyADE local AI agent workspace",
   "author": "FlyADE",
@@ -124,7 +124,8 @@
       "artifactName": "FlyADE-Portable-${version}-win-${arch}.${ext}"
     },
     "asarUnpack": [
-      "**/node_modules/node-pty/**"
+      "**/node_modules/node-pty/**",
+      "desktop/delivery-stdio.cjs"
     ]
   },
   "optionalDependencies": {

@@ -14,7 +14,7 @@ function within(root, path) {
   return !isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`);
 }
 
-function gitCommand(cwd, env, timeout = 0) {
+export function gitCommand(cwd, env, timeout = 0) {
   const git = executable('git', process.platform === 'win32' ? { ...env, PATHEXT: '.EXE' } : env);
   if (!git) return null;
   const gitEnv = { ...env };

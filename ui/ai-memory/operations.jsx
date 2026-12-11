@@ -51,9 +51,11 @@ export function AgentSetup({ api, copy, locale, project, service, setService, t,
   const [rules, setRules] = useState(null);
   const [destination, setDestination] = useState('home');
   const [rulesPath, setRulesPath] = useState('');
+  const [deliveryResults, setDeliveryResults] = useState([]);
+  const [deliveryRules, setDeliveryRules] = useState('');
   const state = useOperation(t, notify);
   const label = clients.find(([id]) => id === client)[1];
-  useEffect(() => { setRules(null); }, [locale]);
+  useEffect(() => { setRules(null); setDeliveryRules(''); }, [locale]);
 
   function selectClient(event) {
     setClient(event.target.value);
@@ -81,6 +83,19 @@ export function AgentSetup({ api, copy, locale, project, service, setService, t,
 
   function loadRules() {
     void state.run('rules', async () => setRules(await api.rules()));
+  }
+
+  function configureDelivery(id) {
+    void state.run('delivery-configure', async announce => {
+      const results = await api.configureDeliveries(id);
+      if (!results.length) {
+        announce(t('deliveryNoAgents'), true);
+        return;
+      }
+      setDeliveryResults(results);
+      const count = results.filter(result => result.outcome === 'success').length;
+      announce(t('deliveryConfigured', { count, total: results.length }), count !== results.length);
+    });
   }
 
   function installRules() {
@@ -124,6 +139,28 @@ export function AgentSetup({ api, copy, locale, project, service, setService, t,
       </div>
     </section>
     {rules && <Snippet t={t} title={t('rules')} text={rules} copy={copyText} />}
+    <section className="memory-operation-panel">
+      <div><h3>{t('deliverySetup')}</h3><p>{t('deliverySetupHelp')}</p></div>
+      <div className="memory-operation-actions">
+        <button type="button" className="memory-button" disabled={!!state.busy}
+          onClick={() => state.run('delivery-rules', async () => setDeliveryRules(await api.deliveryRules()))}>
+          <FileText size={15} />{t('showRules')}
+        </button>
+        <button type="button" className="memory-button" disabled={!!state.busy} onClick={() => configureDelivery(client)}>
+          {t('configure', { client: label })}
+        </button>
+        <button type="button" className="memory-button main" disabled={!!state.busy} onClick={() => configureDelivery(null)}>
+          {t('deliveryConfigureAll')}
+        </button>
+      </div>
+    </section>
+    {deliveryResults.length > 0 && <ul className="memory-delivery-results">
+      {deliveryResults.map(result => <li key={result.client}>
+        <strong>{clients.find(([id]) => id === result.client)?.[1]}</strong>
+        <span>{t(result.error_code ? 'delivery_' + result.error_code : 'deliveryReady')}</span>
+      </li>)}
+    </ul>}
+    {deliveryRules && <Snippet t={t} title={t('deliverySetup')} text={deliveryRules} copy={copyText} />}
   </div>;
 }
 

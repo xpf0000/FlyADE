@@ -1,17 +1,19 @@
 import { localeTag, t } from './i18n.mjs';
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, ClipboardCopy, ClipboardPaste, Copy, Eye, EyeOff, ExternalLink, File, FileCode2,
-  FilePlus2, FileSymlink, Files, Folder, FolderOpen, FolderPlus, Image, MoreHorizontal, Pencil, RefreshCw, Save,
+  FilePlus2, FileSymlink, Files, Folder, FolderOpen, FolderPlus, GitBranch, Image, MoreHorizontal, Pencil, RefreshCw, Save,
   Scissors, Terminal, Trash2, X } from 'lucide-react';
 import { Modal } from './dialogs.jsx';
 import { captureFilesId } from '../desktop/capture-paths.mjs';
 import { fileLocations, worktreeFileLocation } from '../desktop/file-locations.mjs';
+import { GitFileBadge, GitFiles, useProjectGit } from './git-files.jsx';
 import { imageMimeType } from '../desktop/image-formats.mjs';
 import './files.css';
 
 const FileEditor = lazy(() => import('./file-editor.jsx'));
 const dragType = 'application/x-flyade-file';
 const emptyDocs = new Map();
+const initialTreeState = { expanded: new Set(['']), showHidden: false, selected: '', marked: null, rangeAnchor: null };
 const rootEntry = { name: '', path: '', kind: 'directory' };
 const parentOf = path => path.split('/').slice(0, -1).join('/');
 const nameOf = path => path.split('/').at(-1);
@@ -188,7 +190,7 @@ function FileMenu({ actions, x, y, close, restoreFocus }) {
   </div>;
 }
 
-function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, theme, clipboard, setClipboard, docs, changeDocs, reveal }) {
+function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, theme, clipboard, setClipboard, docs, changeDocs, reveal, treeState, changeTree }) {
   const api = window.flyade?.files;
   const projectId = project?.id;
   const captures = projectId === captureFilesId;
@@ -199,7 +201,6 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
   const available = Boolean(projectId && api && project.available !== false);
   const tree = useRef(null);
   const pendingReveal = useRef(null);
-  const rangeAnchor = useRef(null);
   const activeTab = useRef(null);
   const treeId = useId();
   const request = useRef(0);
@@ -209,10 +210,8 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
   const currentDocs = useRef(docs);
   currentDocs.current = docs;
   const [branches, setBranches] = useState(new Map());
-  const [expanded, setExpanded] = useState(new Set(['']));
-  const [showHidden, setShowHidden] = useState(false);
-  const [selected, setSelected] = useState('');
-  const [marked, setMarked] = useState(null);
+  const { expanded, showHidden, selected, marked, rangeAnchor } = treeState;
+  const [showGit, setShowGit] = useState(false);
   const [activePath, setActivePath] = useState(null);
   const [markdownMode, setMarkdownMode] = useState('source');
   const [sourcePath, setSourcePath] = useState(null);
@@ -232,6 +231,14 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
   const entryId = path => `${treeId}-${encodeURIComponent(path)}`;
   const input = path => ({ projectId, path });
   const report = (message, error = false) => setStatus({ message, error });
+  const git = useProjectGit(api, projectId, open && available && !location);
+  const gitVisible = showGit && available && Boolean(git.state || git.error);
+  const gitByPath = useMemo(() => {
+    const state = git.state;
+    if (!state) return new Map();
+    const entries = state.entries.filter(entry => entry.path.startsWith(state.prefix));
+    return new Map(entries.map(entry => [entry.path.slice(state.prefix.length), entry]));
+  }, [git.state]);
 
   const refresh = useCallback(async folders => {
     if (!available) return;
@@ -256,6 +263,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
   useEffect(() => {
     if (!open || !available || !reveal) return;
     if ((reveal.worktreeFiles?.id ?? reveal.projectId) !== projectId) return;
+    setShowGit(false);
     const { path } = reveal;
     pendingReveal.current = path;
     expandPath(parentOf(path));
@@ -296,22 +304,23 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
   const selection = visible.find(entry => entry.path === selected) ?? rootEntry;
   const destinationOf = entry => entry.kind === 'directory' ? entry.path : parentOf(entry.path);
   function selectOne(path) {
-    rangeAnchor.current = path;
-    setSelected(path);
-    setMarked(null);
+    changeTree(previous => ({ ...previous, selected: path, marked: null, rangeAnchor: path }));
+  }
+
+  function setShowHidden(showHidden) {
+    changeTree(previous => ({ ...previous, showHidden }));
   }
 
   function selectRange(entry) {
     const index = visible.findIndex(item => item.path === entry.path);
     if (index < 0) return;
-    const anchor = visible.findIndex(item => item.path === rangeAnchor.current);
+    const anchor = visible.findIndex(item => item.path === rangeAnchor);
     if (anchor < 0) {
       selectOne(entry.path);
       return;
     }
     const range = visible.slice(Math.min(index, anchor), Math.max(index, anchor) + 1);
-    setMarked(new Set(range.map(item => item.path)));
-    setSelected(entry.path);
+    changeTree(previous => ({ ...previous, selected: entry.path, marked: new Set(range.map(item => item.path)) }));
   }
 
   function selectedPaths(entry, eligible = transferable) {
@@ -336,25 +345,22 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
     const next = new Set(visible.filter(item => marked ? marked.has(item.path) : item.path === selection.path).map(item => item.path));
     if (!next.delete(entry.path)) next.add(entry.path);
     const focused = next.has(entry.path) ? entry.path : [...next].at(-1) ?? '';
-    rangeAnchor.current = focused;
-    setMarked(next.size ? next : null);
-    setSelected(focused);
+    changeTree(previous => ({ ...previous, selected: focused, marked: next.size ? next : null, rangeAnchor: focused }));
   }
 
   function expandPath(path) {
-    setExpanded(previous => {
-      const next = new Set(previous);
-      for (let current = path; current; current = parentOf(current)) next.add(current);
-      return next;
+    changeTree(previous => {
+      const expanded = new Set(previous.expanded);
+      for (let current = path; current; current = parentOf(current)) expanded.add(current);
+      return { ...previous, expanded, showHidden: previous.showHidden || path.split('/').some(part => part.startsWith('.')) };
     });
-    if (path.split('/').some(part => part.startsWith('.'))) setShowHidden(true);
   }
 
   function toggleFolder(path) {
-    setExpanded(previous => {
-      const next = new Set(previous);
-      if (!next.delete(path)) next.add(path);
-      return next;
+    changeTree(previous => {
+      const expanded = new Set(previous.expanded);
+      if (!expanded.delete(path)) expanded.add(path);
+      return { ...previous, expanded };
     });
   }
 
@@ -410,6 +416,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
     try {
       const { revision } = await api.save({ ...input(path), text: doc.text, revision: doc.revision });
       setDoc(path, current => current?.revision === doc.revision ? { ...current, original: doc.text, revision } : current);
+      void git.refresh();
     } catch (reason) {
       setDoc(path, current => current ? { ...current, saveError: reason.message } : current);
     } finally {
@@ -445,10 +452,13 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
       setActivePath(next);
       if (!next) setEditorShown(false);
     }
-    setExpanded(previous => new Set([...previous].flatMap(path => {
-      if (!inPath(path, from)) return [path];
-      return to ? [`${to}${path.slice(from.length)}`] : [];
-    })));
+    changeTree(previous => {
+      const expanded = new Set([...previous.expanded].flatMap(path => {
+        if (!inPath(path, from)) return [path];
+        return to ? [`${to}${path.slice(from.length)}`] : [];
+      }));
+      return { ...previous, expanded };
+    });
     setClipboard(previous => {
       if (!previous || previous.projectId !== projectId || !previous.paths.some(path => inPath(path, from))) return previous;
       const paths = previous.paths.flatMap(path => !inPath(path, from) ? [path] : to ? [`${to}${path.slice(from.length)}`] : []);
@@ -628,7 +638,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
   function showMenu(event, entry, anchor = false) {
     event.preventDefault();
     event.stopPropagation();
-    if (marked?.has(entry.path)) setSelected(entry.path);
+    if (marked?.has(entry.path)) changeTree(previous => ({ ...previous, selected: entry.path }));
     else selectOne(entry.path);
     setStatus(null);
     const rect = anchor ? event.currentTarget.getBoundingClientRect() : null;
@@ -760,6 +770,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
     if (!branch.entries.length) return <div className="files-tree-message" style={{ '--level': level }}>{folder ? t("空文件夹") : t("没有可显示的文件")}</div>;
     return branch.entries.map(entry => {
       const isFolder = entry.kind === 'directory';
+      const gitChange = gitByPath.get(entry.path);
       const isExpanded = isFolder && expanded.has(entry.path);
       const canDrag = transferable(entry);
       const savedAt = dates && entry.kind === 'file' && entry.modifiedAt != null ? dates.format(entry.modifiedAt) : null;
@@ -779,6 +790,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
           <EntryIcon entry={entry} expanded={isExpanded} />
           {savedAt ? <span className="files-dated-entry"><span className="truncate">{entry.name}</span><time dateTime={new Date(entry.modifiedAt).toISOString()}>{savedAt}</time></span>
             : <span className="truncate">{entry.name}</span>}
+          {gitChange && <GitFileBadge entry={gitChange} />}
         </button>
         {isExpanded && <div role="group">{treeRows(entry.path, level + 1)}</div>}
       </div>;
@@ -792,23 +804,42 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
       <header className="files-sidebar-head">
         <strong>{sidebarLabel}</strong>
         <div className="files-actions">
-          <Tool label={t("新建文件")} disabled={!available} onClick={() => setDialog({ kind: 'create', parent: destinationOf(selection), type: 'file' })}><FilePlus2 size={15} /></Tool>
-          <Tool label={t("新建文件夹")} disabled={!available} onClick={() => setDialog({ kind: 'create', parent: destinationOf(selection), type: 'directory' })}><FolderPlus size={15} /></Tool>
+          {!gitVisible && <>
+            <Tool label={t("新建文件")} disabled={!available} onClick={() => setDialog({ kind: 'create', parent: destinationOf(selection), type: 'file' })}><FilePlus2 size={15} /></Tool>
+            <Tool label={t("新建文件夹")} disabled={!available} onClick={() => setDialog({ kind: 'create', parent: destinationOf(selection), type: 'directory' })}><FolderPlus size={15} /></Tool>
+          </>}
           {!openEditor && docs.size > 0 && <Tool label={t("已打开的文件")} onClick={() => {
             setActivePath(activePath ?? docs.keys().next().value); setEditorShown(true);
           }}><Files size={15} /></Tool>}
           <Tool label={t("关闭文件栏")} onClick={onClose}><X size={16} /></Tool>
         </div>
       </header>
-      <div className="files-sidebar-tools">
+      <div className="files-sidebar-tools" hidden={gitVisible}>
         <button type="button" className="files-root-label" title={project.path ?? (location ? rootLabel : t("选择项目根目录"))} onClick={() => { selectOne(''); tree.current?.focus(); }}><Folder size={14} /><span className="truncate">{project.name}</span></button>
         <Tool label={showHidden ? t("隐藏点文件") : t("显示隐藏文件")} aria-pressed={showHidden} disabled={!available} onClick={() => setShowHidden(!showHidden)}>
           {showHidden ? <Eye size={15} /> : <EyeOff size={15} />}
         </Tool>
-        <Tool label={t("刷新文件树")} disabled={!available} onClick={() => { setStatus(null); void refresh(expanded); }}><RefreshCw size={14} /></Tool>
+        <Tool label={t("刷新文件树")} disabled={!available} onClick={() => { setStatus(null); void refresh(expanded); void git.refresh(); }}><RefreshCw size={14} /></Tool>
         <Tool label={t("文件操作")} aria-haspopup="menu" aria-expanded={Boolean(menu)} disabled={!available} onClick={event => showMenu(event, selection, true)}><MoreHorizontal size={16} /></Tool>
       </div>
-      {available ? <div className="files-tree" role="tree" aria-label={t(location?.treeLabel ?? '项目文件树')} tabIndex={0} ref={tree}
+      {available && (git.state || git.error) && <>
+        <button type="button" className="git-files-toggle" aria-pressed={gitVisible} onClick={() => {
+          setShowGit(!gitVisible); void git.refresh();
+        }}>
+          <GitBranch size={15} /><span>{gitVisible ? t('返回文件树') : t('Git 变更')}</span>
+          {git.state && <span className="git-change-count">{git.state.entries.length}</span>}
+        </button>
+        <div className="git-panel-frame" hidden={!gitVisible}>
+          <GitFiles projectId={projectId} api={api} git={git} dirty={[...docs.values()].some(isDirty)}
+            onChanged={() => {
+              void refresh(expanded);
+              for (const [path, doc] of currentDocs.current) {
+                if (!isDirty(doc) && !saving.current.has(path)) void readFile(path);
+              }
+            }} />
+        </div>
+      </>}
+      {available ? <div className="files-tree" hidden={gitVisible} role="tree" aria-label={t(location?.treeLabel ?? '项目文件树')} tabIndex={0} ref={tree}
         aria-activedescendant={entryId(selection.path)} aria-multiselectable="true" onKeyDown={handleTreeKey} {...dragHandlers('')}
         onContextMenu={event => showMenu(event, rootEntry)}>
         <button type="button" className="files-row files-tree-root" role="treeitem" tabIndex={-1} aria-selected={selection.path === ''}
@@ -889,6 +920,7 @@ function ProjectFiles({ project, open, onClose, terminalActive, workspaceKey, th
 export function FilesWorkbench({ children, ...props }) {
   const { project } = props;
   const scope = project ? `${project.id}:${project.path ?? ''}` : '';
+  const [trees, setTrees] = useState(new Map());
   const [allDocs, setAllDocs] = useState(new Map());
   const [clipboard, setClipboard] = useState(null);
   const lastDirtyReport = useRef('');
@@ -921,8 +953,16 @@ export function FilesWorkbench({ children, ...props }) {
       return next;
     });
   }
+  function changeTree(update) {
+    setTrees(previous => {
+      const next = new Map(previous);
+      next.set(scope, update(previous.get(scope) ?? initialTreeState));
+      return next;
+    });
+  }
   return <div className={`files-workbench${props.open && project ? ' files-workbench-open' : ''}`}>
-    <ProjectFiles {...props} key={scope} docs={allDocs.get(scope) ?? emptyDocs} changeDocs={changeDocs} clipboard={clipboard} setClipboard={setClipboard} />
+    <ProjectFiles {...props} key={scope} treeState={trees.get(scope) ?? initialTreeState} changeTree={changeTree}
+      docs={allDocs.get(scope) ?? emptyDocs} changeDocs={changeDocs} clipboard={clipboard} setClipboard={setClipboard} />
     <div className="files-main-content">{children}</div>
   </div>;
 }

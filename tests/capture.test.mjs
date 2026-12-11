@@ -219,6 +219,7 @@ test('window capture uses the bounds and image of the window found by the native
     platform: 'darwin',
     windowManager: {
       getWindowAtPoint: (x, y, selector) => {
+        if (selector === 0) return { id: 0 };
         assert.deepEqual([x, y, selector], [-850, 100, 17]);
         return { id: 51, getName: () => 'Example Window', getBounds: () => ({ x: -900, y: 80, width: 200, height: 320 }) };
       },
@@ -233,4 +234,38 @@ test('window capture uses the bounds and image of the window found by the native
     return getWindow(hit.id);
   } });
   assert.ok(await service(dataPath));
+});
+
+test('window selection saves the hover frame captured before opening the selector', async t => {
+  const dataPath = await profile(t);
+  const { image } = desktop();
+  const hoverFrame = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQPmIEAAInARqX+ILTAAAAAElFTkSuQmCC',
+    'base64',
+  );
+  let hovered = true;
+  const { service } = desktop({
+    platform: 'win32',
+    screen: {
+      getAllDisplays: () => displays,
+      getCursorScreenPoint: () => ({ x: -400, y: 100 }),
+      getDisplayNearestPoint: () => displays[1],
+      getPrimaryDisplay: () => displays[0],
+      dipToScreenPoint: point => ({ x: point.x * 2, y: point.y * 2 }),
+    },
+    windowManager: {
+      getWindowAtPoint: (x, y) => x === -800 && y === 200 ? {
+        id: 51, getBounds: () => ({ x: -500, y: 80, width: 200, height: 320 }),
+      } : { id: 0 },
+      captureWindow: () => (hovered ? hoverFrame : png).toString('base64'),
+    },
+    nativeImage: { createFromBuffer: buffer => ({ ...image, toPNG: () => buffer }) },
+    selectRegion: async ({ getWindowAtPoint, getWindow }) => {
+      hovered = false;
+      const hit = getWindowAtPoint({ x: -400, y: 100 }, 'window:17:0');
+      return getWindow(hit.id);
+    },
+  });
+  const file = await service(dataPath);
+  assert.deepEqual(await readFile(file), hoverFrame);
 });

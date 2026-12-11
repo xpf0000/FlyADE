@@ -77,6 +77,11 @@ export function windowsScriptCommand(file, args, env) {
     if (['--settings', '--plugin-dir'].includes(args[index - 1]) && arg === env.FLYADE_AGENT_CONFIG && !/["\r\n]/.test(arg)) {
       return '"%FLYADE_AGENT_CONFIG%"';
     }
+    if (args[index - 1] === '--mcp-config' && arg === env.FLYADE_DELIVERY_MCP_CONFIG && !/["\r\n]/.test(arg)) {
+      return '"%FLYADE_DELIVERY_MCP_CONFIG%"';
+    }
+    if (args[index - 1] === '-c' && /^mcp_servers\.flyade-delivery\.url=http:\/\/127\.0\.0\.1:\d{1,5}\/mcp$/.test(arg)
+      && arg === 'mcp_servers.flyade-delivery.url=' + env.FLYADE_DELIVERY_MCP_URL) return arg;
     if (args[index - 1] === '-c' && env.FLYADE_AGENT_CONFIG
       && arg === `managed_hooks_path=${JSON.stringify(env.FLYADE_AGENT_CONFIG)}`) {
       // Muse's shim forwards through cmd and PowerShell before the native CLI reads its JSON value.

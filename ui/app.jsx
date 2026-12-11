@@ -556,13 +556,13 @@ function App({ initialSettings }) {
   function closeModal() { setModal(null); }
 
   function hideTerminal() {
+    setFileReveal(null);
     setWorkspaceKey(value => value + 1);
     setTerminalView(view => ({ ...view, shown: false, output: null }));
     storeSelection('flyade.terminal', null);
   }
 
   function chooseProject(id) {
-    setFileReveal(null);
     setHomeProjectId(id);
     storeSelection('flyade.project', id);
     hideTerminal();
@@ -579,9 +579,9 @@ function App({ initialSettings }) {
 
   function showTerminal(item) {
     if (!item) return;
+    setFileReveal(null);
     setWorkspaceKey(value => value + 1);
     if (!item.installation && item.projectId !== activeId) {
-      setFileReveal(null);
       changeScope('project');
     }
     setTerminalView(view => {
@@ -631,10 +631,12 @@ function App({ initialSettings }) {
   function revealDelivery(session, path) {
     return run(async () => {
       const target = await api.revealSessionFile({ id: session.id, path });
-      if (target.projectId !== activeId) chooseProject(target.projectId);
-      setFileReveal(target);
-      setFilesScope('project');
-      storeSelection('flyade.files-open', 'true');
+      if (target) {
+        if (target.projectId !== activeId) chooseProject(target.projectId);
+        setFileReveal(target);
+        setFilesScope('project');
+        storeSelection('flyade.files-open', 'true');
+      }
       closeModal();
     });
   }
@@ -744,12 +746,14 @@ function App({ initialSettings }) {
   const launchModal = modal?.kind === 'launch' || modal?.kind === 'handoff';
   const variants = terminals.filter(item => item.running || item.id === selectedTerminal?.id || item.id === secondary?.id);
   const currentModal = modal?.kind;
+  const deliverySession = currentModal === 'delivery' ? data.sessions.find(session => session.id === modal.session.id) : null;
   const contextOptions = (launchModal || currentModal === 'preview') ? {
     projects: data.projects.filter(item => item.id !== activeId && item.available),
     notes, selection: contextSelection, toggle: toggleContextItem,
   } : null;
   const fileLocation = fileLocations.get(filesScope);
-  const worktreeFiles = filesScope === 'project' && fileReveal && fileReveal.projectId === activeId ? fileReveal.worktreeFiles : null;
+  const worktreeFiles = fileReveal && fileReveal.projectId === activeId
+    ? fileReveal.worktreeFiles : selectedTerminal?.worktreeFiles;
   const filesRoot = fileLocation ? { id: filesScope, name: t(fileLocation.rootLabel ?? fileLocation.label) }
     : worktreeFiles && project ? { ...worktreeFiles, name: t('{0} · Worktree', project.name) } : project;
 
@@ -874,8 +878,8 @@ function App({ initialSettings }) {
         showNotice(t("已删除共享记忆。"));
       }} /> }
     {currentModal === 'preview' && project && <PreviewDialog project={project} context={context} contextOptions={contextOptions} close={closeModal} copy={api.copy} />}
-    {currentModal === 'delivery' && <SessionFilesDialog session={modal.session} close={closeModal}
-      reveal={path => revealDelivery(modal.session, path)} />}
+    {deliverySession?.delivery && <SessionFilesDialog session={deliverySession} close={closeModal}
+      reveal={path => revealDelivery(deliverySession, path)} />}
     {currentModal === 'import' && <ImportDialog agents={agents} session={modal.session} close={closeModal} save={async input => {
       await api.importSession({ ...input, projectId: modal.session?.projectId ?? activeId });
       closeModal();

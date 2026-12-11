@@ -21,7 +21,7 @@ export const CLIENTS = {
   kiro: 'kiro',
 };
 
-const serverName = 'flyade-memory';
+const memoryServer = 'flyade-memory';
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 const own = (value, key) => Object.hasOwn(value, key) ? value[key] : undefined;
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -90,14 +90,14 @@ function valueForClient(client, url, token) {
   return { type: 'http', url, headers };
 }
 
-function tomlSnippet(value, newline = '\n') {
-  const header = JSON.stringify(value.http_headers.Authorization);
-  return [
-    `[mcp_servers."${serverName}"]`,
-    `url = ${JSON.stringify(value.url)}`,
-    `http_headers = { Authorization = ${header} }`,
-    '',
-  ].join(newline);
+function tomlSnippet(name, value, newline = '\n') {
+  const fields = Object.entries(value).map(([key, field]) => {
+    const encoded = isObject(field)
+      ? '{ ' + Object.entries(field).map(([name, item]) => name + ' = ' + JSON.stringify(item)).join(', ') + ' }'
+      : JSON.stringify(field);
+    return key + ' = ' + encoded;
+  });
+  return [`[mcp_servers."${name}"]`, ...fields, ''].join(newline);
 }
 
 function serverPath(client) {
@@ -123,14 +123,16 @@ function parseConfig(raw, client) {
       if (errors.length) unavailable();
     }
     if (!isObject(parsed)) unavailable();
+    const keys = serverPath(client);
+    if (client === 'opencode' && isObject(parsed.mcp) && Object.hasOwn(parsed.mcp, 'servers')) keys.push('servers');
     let servers = parsed;
-    for (const field of serverPath(client)) {
+    for (const field of keys) {
       if (servers === undefined) break;
       if (!isObject(servers)) unavailable();
       servers = own(servers, field);
     }
     if (servers !== undefined && !isObject(servers)) unavailable();
-    return servers;
+    return { servers, keys };
   } catch {
     unavailable();
   }
@@ -144,42 +146,53 @@ function sameEntry(actual, expected) {
 export function clientSnippet(client, url, token) {
   if (!Object.hasOwn(CLIENTS, client)) throw new Error('client_unsupported');
   const value = valueForClient(client, url, token);
-  if (client === 'codex') return tomlSnippet(value);
-  const servers = serverPath(client).reduceRight((entry, field) => ({ [field]: entry }), { [serverName]: value });
+  if (client === 'codex') return tomlSnippet(memoryServer, value);
+  const servers = serverPath(client).reduceRight((entry, field) => ({ [field]: entry }), { [memoryServer]: value });
   return JSON.stringify({ ...JSON.parse(emptyConfig(client)), ...servers }, null, 2);
 }
 
-export async function isMemoryClientConfigured(client, url, token, home, env) {
+export async function isAgentServerConfigured(client, name, value, home, env) {
   try {
     const raw = await readConfig(await configPath(client, home, env));
-    const servers = raw === null ? undefined : parseConfig(raw, client);
-    const current = servers && own(servers, serverName);
-    return current !== undefined && sameEntry(current, valueForClient(client, url, token));
+    const servers = raw === null ? undefined : parseConfig(raw, client).servers;
+    const current = servers && own(servers, name);
+    return current !== undefined && sameEntry(current, value);
   } catch {
     return false;
   }
 }
 
-export async function configureMemoryClient(client, url, token, home, env) {
+export async function configureAgentServer(client, name, value, home, env, { replace, onlyExisting = false } = {}) {
   try {
     const path = await configPath(client, home, env);
     const existing = await readConfig(path);
     const raw = existing ?? emptyConfig(client);
-    const servers = parseConfig(raw, client);
-    const value = valueForClient(client, url, token);
-    const current = servers && own(servers, serverName);
+    const { servers, keys } = parseConfig(raw, client);
+    const current = servers && own(servers, name);
+    const conflict = () => ({ outcome: 'conflict', error_code: 'client_config_conflict', data: { path } });
     if (current !== undefined) {
       if (sameEntry(current, value)) return { outcome: 'success', data: { path, changed: false } };
-      return { outcome: 'conflict', error_code: 'client_config_conflict', data: { path } };
+      if (!replace?.(current)) return conflict();
     }
+    if (onlyExisting && current === undefined) return { outcome: 'failed', error_code: 'client_config_absent' };
     const newline = raw.includes('\r\n') ? '\r\n' : '\n';
-    const next = client === 'codex'
-      ? `${raw}${raw && !raw.endsWith('\n') ? newline : ''}${raw ? newline : ''}${tomlSnippet(value, newline)}`
-      : applyEdits(raw, modify(raw, [...serverPath(client), serverName], value, {
+    let next;
+    if (client === 'codex') {
+      const snippet = tomlSnippet(name, value, newline);
+      if (current === undefined) {
+        next = `${raw}${raw && !raw.endsWith('\n') ? newline : ''}${raw ? newline : ''}${snippet}`;
+      } else {
+        const previous = tomlSnippet(name, current, newline);
+        if (!raw.includes(previous)) return conflict();
+        next = raw.replace(previous, () => snippet);
+      }
+    } else {
+      next = applyEdits(raw, modify(raw, [...keys, name], value, {
         formattingOptions: { insertSpaces: true, tabSize: 2, eol: newline },
       }));
-    const written = parseConfig(next, client);
-    if (!written || !Object.hasOwn(written, serverName) || !sameEntry(written[serverName], value)) unavailable();
+    }
+    const { servers: written } = parseConfig(next, client);
+    if (!written || !Object.hasOwn(written, name) || !sameEntry(written[name], value)) unavailable();
     await mkdir(dirname(path), { recursive: true, mode: 0o700 });
     if (await readConfig(path) !== existing) return { outcome: 'conflict', error_code: 'client_config_conflict', data: { path } };
     await new AtomicFile().replace(path, next);
@@ -187,4 +200,12 @@ export async function configureMemoryClient(client, url, token, home, env) {
   } catch (error) {
     return { outcome: 'failed', error_code: error.message === 'client_unsupported' ? error.message : 'client_config_unavailable' };
   }
+}
+
+export function isMemoryClientConfigured(client, url, token, home, env) {
+  return isAgentServerConfigured(client, memoryServer, valueForClient(client, url, token), home, env);
+}
+
+export function configureMemoryClient(client, url, token, home, env) {
+  return configureAgentServer(client, memoryServer, valueForClient(client, url, token), home, env);
 }

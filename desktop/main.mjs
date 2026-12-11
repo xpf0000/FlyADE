@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, realpath } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, join, relative } from 'node:path';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { Workspace, isAvailable, projectPath, validNativeId } from './workspace.mjs';
 import { agentCommand, agentExecutable, agentLaunch, agents, detectAgents, loginEnvironment, shellCommand, validAgentNativeId } from './agents.mjs';
@@ -12,10 +12,13 @@ import { checkAgentInstall } from './agent-install-environment.mjs';
 import { isWindowsScript } from './windows.mjs';
 import { Terminals } from './terminals.mjs';
 import { agentNotifications, antigravityBellEnabled } from './agent-notifications.mjs';
-import { resolveAgentFile, trackAgentFiles } from './agent-files.mjs';
+import { resolveAgentFile } from './agent-files.mjs';
+import { createAgentDeliveryMcp, createAgentDeliveryTracker } from './agent-deliveries.mjs';
+import { createDeliverySetup, deliveryRules, localDeliveryBridge } from './delivery-setup.mjs';
 import { prepareOpenCodeSession } from './opencode-notifications.mjs';
 import { findNativeSessionId, listNativeHistory } from './history.mjs';
 import { createProjectFiles } from './project-files.mjs';
+import { projectGitStatus, runProjectGitAction } from './project-git.mjs';
 import { createProjectWorktree, listProjectBranches, listProjectWorktrees, readGitHead } from './project-worktrees.mjs';
 import { fileLocations, worktreeFileLocation } from './file-locations.mjs';
 import { createScreenCapture } from './capture.mjs';
@@ -72,6 +75,9 @@ async function boot() {
   const preparingSessions = new Map();
   const sessionAlerts = new Map();
   const sessionDeliveries = new Map();
+  const deliveryBridge = localDeliveryBridge(process.execPath, dataPath, app.isPackaged ? process.resourcesPath : undefined);
+  const deliveryMcp = createAgentDeliveryMcp(deliveryBridge.args[1]);
+  let deliverySetup;
   let alertSequence = 0;
   const historyCache = new Map();
   let captureTarget;
@@ -81,17 +87,18 @@ async function boot() {
     copyImage: png => clipboard.write([new ClipboardItem({ 'image/png': new Blob([png], { type: 'image/png' }) })]),
   });
   let markdownRenderer;
+  async function projectWorkspaceRoot(id) {
+    const scope = worktreeFileLocation(id);
+    if (!scope) return attachedProjectPath(id);
+    const project = db.project(scope.projectId).path;
+    const [worktree] = await listProjectWorktrees({ dataPath, project, ...scope });
+    if (!worktree) throw new Error('交付文件所在的工作目录不可用。');
+    return worktree.cwd;
+  }
   const files = createProjectFiles({
     getProjectRoot: async id => {
-      const scope = worktreeFileLocation(id);
-      if (scope) {
-        const project = db.project(scope.projectId).path;
-        const [worktree] = await listProjectWorktrees({ dataPath, project, ...scope });
-        if (!worktree) throw new Error('交付文件所在的工作目录不可用。');
-        return worktree.cwd;
-      }
       const location = fileLocations.get(id);
-      if (!location?.systemPath) return attachedProjectPath(id);
+      if (!location?.systemPath) return projectWorkspaceRoot(id);
       try { return projectPath(app.getPath(location.systemPath)); }
       catch { throw new Error('系统文件夹不可用。'); }
     },
@@ -104,9 +111,16 @@ async function boot() {
   const projectList = () => db.projects().map(project => ({ ...project, available: projectAvailability.get(project.path) ?? true }));
   const hasOpenTerminal = matches => terminals.running().some(matches) || [...preparingSessions.values()].some(matches);
   const projectHasOpenTerminal = (id, cwd) => hasOpenTerminal(item => item.projectId === id || (item.projectId != null && cwd && item.cwd === cwd));
+  const worktreeFilesFor = (projectId, worktree) => ({
+    id: `@worktree/${projectId}/${basename(worktree.root)}`, path: worktree.cwd,
+  });
   const terminalState = item => {
     const options = runtimeOptions.get(item.id);
-    return { ...item, yolo: options?.yolo ?? false, draftPending: Boolean(options?.draft), installation: options?.installation, worktree: options?.worktree };
+    const worktree = options?.worktree;
+    return {
+      ...item, yolo: options?.yolo ?? false, draftPending: Boolean(options?.draft), installation: options?.installation,
+      worktree, worktreeFiles: worktree ? worktreeFilesFor(item.projectId, worktree) : undefined,
+    };
   };
   const snapshot = () => ({
     projects: projectList(),
@@ -165,6 +179,11 @@ async function boot() {
         onServiceChange: status => send('memory:service-changed', status),
       })).then(service => { memory = service; return service; })
       .catch(error => { memoryLoading = null; throw error; });
+  }
+
+  async function getDeliverySetup() {
+    const launchEnv = await getEnvironment();
+    return deliverySetup ??= createDeliverySetup(homedir(), launchEnv, deliveryBridge);
   }
 
   function refreshAgents(reloadEnvironment = true) {
@@ -251,18 +270,42 @@ async function boot() {
     }
   }
 
+  function recordAgentFiles(id, options, { sequence, ...delivery }) {
+    if (quitting || closingTerminals || runtimeOptions.get(id) !== options || !delivery.paths.length) return;
+    if (sequence < (options.savedDeliverySequence ?? 0)) return;
+    sessionDeliveries.set(id, delivery);
+    options.savedDeliverySequence = sequence;
+    changed();
+  }
+
   function finishAgentFiles(id, options = runtimeOptions.get(id)) {
     if (!options?.files) return;
-    const completedAt = Date.now();
-    const sequence = (options.deliverySequence ?? 0) + 1;
-    options.deliverySequence = sequence;
-    void options.files.finish().then(paths => {
-      if (quitting || closingTerminals || runtimeOptions.get(id) !== options || !paths.length) return;
-      if (sequence < (options.savedDeliverySequence ?? 0)) return;
-      sessionDeliveries.set(id, { cwd: options.cwd, completedAt, paths });
-      options.savedDeliverySequence = sequence;
-      changed();
-    }).catch(error => console.warn('Unable to record Agent files:', error.message));
+    void options.files.finish().then(delivery => recordAgentFiles(id, options, delivery))
+      .catch(error => console.warn('Unable to record Agent files:', error.message));
+  }
+
+  function relativeDeliveryPath(root, target) {
+    const path = relative(root, target);
+    return path && !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep) ? path.split(sep).join('/') : null;
+  }
+
+  async function findReportedFileLocation(target) {
+    const worktreePath = relativeDeliveryPath(join(dataPath, 'worktrees'), target);
+    if (worktreePath) {
+      const [projectId, worktreeId] = worktreePath.split('/');
+      const project = db.projects().find(item => item.id === projectId);
+      if (project && worktreeFileLocation('@worktree/' + projectId + '/' + worktreeId)) {
+        const [worktree] = await listProjectWorktrees({ dataPath, projectId, project: project.path, worktreeId });
+        const path = worktree && relativeDeliveryPath(worktree.cwd, target);
+        if (path) return { projectId, worktreeFiles: worktreeFilesFor(projectId, worktree), path };
+      }
+    }
+    const projects = db.projects().sort((left, right) => right.path.length - left.path.length);
+    for (const project of projects) {
+      const path = relativeDeliveryPath(project.path, target);
+      if (path) return { projectId: project.id, worktreeFiles: null, path };
+    }
+    return null;
   }
 
   function recordAlert(id, reason, managed = false) {
@@ -370,6 +413,7 @@ async function boot() {
   terminals.on('attention', recordAlert);
   terminals.on('end', terminal => {
     const options = runtimeOptions.get(terminal.id);
+    options?.deliveryConnection?.dispose();
     options?.notifications?.dispose();
     if (options) {
       options.notifications = null;
@@ -476,7 +520,8 @@ async function boot() {
     let notifications;
     let draft;
     let before;
-    const agentFiles = trackAgentFiles(cwd, error => console.warn('Unable to watch Agent files:', error.message));
+    const agentFiles = createAgentDeliveryTracker(cwd, error => console.warn('Unable to watch Agent files:', error.message));
+    const options = { yolo, worktree, cwd, files: agentFiles };
     try {
       const prompt = typeof input.prompt === 'string' ? input.prompt.trim().slice(0, 10000) : '';
       const context = prompt && input.includeContext ? (await projectContext(projectId, input.contextSelection, cwd)).text : '';
@@ -488,7 +533,21 @@ async function boot() {
       });
       draft = viaScript && !nativeId ? initialPrompt : spec.input;
       const legacyBell = agent === 'antigravity' && await antigravityBellEnabled(env);
-      const launchEnv = { ...env, ...spec.env };
+      const bridge = await (await getDeliverySetup()).prepareClient(agent);
+      const deliveryConnection = await deliveryMcp.register(args =>
+        agentFiles.report(args, value => recordAgentFiles(session.id, options, value)), { bridge, path: env.PATH })
+        .catch(error => { console.warn('Unable to start Agent delivery MCP:', error.message); });
+      options.deliveryConnection = deliveryConnection;
+      const deliveryEnv = deliveryConnection?.env;
+      const deliveryArgs = [];
+      if (agent === 'opencode' && openCodeMajor >= 2 && bridge) deliveryArgs.push('--standalone');
+      if (agent === 'codex' && !bridge && deliveryEnv) {
+        deliveryArgs.push(
+          '-c', 'mcp_servers.flyade-delivery.url=' + deliveryEnv.FLYADE_DELIVERY_MCP_URL,
+          '-c', 'mcp_servers.flyade-delivery.bearer_token_env_var=FLYADE_DELIVERY_MCP_TOKEN',
+        );
+      }
+      const launchEnv = { ...env, ...spec.env, ...deliveryEnv };
       const onAlert = (reason, managed) => recordAlert(session.id, reason, managed);
       notifications = prepareOpenCode
         ? await prepareOpenCodeSession({
@@ -500,7 +559,9 @@ async function boot() {
             onAlert('failed', true);
           },
         })
-        : await agentNotifications(agent, app.getPath('temp'), onAlert, { env: launchEnv, version, file });
+        : await agentNotifications(agent, app.getPath('temp'), onAlert, {
+          env: launchEnv, version, file, delivery: Boolean(deliveryEnv) && !bridge,
+        });
       if (!worktree && agent !== 'codex' && !session.nativeId && !notifications?.nativeId) {
         const previous = await listNativeHistory({ cwd, env: launchEnv, agents: [agent] });
         before = new Set(previous.map(item => item.nativeId));
@@ -508,12 +569,13 @@ async function boot() {
       if (closingTerminals || quitting) throw new Error('FlyADE 正在退出。');
       if (attachedProjectPath(projectId) !== project) throw new Error('项目的文件夹已经更改，请重试。');
       if (nativeId && !isAvailable(cwd)) throw new Error(message('原会话目录不可用（{0}）。', cwd));
-      const args = prepareOpenCode && notifications ? notifications.args : [...(notifications?.args ?? []), ...spec.args];
+      const args = prepareOpenCode && notifications ? notifications.args : [...deliveryArgs, ...(notifications?.args ?? []), ...spec.args];
       const launch = agentLaunch(file, args, { ...launchEnv, ...notifications?.env });
       if (nativePrompt && !draft) agentFiles.start();
       terminals.start({ id: session.id, projectId, agent, ...launch, cwd, legacyBell });
     } catch (error) {
       agentFiles.cancel();
+      options.deliveryConnection?.dispose();
       notifications?.dispose();
       throw error;
     }
@@ -522,7 +584,7 @@ async function boot() {
       ...(notifications?.nativeId ? { nativeId: notifications.nativeId } : {}),
     });
     sessionAlerts.delete(session.id);
-    runtimeOptions.set(session.id, { yolo, notifications, draft: draft || null, worktree, cwd, files: agentFiles });
+    runtimeOptions.set(session.id, Object.assign(options, { notifications, draft: draft || null }));
     notifications?.start?.();
     historyCache.delete(projectId);
     scheduleDiscovery(live, { before, worktree: Boolean(worktree) });
@@ -711,13 +773,18 @@ async function boot() {
       const { projectId } = db.session(id);
       const delivery = sessionDeliveries.get(id);
       const target = await resolveAgentFile(delivery, path);
+      if (delivery.reported && Object.hasOwn(delivery.reported, path)) {
+        const location = await findReportedFileLocation(target);
+        shell.showItemInFolder(target);
+        return location;
+      }
       const project = db.project(projectId).path;
       let worktreeFiles = null;
       if (relative(project, delivery.cwd)) {
         const worktrees = await listProjectWorktrees({ dataPath, projectId, project });
         const worktree = worktrees.find(item => !relative(item.cwd, delivery.cwd));
         if (!worktree) throw new Error('交付文件所在的工作目录不可用。');
-        worktreeFiles = { id: `@worktree/${projectId}/${basename(worktree.root)}`, path: worktree.cwd };
+        worktreeFiles = worktreeFilesFor(projectId, worktree);
       }
       shell.showItemInFolder(target);
       return { projectId, worktreeFiles, path };
@@ -763,6 +830,8 @@ async function boot() {
       return capture.run();
     },
     'files:list': input => files.list(input),
+    'git:status': async id => projectGitStatus(await projectWorkspaceRoot(id), await getEnvironment()),
+    'git:action': async input => runProjectGitAction(await projectWorkspaceRoot(input.projectId), await getEnvironment(), input),
     'files:read': input => files.read(input),
     'files:preview-image': input => files.previewImage(input),
     'files:render-markdown': async text => {
@@ -798,7 +867,9 @@ async function boot() {
       await copyClipboardFiles(clipboard, ClipboardItem, absolute);
     },
     'terminal:stop': id => {
-      runtimeOptions.get(id)?.files?.cancel();
+      const options = runtimeOptions.get(id);
+      options?.deliveryConnection?.dispose();
+      options?.files?.cancel();
       terminals.stop(id);
       changed();
     },
@@ -856,6 +927,12 @@ async function boot() {
       }
       return memory.installRules(client, preferences.get().language, projectPath);
     },
+    'delivery:configure-agents': async client => {
+      const detected = client == null && (available.length ? available : await (agentRefresh ?? refreshAgents(false)));
+      const ids = detected ? detected.filter(agent => agent.available).map(agent => agent.id) : [client];
+      return (await getDeliverySetup()).configure(ids, preferences.get().language);
+    },
+    'delivery:agent-rules': () => deliveryRules(preferences.get().language),
     'memory:backup': async () => {
       const selected = await dialog.showOpenDialog(window, { title: message('选择备份目标文件夹'), properties: ['openDirectory', 'createDirectory'] });
       return selected.canceled ? null : memory.backup(selected.filePaths[0]);
@@ -1043,6 +1120,7 @@ async function boot() {
     void Promise.all([
       updates.close(),
       windowState.flush(),
+      deliveryMcp.close(),
       memoryLoading?.then(service => service.close()).catch(error => console.error('FlyADE memory shutdown:', error.message)),
     ]).finally(() => {
       db.close();

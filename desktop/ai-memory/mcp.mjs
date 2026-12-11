@@ -1,16 +1,9 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import { closeLocalMcp, listenLocalMcp, localMcpUrl } from '../local-mcp.mjs';
 import { AtomicFile } from './vendor/fork/AtomicFile.mjs';
 import { memoryToolResult } from './vendor/fork/MemoryEngine.mjs';
 import definitions from './vendor/tools.json' with { type: 'json' };
-
-const HOST = '127.0.0.1';
-const ENDPOINT = '/mcp';
-const BODY_LIMIT = 256 * 1024;
 
 const tools = definitions.map(({ name, description, inputSchema, readOnly, risky }) => ({
   name, description, inputSchema,
@@ -24,95 +17,11 @@ const methodByTool = new Map(definitions.flatMap(({ name, method }) => [
 
 export const memoryToolName = method => nameByMethod.get(method);
 
-function authorize(req, token) {
-  const authorization = Buffer.from(req.headers.authorization ?? '');
+function authorize(header, token) {
+  const authorization = Buffer.from(header ?? '');
   const expected = Buffer.from(`Bearer ${token}`);
   return authorization.length === expected.length && timingSafeEqual(authorization, expected);
 }
-
-async function readRequest(req) {
-  if (!/^application\/json(?:\s*;.*)?$/i.test(req.headers['content-type'] ?? '')) {
-    throw new Error('415');
-  }
-  if (Number(req.headers['content-length']) > BODY_LIMIT) throw new Error('413');
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-    size += chunk.length;
-    if (size > BODY_LIMIT) throw new Error('413');
-    chunks.push(chunk);
-  }
-  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)));
-}
-
-function reject(res, status) {
-  if (status === 401) res.setHeader('WWW-Authenticate', 'Bearer');
-  if (status === 405) res.setHeader('Allow', 'POST');
-  if (status === 413) res.setHeader('Connection', 'close');
-  res.writeHead(status, { 'Content-Type': 'application/json' });
-  res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Request rejected' } }));
-}
-
-async function accept(req, res, server, token, call) {
-  if (req.headers.host !== `${HOST}:${server.address()?.port}` || req.headers.origin !== undefined) {
-    return reject(res, 403);
-  }
-  if (req.url !== ENDPOINT) return reject(res, 404);
-  if (!authorize(req, token)) return reject(res, 401);
-  if (req.method !== 'POST') return reject(res, 405);
-
-  let body;
-  try {
-    body = await readRequest(req);
-  } catch (error) {
-    const code = Number(error.message);
-    return reject(res, [413, 415].includes(code) ? code : 400);
-  }
-
-  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-  const mcp = new Server({ name: 'flyade-memory', version: '1.0.0' }, { capabilities: { tools: {} } });
-  mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
-  mcp.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-    const method = methodByTool.get(params.name);
-    const result = method
-      ? memoryToolResult(method, await call(method, params.arguments ?? {}))
-      : { outcome: 'failed', error_code: 'invalid_method', isError: true };
-    return {
-      content: [{ type: 'text', text: JSON.stringify(result) }],
-      structuredContent: result,
-      isError: result.isError,
-    };
-  });
-  res.once('close', () => { void mcp.close().catch(() => {}); });
-  try {
-    await mcp.connect(transport);
-    await transport.handleRequest(req, res, body);
-  } catch {
-    if (!res.headersSent) reject(res, 500);
-    else res.end();
-  }
-}
-
-function listen(port, token, call) {
-  return new Promise((resolve, rejectStart) => {
-    const server = createServer({ requestTimeout: 20_000, headersTimeout: 10_000 }, (req, res) => {
-      void accept(req, res, server, token, call).catch(() => {
-        if (!res.headersSent) reject(res, 500);
-        else res.end();
-      });
-    });
-    server.once('error', rejectStart);
-    server.listen({ port, host: HOST, exclusive: true }, () => {
-      server.removeListener('error', rejectStart);
-      resolve(server);
-    });
-  });
-}
-
-const disconnect = server => new Promise(resolve => {
-  server.close(resolve);
-  server.closeAllConnections();
-});
 
 export class MemoryMcp {
   #server;
@@ -145,7 +54,7 @@ export class MemoryMcp {
   status() {
     return {
       running: Boolean(this.#server),
-      url: this.#settings.port ? `http://${HOST}:${this.#settings.port}${ENDPOINT}` : null,
+      url: this.#settings.port ? localMcpUrl(this.#settings.port) : null,
       tools: tools.map(tool => tool.name),
       ...(this.#failure ? { error_code: this.#failure } : {}),
     };
@@ -178,13 +87,27 @@ export class MemoryMcp {
       if (this.#server || this.#closed) return this.status();
       let server;
       try {
-        server = await listen(this.#settings.port ?? 0, this.#settings.token, this.call);
+        server = await listenLocalMcp({
+          port: this.#settings.port,
+          name: 'flyade-memory',
+          tools,
+          authenticate: header => authorize(header, this.#settings.token) ? async (name, args) => {
+            const method = methodByTool.get(name);
+            const result = method ? memoryToolResult(method, await this.call(method, args))
+              : { outcome: 'failed', error_code: 'invalid_method', isError: true };
+            return {
+              content: [{ type: 'text', text: JSON.stringify(result) }],
+              structuredContent: result,
+              isError: result.isError,
+            };
+          } : null,
+        });
         const next = { ...this.#settings, port: server.address().port, enabled: true };
         if (this.#settings.port !== next.port || this.#settings.enabled !== next.enabled) await this.#save(next);
         this.#server = server;
         this.#failure = undefined;
       } catch (error) {
-        if (server) await disconnect(server);
+        if (server) await closeLocalMcp(server);
         this.#failure = error.code === 'EADDRINUSE' ? 'memory_mcp_port_in_use' : 'memory_mcp_start_failed';
       }
       return this.status();
@@ -206,7 +129,7 @@ export class MemoryMcp {
 
   async #disconnect() {
     if (!this.#server) return;
-    await disconnect(this.#server);
+    await closeLocalMcp(this.#server);
     this.#server = undefined;
   }
 

@@ -70,8 +70,22 @@ export function createScreenCapture({
     try {
       const addon = windowManager ?? getWindowManager?.();
       const displays = screen.getAllDisplays();
-      const active = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      const cursor = screen.getCursorScreenPoint();
+      const active = screen.getDisplayNearestPoint(cursor);
       const primary = platform === 'win32' && active.id === screen.getPrimaryDisplay().id;
+      function findWindow(point, excludedId = 0) {
+        const physical = platform === 'win32' ? screen.dipToScreenPoint?.(point) ?? point : point;
+        return addon?.getWindowAtPoint?.(physical.x, physical.y, excludedId);
+      }
+      // Freeze the hovered window while it still has the pointer, before the selector takes focus.
+      let hoveredWindow;
+      if (addon?.getWindowAtPoint) {
+        try {
+          const id = findWindow(cursor)?.id;
+          const image = fromNativeWindow(addon, nativeImage, id);
+          if (image) hoveredWindow = { id, image };
+        } catch { /* Window pre-capture is optional for screen and region selection. */ }
+      }
       const thumbnailSize = {
         width: Math.max(1, ...displays.map(item => Math.ceil(item.bounds.width * item.scaleFactor))),
         height: Math.max(1, ...displays.map(item => Math.ceil(item.bounds.height * item.scaleFactor))),
@@ -123,11 +137,10 @@ export function createScreenCapture({
         ...context, display, width, height, pixelScale, windowsPrimary: primary,
         dataUrl: `data:image/png;base64,${image.toPNG().toString('base64')}`,
         getWindowAtPoint: display && addon?.getWindowAtPoint ? (point, selectorId) => {
-          const physical = platform === 'win32' ? screen.dipToScreenPoint?.(point) ?? point : point;
           const selectorWindow = Number(mediaWindowId(selectorId)) || 0;
           try {
             // FlyEnv obtains the window and its bounds from the same native hit test.
-            const window = addon.getWindowAtPoint(physical.x, physical.y, selectorWindow);
+            const window = findWindow(point, selectorWindow);
             const id = window?.id;
             if (!Number.isSafeInteger(id) || id <= 0 || id === selectorWindow) return null;
             const raw = getWindowBounds(window);
@@ -146,7 +159,7 @@ export function createScreenCapture({
         } : undefined,
         getWindow: id => {
           if (!hitWindows.has(id)) return null;
-          const snapshot = fromNativeWindow(addon, nativeImage, id);
+          const snapshot = hoveredWindow?.id === id ? hoveredWindow.image : fromNativeWindow(addon, nativeImage, id);
           return snapshot ? snapshot.toPNG().toString('base64') : null;
         },
       });

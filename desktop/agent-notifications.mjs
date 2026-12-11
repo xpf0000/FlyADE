@@ -18,7 +18,7 @@ function hookConfig(flag, path, events) {
   };
 }
 
-function claudeConfig(folder, events) {
+function claudeConfig(folder, events, { delivery } = {}) {
   const settings = join(folder, 'settings.json');
   const hook = (reason, matcher) => ({
     ...(matcher ? { matcher } : {}),
@@ -31,7 +31,18 @@ function claudeConfig(folder, events) {
     PreToolUse: [hook('input', 'AskUserQuestion')],
     Notification: [hook('input', 'elicitation_dialog|elicitation_url_dialog')],
   } });
-  return hookConfig('--settings', settings, events);
+  const config = hookConfig('--settings', settings, events);
+  if (delivery) {
+    const mcp = join(folder, 'delivery-mcp.json');
+    writeJSON(mcp, { mcpServers: { 'flyade-delivery': {
+      type: 'http',
+      url: '${FLYADE_DELIVERY_MCP_URL}',
+      headers: { Authorization: 'Bearer ${FLYADE_DELIVERY_MCP_TOKEN}' },
+    } } });
+    config.args.push('--mcp-config', mcp);
+    config.env.FLYADE_DELIVERY_MCP_CONFIG = mcp;
+  }
+  return config;
 }
 
 function copilotConfig(folder, events) {

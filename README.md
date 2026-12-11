@@ -50,6 +50,10 @@ After an agent works on a task, finding the files it produced or modified should
 
 Review the files changed during a session and open them directly in your system file manager.
 
+In **AI Memory → Agent setup → Deliverable reporting**, install the MCP tool and startup instructions for a selected CLI or for all detected CLIs. Setup supports Codex, Claude Code, Kimi Code, OpenCode, GitHub Copilot CLI, Antigravity CLI, ZCode, Muse Code, Pi, and Kiro CLI. Relaunch or resume the Agent in FlyADE to apply the setup.
+
+The instructions ask the Agent to call `flyade_report_deliverables` before its final answer, providing absolute paths to existing files and optional descriptions, then checking the tool receipt. The originating session shows the files even when they belong to another project or a folder outside FlyADE.
+
 ### Pick up where you left off
 
 Search native agent session history by project and title, filter conversations by agent, and resume a previous session using the agent's own session history.

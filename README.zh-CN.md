@@ -50,6 +50,10 @@ Agent 完成任务后，应该能够方便地找到它生成或修改的文件�
 
 查看某次会话中发生变更的文件，并直接在系统文件管理器中打开，快速定位 Agent 的工作产出。
 
+打开「AI 记忆 → Agent 配置 → 交付文件上报」，为选中的 CLI 安装前置提示词和 MCP 工具，也可以一次配置全部已安装的 CLI。配置支持 Codex、Claude Code、Kimi Code、OpenCode、GitHub Copilot CLI、Antigravity CLI、ZCode、Muse Code、Pi 和 Kiro CLI。配置完成后，从 FlyADE 重新启动或续接 Agent。
+
+前置提示词要求 Agent 在最终答复前调用 `flyade_report_deliverables`，提交已存在文件的绝对路径和可选说明，并核对上报回执。其他项目或 FlyADE 未添加的目录里的文件也会显示在发起任务的会话中。
+
 ### 继续之前的对话
 
 按项目查看 Agent 的原生会话历史，按标题搜索、按 Agent 筛选，并通过 Agent 自身的会话机制继续之前的对话。

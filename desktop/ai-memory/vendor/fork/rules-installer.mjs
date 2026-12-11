@@ -5,8 +5,6 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { openRegularFile } from './RegularFile.mjs';
 import { AtomicFile } from './AtomicFile.mjs';
 import { museConfigHome, piAgentHome } from '../../../agents.mjs';
-const START = '<!-- flyade-ai-memory:start -->';
-const END = '<!-- flyade-ai-memory:end -->';
 const CLIENTS = [
     'claudeCode',
     'codex',
@@ -37,14 +35,17 @@ export class MemoryRulesInstaller {
     home;
     env;
     flights = new Map();
-    constructor(home = homedir(), env = process.env){
+    constructor(home = homedir(), env = process.env, kind = 'ai-memory'){
         this.home = home;
         this.env = env;
+        this.kind = kind;
+        this.startMarker = '<!-- flyade-' + kind + ':start -->';
+        this.endMarker = '<!-- flyade-' + kind + ':end -->';
     }
     async destination(client, projectPath) {
         let directory;
         let filename = client === 'claudeCode' ? 'CLAUDE.md' : client === 'antigravity' ? 'GEMINI.md' : client === 'copilotCli' ? 'copilot-instructions.md' : 'AGENTS.md';
-        if (client === 'kiro' && projectPath === undefined) filename = 'flyade-memory.md';
+        if (client === 'kiro' && projectPath === undefined) filename = this.kind === 'ai-memory' ? 'flyade-memory.md' : 'flyade-' + this.kind + '.md';
         if (projectPath !== undefined) {
             if (typeof projectPath !== 'string' || !isAbsolute(projectPath) || projectPath.includes('\0') || !(await stat(projectPath)).isDirectory()) throw new Error('rules_invalid_project');
             directory = await realpath(projectPath);
@@ -65,10 +66,13 @@ export class MemoryRulesInstaller {
             })[client];
         }
         if (!isAbsolute(directory)) throw new Error('rules_invalid');
-        if (client === 'codex') {
+        const overrides = client === 'codex' ? ['AGENTS.override.md']
+            : client === 'pi' ? ['AGENTS.override.md', 'AGENTS.md', 'AGENTS.MD', 'CLAUDE.md', 'CLAUDE.MD'] : [];
+        for (const override of overrides) {
             try {
-                await access(join(directory, 'AGENTS.override.md'));
-                filename = 'AGENTS.override.md';
+                await access(join(directory, override));
+                filename = override;
+                break;
             } catch (error) {
                 if (error?.code !== 'ENOENT') throw error;
             }
@@ -83,7 +87,7 @@ export class MemoryRulesInstaller {
             try {
                 if ((await file.stat()).size > 1024 * 1024) return false;
                 const existing = await file.readFile('utf8');
-                const block = blockIn(existing, START, END);
+                const block = blockIn(existing, this.startMarker, this.endMarker);
                 return !!block && normalize(block.content) === normalize(rules);
             } finally {
                 await file.close();
@@ -95,7 +99,7 @@ export class MemoryRulesInstaller {
 
     async install(client, rules, projectPath) {
         if (!CLIENTS.includes(client) || typeof rules !== 'string' || !rules.trim() || Buffer.byteLength(rules) > 16 * 1024 ||
-            [START, END].some(marker => rules.includes(marker))) throw new Error('rules_invalid');
+            [this.startMarker, this.endMarker].some(marker => rules.includes(marker))) throw new Error('rules_invalid');
         const path = await this.destination(client, projectPath);
         const prior = this.flights.get(path);
         if (prior) {
@@ -127,10 +131,10 @@ export class MemoryRulesInstaller {
             const existing = new TextDecoder('utf-8', {
                 fatal: true, ignoreBOM: true,
             }).decode(buffer);
-            const owned = blockIn(existing, START, END);
+            const owned = blockIn(existing, this.startMarker, this.endMarker);
             if (owned && normalize(owned.content) === normalize(rules)) return { path, unchanged: true };
             const newline = existing.includes('\r\n') ? '\r\n' : '\n';
-            const block = `${START}\n${normalize(rules)}\n${END}`.replaceAll('\n', newline);
+            const block = `${this.startMarker}\n${normalize(rules)}\n${this.endMarker}`.replaceAll('\n', newline);
             content = owned ? existing.slice(0, owned.from) + block + existing.slice(owned.to)
                 : existing + (existing ? (existing.endsWith('\n') ? newline : newline + newline) : '') + block + newline;
             if (Buffer.byteLength(content) > maxBytes) throw new Error('rules_too_large');

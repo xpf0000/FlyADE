@@ -642,7 +642,28 @@ try {
   assert.deepEqual((await displayedBranches.allTextContents()).sort(), [originalBranch, isolated.worktree.branch].sort());
   await page.locator('.terminal-panes.split .xterm-screen > canvas:not([class])').nth(1).waitFor();
   const layoutSize = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getSize());
+  await mkdir(join(projectDir, 'main-project-folder'));
+  await mkdir(join(isolated.cwd, 'worktree-folder'));
+  await writeFile(join(projectDir, 'main-project-folder', 'main-project-only.txt'), 'Main project');
+  await writeFile(join(isolated.cwd, 'worktree-folder', 'worktree-only.txt'), 'Worktree');
   await page.getByRole('button', { name: '项目文件', exact: true }).click();
+  const splitProjectTree = page.getByRole('tree', { name: '项目文件树' });
+  const splitRow = (name, state = {}) => splitProjectTree.getByRole('treeitem', { name, exact: true, ...state });
+  await splitRow('worktree-folder').click();
+  await splitRow('worktree-only.txt').click({ modifiers: ['ControlOrMeta'] });
+  assert.equal(await splitRow('main-project-folder').count(), 0);
+  await shellTab(firstShell).click();
+  await splitRow('main-project-folder').click();
+  await splitRow('main-project-only.txt').click({ modifiers: ['ControlOrMeta'] });
+  assert.equal(await splitRow('worktree-folder').count(), 0);
+  await shellTab(secondShell).click();
+  await splitRow('worktree-folder', { expanded: true, selected: true }).waitFor();
+  await splitRow('worktree-only.txt', { selected: true }).waitFor();
+  assert.equal(await splitRow('main-project-folder').count(), 0);
+  await shellTab(firstShell).click();
+  await splitRow('main-project-folder', { expanded: true, selected: true }).waitFor();
+  await splitRow('main-project-only.txt', { selected: true }).waitFor();
+  await shellTab(secondShell).click();
   await page.locator('.top-actions').getByRole('button', { name: '关注' }).click();
   for (const width of [1320, 900]) {
     await app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 775), width);

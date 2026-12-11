@@ -366,6 +366,7 @@ summary.delivery-row { cursor: pointer; }
 summary.delivery-row::-webkit-details-marker { display: none; }
 .delivery-files details[open] > summary .delivery-chevron { transform: rotate(90deg); }
 .delivery-file { padding-inline-start: 25px; }
+.delivery-file-details { display: block; color: var(--muted); }
 :is(.agents-scroll, .launch-scroll, .context-scroll) > .scroll-area-viewport { height: auto; min-height: 0; }
 :is(.agents-scroll, .launch-scroll, .context-scroll) .scroll-area-content { padding-right: 10px; }
 .modal-form.scroll-form { display: flex; flex-direction: column; min-height: 0; }
