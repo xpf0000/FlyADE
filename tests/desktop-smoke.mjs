@@ -557,6 +557,20 @@ try {
     const ttyOutput = () => page.evaluate(async id =>
       (await window.flyade.attach(id)).chunks.map(chunk => chunk.data).join(''), id);
     const input = page.locator('.xterm-helper-textarea');
+    // Read a single Windows console key without sending a follow-up key to the PTY.
+    const readEscape = "Write-Output ('FLYADE_ESC_' + 'READY'); $key = $Host.UI.RawUI.ReadKey('NoEcho,IncludeKeyDown'); Write-Output ('FLYADE_ESC_' + $key.VirtualKeyCode)\r";
+    for (const fromEditor of [false, true]) {
+      const oldLength = (await ttyOutput()).length;
+      await page.evaluate(({ id, command }) => window.flyade.write(id, command), { id, command: readEscape });
+      const newOutput = async text => page.waitForFunction(async ({ id, oldLength, text }) =>
+        (await window.flyade.attach(id)).chunks.map(chunk => chunk.data).join('').slice(oldLength).includes(text),
+      { id, oldLength, text }, { timeout: 5000 });
+      await newOutput('FLYADE_ESC_READY');
+      if (fromEditor) await page.getByRole('button', { name: '输入框', exact: true }).click();
+      await (fromEditor ? editor : input).press('Escape');
+      await newOutput('FLYADE_ESC_27');
+      if (fromEditor) await page.getByRole('button', { name: '输入框', exact: true }).click();
+    }
     await input.focus();
     await page.keyboard.type("Write-Output ('FIRST_' + 'LINE')");
     await page.keyboard.press('Control+j');

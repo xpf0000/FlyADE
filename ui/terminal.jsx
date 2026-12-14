@@ -18,6 +18,8 @@ const platform = navigator.platform.startsWith('Win') ? 'win32' : undefined;
 const mac = navigator.platform.startsWith('Mac');
 // ConPTY's Win32 input sequence carries the virtual key, scan code and Ctrl modifier.
 const windowsCtrlJ = '\x1b[74;36;10;1;8;1_';
+// ConPTY can hold a bare ESC byte while waiting for the rest of a VT sequence.
+const escapeKey = platform === 'win32' ? '\x1b[27;1;27;1;0;1_' : '\x1b';
 // Windows Codex can treat Enter as part of a paste burst for 120 ms after input.
 const windowsCodexPasteDelay = 180;
 const installResults = {
@@ -169,7 +171,7 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
         && !domEvent.shiftKey && !domEvent.ctrlKey && !domEvent.altKey && !domEvent.metaKey;
     });
     const input = term.onData(data => {
-      if (attached) api.write(id, data, submitKey && data === '\r');
+      if (attached) api.write(id, data === '\x1b' ? escapeKey : data, submitKey && data === '\r');
       submitKey = false;
     });
     let lastSize;
@@ -371,7 +373,7 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
       element.current?.contains(event.target)) return;
     event.preventDefault();
     clearTimeout(submitTimer.current);
-    api.write(id, '\x1b');
+    api.write(id, escapeKey);
   }
 
   if (!opened) return null;

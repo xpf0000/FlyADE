@@ -20,6 +20,24 @@ test('macOS local terminals use login zsh even when FlyADE inherits Bash', { ski
   assert.equal(inherited.SHELL, '/bin/bash');
 });
 
+test('PTY exit without a code or signal records an unknown exit code as null', async () => {
+  let onExit;
+  const terminal = {
+    pid: 42,
+    _agent: { inSocket: { destroy() {} } },
+    onData() {},
+    onExit(callback) { onExit = callback; },
+  };
+  const service = new Terminals({ spawnPty: () => terminal });
+  service.start({ id: 'unknown-exit', projectId: 'p', agent: 'shell' });
+  const exited = once(service, 'end');
+  onExit({ exitCode: undefined, signal: undefined });
+  const [event] = await exited;
+
+  assert.equal(event.exitCode, null);
+  assert.equal(service.snapshot('unknown-exit').exitCode, null);
+});
+
 test('PTY supports input, resize, Unicode, replay and exit', { timeout: 7000 }, async () => {
   const service = new Terminals();
   if (windows) {

@@ -9,11 +9,17 @@ const windows = process.platform === 'win32';
 export class Terminals extends EventEmitter {
   #items = new Map();
   #shellCount = 0;
+  #spawnPty;
+
+  constructor({ spawnPty = spawn } = {}) {
+    super();
+    this.#spawnPty = spawnPty;
+  }
 
   start({ id, projectId, agent, title, file, args, cwd, env, legacyBell }) {
     const existing = this.#items.get(id);
     if (existing?.process) return this.meta(existing);
-    const terminal = spawn(file, args, {
+    const terminal = this.#spawnPty(file, args, {
       name: 'xterm-256color', cwd, env, cols: 98, rows: 28,
       // The bundled ConPTY closes the console directly without a separate AttachConsole process.
       ...(windows ? { useConptyDll: true } : { encoding: 'utf8' }),
@@ -49,7 +55,7 @@ export class Terminals extends EventEmitter {
       entry.process = null;
       entry.userStopped = entry.stopping;
       entry.stopping = false;
-      entry.exitCode = signal ? 128 + signal : exitCode;
+      entry.exitCode = signal ? 128 + signal : (exitCode ?? null);
       const previous = [...this.#items.values()].filter(item => !item.process && item !== entry);
       for (const item of previous.slice(0, 1 - MAX_RETAINED)) this.#items.delete(item.id);
       this.emit('end', this.meta(entry));
