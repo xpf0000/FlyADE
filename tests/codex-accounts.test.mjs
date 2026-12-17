@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream';
+import { text } from 'node:stream/consumers';
 import { usageSummary } from '../desktop/codex-usage.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -58,9 +60,11 @@ test('Codex login uses the selected workspace and asks before switching', async 
   const route = await startRoute(rows,null,(from,to) => from.id === 'a' && to.id === 'b',
     async (url, options) => {
       assert.equal(url,codexBase + '/responses');
-      seen.push(options.headers['ChatGPT-Account-Id']);
-      assert.equal(options.headers.Authorization,'Bearer ' + seen.at(-1));
-      return seen.length === 1 ? Response.json({error:{code:'usage_limit_reached'}},{status:429}) : new Response('ok');
+      seen.push(options.headers['chatgpt-account-id']);
+      assert.equal(options.headers.authorization,'Bearer ' + seen.at(-1));
+      assert.equal(Buffer.isBuffer(options.body) ? options.body.toString() : await text(options.body),'{}');
+      return {status:seen.length === 1 ? 429 : 200,headers:{'content-type':'application/json'},
+        body:Readable.from([Buffer.from(seen.length === 1 ? '{"error":{"code":"usage_limit_reached"}}' : 'ok')])};
     },async id => ({token:id,workspace:id}));
   t.after(() => route.dispose());
   const result = await fetch(route.base + '/responses',{method:'POST',body:'{}'});
@@ -72,9 +76,8 @@ test('API keys use the desktop transport and expose only safe network diagnostic
   const url = 'https://example.invalid/private/v1';
   const route = await startRoute([{id:'api',url}], () => 'mock-key', null, async (endpoint, init) => {
     assert.equal(endpoint, url + '/responses');
-    assert.equal(init.headers.Authorization, 'Bearer mock-key');
-    assert.equal(init.redirect, 'error');
-    if (init.body.toString() === '{}') return new Response('streamed');
+    assert.equal(init.headers.authorization, 'Bearer mock-key');
+    if (await text(init.body) === '{}') return {status:200,headers:{},body:Readable.from(['streamed'])};
     throw Error('net::ERR_PROXY_CONNECTION_FAILED ' + endpoint + ' mock-key');
   });
   t.after(() => route.dispose());

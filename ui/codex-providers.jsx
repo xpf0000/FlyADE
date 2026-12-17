@@ -40,7 +40,7 @@ function ProviderChoice({ mode, cwd, rows, from, answer }) {
               <span>{native ? tr('沿用会话对应的 CLI 配置', 'Use the session’s CLI configuration') :
                 row.url + ' · ' + (row.codex ? tr('套餐或点数', 'Plan or credits') : tr('可能产生 API 费用', 'API charges may apply'))}</span>
             </span>
-            {resume && index === 0 && <small>{tr('默认', 'Default')}</small>}
+            {rows.length > 1 && index === 0 && <small>{tr('默认', 'Default')}</small>}
           </label>;
         })}
       </div>

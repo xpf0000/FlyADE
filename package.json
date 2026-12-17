@@ -1,6 +1,6 @@
 {
   "name": "flyade",
-  "version": "0.3.20",
+  "version": "0.3.21",
   "private": true,
   "description": "FlyADE local AI agent workspace",
   "author": "FlyADE",
@@ -46,6 +46,7 @@
     "dompurify": "3.4.17",
     "electron-updater": "6.8.11",
     "eventsource-parser": "3.1.1",
+    "https-proxy-agent": "7.0.6",
     "jose": "6.2.18",
     "jsonc-parser": "3.3.1",
     "lucide-react": "1.82.0",
@@ -63,6 +64,7 @@
     "react-dom": "19.3.1",
     "semver": "7.8.6",
     "shiki": "3.23.0",
+    "socks-proxy-agent": "8.0.5",
     "three": "0.187.0"
   },
   "devDependencies": {

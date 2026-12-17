@@ -1,9 +1,10 @@
+import { providerTransport } from './provider-transport.mjs';
 import { isolatedCodex } from './codex-accounts.mjs';
 import * as TOML from '@ltd/j-toml';
 import { codexHome } from './agents.mjs';
 import { codexUsage } from './codex-usage.mjs';
 import { providerStore, startRoute } from './codex-routing.mjs';
-import { safeStorage, app, autoUpdater, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen, shell, Tray } from 'electron';
+import { session as electronSession, safeStorage, app, autoUpdater, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, realpath } from 'node:fs';
 import { readFile, rm, stat } from 'node:fs/promises';
@@ -54,6 +55,7 @@ async function boot() {
   const dataPath = app.getPath('userData');
   let codexLogin;
   // Electron follows the OS proxy settings for both API keys and Codex accounts.
+  const routeRequest = providerTransport(url => electronSession.defaultSession.resolveProxy(url));
   const providerRequest = (url, options) => net.fetch(url, { ...options, credentials: 'omit' });
   const providers = providerStore(join(dataPath, 'codex-providers.json'), safeStorage);
   const runAccount = async options => isolatedCodex(await getEnvironment(), options);
@@ -566,19 +568,20 @@ async function boot() {
         const { enabled, rows } = providers.list();
         const provider = nativeId && await codexThreadProvider(env, nativeId);
         let index = 0;
-        if (enabled && nativeId && rows.length > 1) {
-          index = await chooseProvider('resume', cwd, rows);
-          if (index < 0) throw Error('已取消续接');
+        if (enabled && rows.length > 1) {
+          index = await chooseProvider(nativeId ? 'resume' : 'start', cwd, rows);
+          if (index < 0) throw Error(nativeId ? '已取消续接' : '已取消启动');
         }
         if (enabled && rows[index].id !== 'native') {
           const approve = async (from, to) =>
-            await chooseProvider(from ? 'switch' : 'start', cwd, [to], from?.name) === 0;
-          if (!nativeId && !await approve(null, rows[index])) throw Error('已取消启动');
-          options.route = await startRoute(rows.slice(index), providers.keyFor, approve, providerRequest, accountFor, provider || 'openai');
+            await chooseProvider('switch', cwd, [to], from.name) === 0;
+          options.route = await startRoute(rows.slice(index), providers.keyFor, approve, routeRequest, accountFor, provider || 'openai');
           spec.args.unshift(...options.route.args);
           Object.assign(spec.env, options.route.env);
         } else if (provider) {
-          spec.args.unshift('-c', 'model_provider=' + JSON.stringify(provider));
+          const value = /^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(provider) && !['true','false','inf','nan'].includes(provider)
+            ? provider : JSON.stringify(provider);
+          spec.args.unshift('-c', 'model_provider=' + value);
         }
       }
       draft = viaScript && !nativeId ? initialPrompt : spec.input;

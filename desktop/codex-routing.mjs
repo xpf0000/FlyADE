@@ -3,9 +3,10 @@ import { createParser } from 'eventsource-parser';
 import { createServer } from 'node:http';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
-import { zstdDecompress } from 'node:zlib';
+import { brotliDecompress, gunzip, inflate, zstdDecompress } from 'node:zlib';
 import { promisify } from 'node:util';
-import { Readable } from 'node:stream';
+import { endToEnd, providerTransport } from './provider-transport.mjs';
+import { Transform } from 'node:stream';
 
 import { codexBase } from './codex-accounts.mjs';
 
@@ -184,36 +185,86 @@ export function providerStore(path, storage) {
   return { list, save, keyFor, addChatGPT, codexAccount, testApi };
 }
 
+const maxReplay = 32 * 1024 * 1024;
+
+async function inspectJson(bytes, encoding, maxOutputLength) {
+  if (!encoding || encoding === 'identity') return JSON.parse(bytes);
+  const decode = {__proto__:null,zstd:zstdDecompress, gzip:gunzip, br:brotliDecompress, deflate:inflate}[encoding];
+  if (typeof decode !== 'function') return;
+  return JSON.parse(await promisify(decode)(bytes, {maxOutputLength}));
+}
+
+async function portable(bytes, encoding) {
+  try {
+    const data = await inspectJson(bytes, encoding, maxReplay);
+    if (!data || typeof data !== 'object') return false;
+    return !/"(?:previous_response_id|encrypted_content|file_id|item_reference|conversation|container_id)"\s*[:,}]/.test(JSON.stringify(data));
+  } catch { return false; }
+}
+
+// Cache only a bounded copy for optional replay. Forward the original bytes.
+function capture(req) {
+  let size = 0;
+  let chunks = [];
+  const stream = req.pipe(new Transform({
+    transform(chunk, encoding, done) {
+      size += chunk.length;
+      if (size > maxReplay) chunks = null;
+      chunks?.push(chunk);
+      done(null, chunk);
+    },
+  }));
+  return {stream, bytes: () => stream.readableEnded && chunks ? Buffer.concat(chunks) : null,
+    discard() { chunks = null; }};
+}
+
+function tunnel(socket, head, upstream) {
+  const peer = upstream.socket;
+  const stop = () => { socket.destroy(); peer.destroy(); };
+  for (const side of [socket,peer]) {
+    side.once('error',stop);
+    side.once('close',stop);
+  }
+  if (socket.destroyed) return stop();
+  const lines = ['HTTP/1.1 101 Switching Protocols'];
+  for (const [key,value] of Object.entries(endToEnd(upstream.headers,true))) {
+    for (const item of [value].flat()) lines.push(key + ': ' + item);
+  }
+  socket.write(lines.join('\r\n') + '\r\n\r\n','latin1');
+  if (upstream.head.length) socket.write(upstream.head);
+  if (head.length) peer.write(head);
+  socket.pipe(peer).pipe(socket);
+}
+
 // Each CLI gets a short-lived credential and its own ordered snapshot.
-export async function startRoute(rows, keyFor, approve, request = fetch, accountFor, provider = 'openai') {
+export async function startRoute(rows, keyFor, approve, request = providerTransport(), accountFor, provider = 'openai') {
   if (!/^[a-zA-Z0-9_-]+$/.test(provider)) throw Error('无法识别原会话供应商标识。');
   const token = randomUUID();
+  const prefix = '/' + token + '/v1/';
   let current = 0;
   let pending;
-  const server = createServer(async (req, res) => {
-    if (req.headers.upgrade) { res.writeHead(426); return res.end(); }
+  async function forward(req, res, head) {
+    const upgrade = head !== undefined;
     const controller = new AbortController();
-    res.on('close', () => controller.abort());
+    res.once('close', () => controller.abort());
     const fail = (status, message) => {
-      if (res.headersSent) return res.destroy();
+      if (res.headersSent || res.destroyed) return res.destroy();
+      if (upgrade) return res.end('HTTP/1.1 ' + status + ' Error\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: { message } }));
     };
     try {
-      if (!req.url.startsWith('/' + token + '/')) return fail(401, 'Unauthorized');
-      if (req.method !== 'POST' || req.url !== '/' + token + '/v1/responses') return fail(404, 'Only Responses is supported');
-      const encoding = req.headers['content-encoding'] || 'identity';
-      if (!['identity', 'zstd'].includes(encoding)) return fail(415, 'Unsupported encoding');
-      const parts = [];
-      let length = 0;
-      for await (const chunk of req) {
-        length += chunk.length;
-        if (length > 32 * 1024 * 1024) return fail(413, 'Request too large');
-        parts.push(chunk);
-      }
-      const bytes = Buffer.concat(parts);
-      const body = encoding === 'zstd' ? await promisify(zstdDecompress)(bytes, { maxOutputLength: 32 * 1024 * 1024 }) : bytes;
-      const portable = !/"(?:previous_response_id|encrypted_content|file_id|item_reference|conversation|container_id)"\s*[:,}]/.test(body.toString());
+      if (!req.url.startsWith(prefix) || req.headers.origin) return fail(401, 'Unauthorized');
+      const suffix = req.url.slice(prefix.length);
+      const path = suffix.split('?')[0];
+      if (upgrade ? req.method !== 'GET' || path !== 'responses' || req.headers.upgrade?.toLowerCase() !== 'websocket'
+        : !(req.method === 'GET' && path === 'models' ||
+          req.method === 'POST' && ['responses','responses/compact'].includes(path))) return fail(404, 'Unsupported operation');
+      const headers = endToEnd(req.headers,upgrade);
+      if (req.method === 'POST' && req.headers['content-length']) headers['content-length'] = req.headers['content-length'];
+      const canSwitch = !upgrade && path === 'responses' && rows[current+1] && rows[current+1].id !== 'native';
+      const copy = canSwitch ? capture(req) : null;
+      let body = req.method === 'POST' ? copy?.stream || req : undefined;
       for (;;) {
         const index = current;
         const row = rows[index];
@@ -222,51 +273,82 @@ export async function startRoute(rows, keyFor, approve, request = fetch, account
         const access = account ? account.token : await Promise.resolve(keyFor(row.id)).catch(() => null);
         if (!access) return fail(400, row.codex ? 'FlyADE: 请重新授权 ChatGPT。' : 'FlyADE: 请检查 API 凭据。');
         const endpoint = row.codex ? codexBase : row.url;
-        const upstream = await request(endpoint + '/responses', {
-          method: 'POST', redirect: 'error', signal: controller.signal,
-          body: row.codex ? JSON.stringify({ ...JSON.parse(body), stream: true, store: false }) : body,
-          headers: { 'Content-Type': 'application/json', Accept: req.headers.accept || 'text/event-stream',
-            ...(account && { 'ChatGPT-Account-Id': account.workspace, 'OpenAI-Beta':'responses=experimental', originator:'FlyADE' }),
-            Authorization: 'Bearer ' + access },
+        const upstream = await request(endpoint + '/' + suffix, {
+          method:req.method, body, upgrade, signal:controller.signal,
+          headers:{...headers, ...(account && {'chatgpt-account-id':account.workspace}), authorization:'Bearer ' + access},
         }).catch(error => {
-          // Raw fetch errors may contain credentials or private URL paths.
-          const code = error.message?.match(/net::(ERR_[A-Z0-9_]+)/)?.[1] || error.cause?.code;
+          const code = error.message?.match(/net::(ERR_[A-Z0-9_]+)/)?.[1] || error.cause?.code || error.code;
           const detail = /^(ERR_|UND_ERR_|E)[A-Z0-9_]{1,60}$/.test(code) ? ' (' + code + ')' : '';
           fail(400, 'FlyADE: 无法连接 ' + new URL(endpoint).host + detail + '，请检查系统代理、网络和 API 地址。');
           return null;
         });
         if (!upstream) return;
-        if (upstream.status === 401) {
-          await upstream.body?.cancel();
+        const {status,body:stream} = upstream;
+        if (upstream.socket) return tunnel(res,head,upstream);
+        if (status >= 300 && status < 400 && status !== 304) {
+          stream.destroy();
+          return fail(502,'FlyADE: 不允许重定向，请检查供应商地址。');
+        }
+        // A 401 would make Codex refresh its own, unrelated login.
+        if (status === 401) {
+          stream.destroy();
           return fail(400, row.codex ? 'FlyADE: 请重新授权 ChatGPT。' : 'FlyADE: API Key 验证失败，请检查供应商配置。');
         }
-        const nextIndex = index + 1;
-        const next = rows[nextIndex];
-        const type = upstream.headers.get('content-type') || 'application/octet-stream';
-        if (portable && next && next.id !== 'native' && [402, 429].includes(upstream.status) && type.includes('application/json')) {
-          const bytes = Buffer.from(await upstream.arrayBuffer());
+        if (upgrade) {
+          stream.destroy();
+          return fail(status < 300 || [400,404,405,426,501].includes(status) ? 426 : status, '');
+        }
+        const responseHeaders = endToEnd(upstream.headers);
+        const next = rows[index + 1];
+        if (copy && next && next.id !== 'native' && [402,429].includes(status) &&
+            responseHeaders['content-type']?.includes('application/json')) {
+          const parts = [];
+          let size = 0;
+          for await (const chunk of stream) {
+            size += chunk.length;
+            parts.push(chunk);
+            if (size > 1024 * 1024) {
+              res.writeHead(status,responseHeaders);
+              res.write(Buffer.concat(parts));
+              return await pipeline(stream,res);
+            }
+          }
+          const bytes = Buffer.concat(parts);
           let error;
-          try { error = JSON.parse(bytes).error; } catch {}
-          if (['insufficient_quota', 'usage_limit_reached', 'billing_hard_limit_reached'].includes(error?.code ?? error?.type)) {
+          try { error = (await inspectJson(bytes,responseHeaders['content-encoding'],1024 * 1024))?.error; } catch {}
+          const replay = copy.bytes();
+          if (replay && ['insufficient_quota','usage_limit_reached','billing_hard_limit_reached'].includes(error?.code ?? error?.type)
+              && await portable(replay,headers['content-encoding'])) {
+            if (controller.signal.aborted) return;
             if (current === index) {
-              pending ??= Promise.resolve(approve(row, next)).then(ok => {
-                if (ok) current = nextIndex;
+              pending ??= Promise.resolve(approve(row,next)).then(ok => {
+                if (ok) current = index + 1;
               }).finally(() => { pending = null; });
               await pending;
             }
             if (controller.signal.aborted) return;
-            if (current !== index) continue;
-            return fail(400, 'FlyADE: 已取消切换，当前 API 额度不足。');
+            if (current === index) return fail(400,'FlyADE: 已取消切换，当前供应商额度不足。');
+            delete headers['x-codex-turn-state'];
+            body = replay;
+            continue;
           }
-          res.writeHead(upstream.status, { 'Content-Type': type });
+          res.writeHead(status,responseHeaders);
           return res.end(bytes);
         }
-        const retry = upstream.headers.get('retry-after');
-        res.writeHead(upstream.status, { 'Content-Type': type, ...(retry ? { 'Retry-After': retry } : {}) });
-        if (!upstream.body) return res.end();
-        return await pipeline(Readable.fromWeb(upstream.body), res);
+        copy?.discard();
+        res.writeHead(status,responseHeaders);
+        res.flushHeaders();
+        return await pipeline(stream,res);
       }
     } catch { fail(400, 'FlyADE: API 请求失败，请检查地址、凭据或网络。'); }
+  }
+  const server = createServer(forward);
+  const sockets = new Set();
+  server.on('upgrade',(req,socket,head) => {
+    sockets.add(socket);
+    socket.once('close',() => sockets.delete(socket));
+    socket.once('error',() => socket.destroy());
+    forward(req,socket,head);
   });
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port + '/' + token + '/v1';
@@ -275,9 +357,9 @@ export async function startRoute(rows, keyFor, approve, request = fetch, account
   if (provider === 'openai') args.push('-c', 'openai_base_url=' + base);
   else {
     const prefix = 'model_providers.' + provider + '.';
-    for (const field of ['name=FlyADE', 'wire_api=responses', 'base_url=' + base, 'supports_websockets=false'])
+    for (const field of ['name=FlyADE', 'wire_api=responses', 'base_url=' + base, 'supports_websockets=true'])
       args.push('-c', prefix + field);
   }
   return { base, args, env: {},
-    dispose() { server.close(); server.closeAllConnections(); } };
+    dispose() { server.close(); server.closeAllConnections(); for (const socket of sockets) socket.destroy(); } };
 }
