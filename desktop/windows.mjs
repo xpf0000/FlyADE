@@ -93,6 +93,7 @@ export function windowsScriptCommand(file, args, env) {
     if (args[index - 1] === '--cd' && arg === env.FLYADE_WORKTREE_CWD && !/["\r\n]/.test(arg)) {
       return '"%FLYADE_WORKTREE_CWD%"';
     }
+    if (args[index - 1] === '-c' && /^openai_base_url=http:\/\/127\.0\.0\.1:\d{1,5}\/[a-f0-9-]{36}\/v1$/.test(arg)) return arg;
     if (args[0] === 'attach') {
       if (index === 1 && /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(arg)) return arg;
       if (args[index - 1] === '--dir' && arg === env.FLYADE_OPENCODE_CWD && !/["\r\n]/.test(arg)) return '"%FLYADE_OPENCODE_CWD%"';

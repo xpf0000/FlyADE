@@ -64,6 +64,38 @@ try {
       return setContextMenu.call(this, menu);
     };
   });
+  await page.locator('.top-actions').getByRole('button', { name: '供应商路由' }).click();
+  const routes = page.locator('.codex-providers');
+  await routes.getByRole('button',{name:'登录 ChatGPT',exact:true}).waitFor();
+  assert.equal(await routes.getByText('登录 ChatGPT API').count(), 0);
+  await routes.getByRole('button', { name: '添加 API', exact: true }).click();
+  assert.equal(await routes.getByLabel('Base URL').inputValue(), 'https://api.openai.com/v1');
+  await routes.locator('[name=name]').fill('Test API');
+  await routes.locator('[name=key]').fill('fixture-key');
+  await routes.getByText('加入列表').click();
+  await routes.getByLabel('上移').last().click();
+  await routes.getByText('应用到 Codex').click();
+  await routes.getByText(/已应用/).waitFor({ timeout: 5000 });
+  const saved = await page.evaluate(() => window.flyade.providers.get());
+  assert.equal(saved.rows[0].name, 'Test API');
+  assert.equal(saved.rows[0].url, 'https://api.openai.com/v1');
+  assert.ok(!JSON.stringify(saved).includes('fixture-key'));
+  assert.ok(!(await readFile(join(profile, 'codex-providers.json'), 'utf8')).includes('fixture-key'));
+  await app.evaluate(({ BrowserWindow }, rows) => {
+    BrowserWindow.getAllWindows()[0].webContents.send('providers:prompt', {
+      id: 'fixture', mode: 'resume', cwd: 'Example', rows,
+    });
+  }, saved.rows);
+  const chooser = page.getByRole('dialog', { name: '选择本次续接的供应商' });
+  assert.equal(await chooser.getByRole('radio').first().isChecked(), true);
+  await chooser.getByText('Codex 原配置', { exact: true }).click();
+  assert.equal(await chooser.getByRole('radio').last().isChecked(), true);
+  await page.keyboard.press('Escape');
+  await chooser.waitFor({ state: 'detached' });
+  await routes.getByText('恢复原配置').click();
+  await routes.getByText(/已恢复/).waitFor();
+  assert.equal((await page.evaluate(() => window.flyade.providers.get())).enabled, false);
+  await routes.getByRole('button', { name: '关闭', exact: true }).click();
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByLabel('界面语言').selectOption('en');
   let dialog = page.getByRole('dialog', { name: 'Settings' });
@@ -188,6 +220,10 @@ try {
     Array.from(actions.children).every(button => button.getBoundingClientRect().right <= innerWidth)));
   await page.setViewportSize({ width: 760, height: 680 });
   await page.locator('.top-actions').getByRole('button', { name: 'Show context' }).waitFor();
+  await page.getByRole('button', { name: 'Provider routing' }).click();
+  await routes.getByText('Test API').waitFor();
+  assert.ok(await routes.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.keyboard.press('Escape');
   assert.equal(await page.locator('.top-actions button > span:visible').count(), 0);
   assert.ok(await page.locator('.top-actions').evaluate(actions =>
     Array.from(actions.children).every(button => button.getBoundingClientRect().right <= innerWidth)));

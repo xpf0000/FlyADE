@@ -1,0 +1,57 @@
+.modal.codex-providers { width: min(712px, calc(100% - 36px)); }
+.codex-providers fieldset { border: 0; min-width: 0; padding: 0; margin: 18px 0 0; }
+.provider-overview, .provider-heading, .provider-row, .provider-grip, .provider-name > div, .provider-footer { display: flex; align-items: center; gap: 8px; }
+.provider-overview { padding: 13px 15px; border-radius: 10px; background: var(--rail); }
+.provider-overview strong { font-size: 15px; }
+.provider-overview span { font-size: 12px; color: var(--muted); }
+.provider-overview span:first-of-type { flex: none; border-radius: 12px; padding: 3px 8px; background: var(--surface); }
+.provider-overview span.enabled { color: var(--green); font-weight: 650; }
+.provider-overview span:last-child { margin-left: auto; }
+.provider-heading { flex-wrap: wrap; margin: 19px 0 9px; justify-content: space-between; }
+.provider-heading h3 { font-size: 14px; }
+.provider-heading button, .provider-row .button { font-size: 12px; padding: 5px 9px; min-height: 30px; }
+.provider-list { max-height: clamp(142px, 100vh - 408px, 350px); overflow: auto; border: 1px solid var(--line-strong); border-radius: 10px; }
+.provider-row { padding: 13px 10px; gap: 3px; }
+.provider-row + .provider-row { border-top: 1px solid var(--line); }
+.provider-row.drop { box-shadow: inset 0 2px var(--accent); background: var(--accent-pale); }
+.provider-grip { font-size: 12px; color: var(--muted); cursor: grab; gap: 4px; min-width: 36px; font-variant-numeric: tabular-nums; }
+.provider-icon { background: var(--rail); border-radius: 9px; display: grid; place-items: center; width: 34px; height: 34px; flex: none; }
+.provider-row:first-child .provider-icon, .provider-name small { background: var(--accent-pale); color: var(--accent); }
+.provider-name { flex: 1; min-width: 0; margin: 0 8px; }
+.provider-name small { flex: none; font-size: 11px; padding: 1px 6px; border-radius: 5px; }
+.provider-name p, .provider-tip, .provider-footer span { font-size: 12px; color: var(--muted); line-height: 1.55; }
+.provider-name p { margin-top: 4px; }
+.provider-spacer { width: 31px; }
+.provider-tip { display: flex; gap: 7px; margin-top: 10px; }
+.provider-tip svg { flex: none; color: var(--green); }
+.provider-footer { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.provider-footer span { text-align: right; }
+.provider-footer > :first-child { margin-right: auto; }
+.codex-providers .form-error { margin-top: 10px; }
+.codex-providers .modal-form { margin-top: 20px; gap: 15px; }
+.codex-providers .modal-form .provider-tip { margin-top: 0; }
+@media (max-width: 600px) {
+  .provider-icon, .provider-spacer { display: none; }
+  .provider-footer { flex-wrap: wrap; }
+  .provider-footer span { order: 1; width: 100%; }
+}
+.provider-heading h3 { margin-right: auto; }
+.provider-usage { display: flex; gap: 4px; margin-top: 6px; }
+.provider-usage button { color: var(--accent); padding: 4px 6px; min-height: 26px; font-size: 12px; }
+.provider-limits { padding: 12px; border: 1px solid var(--line); border-radius: 9px; font-size: 12px; overflow-wrap: anywhere; }
+.provider-limits > div { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.provider-limits progress { flex: 1; min-width: 24px; accent-color: var(--green); }
+.provider-limits p { color: var(--muted); margin-top: 8px; }
+.codex-login { margin: 15px 0 0; background: var(--canvas); border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.codex-login h3 { font-size: 15px; }
+.codex-login p { font-size: 13px; line-height: 1.6; margin: 10px 0; }
+
+.modal.provider-choice { width: min(560px, calc(100% - 36px)); overflow-wrap: anywhere; }
+.provider-choice .provider-list { max-height: 40vh; }
+.provider-choice .provider-row { display: flex; flex-direction: row; cursor: pointer; gap: 10px; padding: 14px; }
+.provider-choice .provider-row:hover { background: var(--rail); }
+.provider-choice .provider-row:has(:checked) { background: var(--accent-pale); }
+.provider-choice .provider-row input { width: 16px; height: 16px; flex: none; accent-color: var(--accent); }
+.provider-choice .provider-name { margin: 0; }
+.provider-choice .provider-name span { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
+.provider-choice small { color: var(--accent); flex: none; }

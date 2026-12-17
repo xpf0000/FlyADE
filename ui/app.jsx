@@ -4,11 +4,12 @@ import { createRoot } from 'react-dom/client';
 import {
   ArrowRight, ArrowUpRight, Bell, BookOpen, Braces, Camera, ChevronRight, CircleAlert, CircleDot,
   Clock3, Code2, Command, Download, Folder, FolderOpen, FolderPlus, GitBranch, History, Monitor, MoreHorizontal, PanelRight,
-  Pin, Plus, Power, RefreshCw, Settings2, Sparkles, Terminal, Volume2, VolumeX, X, Zap,
+  Pin, Plus, Power, RefreshCw, Route, Settings2, Sparkles, Terminal, Volume2, VolumeX, X, Zap,
 } from 'lucide-react';
 import { ImportDialog, InstallEnvironmentDialog, LaunchDialog, Modal, NoteDialog, PreviewDialog, ProjectDialog, SessionFilesDialog, SimpleDialog, WorktreeOption } from './dialogs.jsx';
 import { HistoryDialog } from './history.jsx';
 import { FilesWorkbench } from './files.jsx';
+import { CodexProviders, ProviderPrompts } from './codex-providers.jsx';
 import { Settings } from './settings.jsx';
 import ScrollArea from './scroll-area.jsx';
 import { ToastProvider, useToast } from './toast.jsx';
@@ -771,6 +772,8 @@ function App({ initialSettings }) {
         <ToolbarButton icon={BookOpen} label={t('AI 记忆')} onClick={() => setModal({ kind: 'memory-center' })} />
         {canQuickSetup && <ToolbarButton icon={Zap} label={t('一键启用 AI 记忆')} className="memory-quick-setup" disabled={mcpBusy}
           title={t('启动 MCP 并为已检测到的 Agent 配置记忆工具和规则')} onClick={() => changeMemoryService(true)} />}
+        <ToolbarButton icon={Route} label={localeTag().startsWith('zh') ? '供应商路由' : 'Provider routing'}
+          onClick={() => setModal({ kind: 'providers' })} />
         <ToolbarButton icon={Settings2} label={t('设置')} onClick={() => setModal({ kind: 'settings' })} />
         <ToolbarButton icon={Bell} label={t("关注")} onClick={() => { setMode('queue'); showPanel(true); }}>
           {attention.length > 0 && <b>{attention.length}</b>}
@@ -833,6 +836,8 @@ function App({ initialSettings }) {
       </span>
       <span className="footer-right">{running.length > 0 && <span><CircleDot size={13} /> {running.length} {t("个终端运行中")}</span>}<span><Command size={12} /> {t("O 添加项目")}</span></span>
     </footer>
+    <ProviderPrompts />
+    {currentModal === 'providers' && <CodexProviders close={closeModal} />}
     {currentModal === 'settings' && <Settings settings={settings} save={saveSettings} close={closeModal}
       openFolder={api.openCaptureFolder} clearFolder={api.clearCaptureFolder} suspendShortcut={api.suspendCaptureShortcut} />}
     {currentModal === 'memory-center' && <Suspense fallback={<Modal title={t('AI 记忆')} close={closeModal}><p>{t('正在读取…')}</p></Modal>}>

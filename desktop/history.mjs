@@ -248,6 +248,18 @@ async function mapFiles(files, parse) {
   return output.filter(Boolean);
 }
 
+export async function codexThreadProvider(env, id) {
+  const home = codexHome(env);
+  // The index can differ from the original rollout after a CLI migration.
+  const [row] = await readDatabase(join(home, 'state_5.sqlite'), db =>
+    db.prepare('SELECT model_provider FROM threads WHERE id = ?').all(id));
+  if (row?.model_provider) return row.model_provider;
+  const file = (await codexRollouts(home)).find(path => path.replace(/\.zst$/, '').endsWith('-' + id + '.jsonl'));
+  const opening = file && await readRollout(file);
+  const meta = opening && codexSessionMeta(opening.raw);
+  return meta?.id === id ? meta.model_provider : undefined;
+}
+
 async function codexIndexedRollouts(home, scope) {
   const sessions = await realpath(join(home, 'sessions')).catch(() => null);
   if (!sessions) return [];

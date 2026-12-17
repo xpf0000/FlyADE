@@ -1,4 +1,7 @@
-import { app, autoUpdater, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen, shell, Tray } from 'electron';
+import { isolatedCodex } from './codex-accounts.mjs';
+import { codexUsage } from './codex-usage.mjs';
+import { providerStore, startRoute } from './codex-routing.mjs';
+import { safeStorage, app, autoUpdater, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, realpath } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
@@ -16,7 +19,7 @@ import { resolveAgentFile } from './agent-files.mjs';
 import { createAgentDeliveryMcp, createAgentDeliveryTracker } from './agent-deliveries.mjs';
 import { createDeliverySetup, deliveryRules, localDeliveryBridge } from './delivery-setup.mjs';
 import { prepareOpenCodeSession } from './opencode-notifications.mjs';
-import { findNativeSessionId, listNativeHistory } from './history.mjs';
+import { codexThreadProvider, findNativeSessionId, listNativeHistory } from './history.mjs';
 import { createProjectFiles } from './project-files.mjs';
 import { projectGitStatus, runProjectGitAction } from './project-git.mjs';
 import { createProjectWorktree, listProjectBranches, listProjectWorktrees, readGitHead } from './project-worktrees.mjs';
@@ -47,6 +50,12 @@ if (!app.requestSingleInstanceLock()) {
 
 async function boot() {
   const dataPath = app.getPath('userData');
+  let codexLogin;
+  // Electron follows the OS proxy settings for both API keys and Codex accounts.
+  const providerRequest = (url, options) => net.fetch(url, { ...options, credentials: 'omit' });
+  const providers = providerStore(join(dataPath, 'codex-providers.json'), safeStorage);
+  const runAccount = async options => isolatedCodex(await getEnvironment(), options);
+  const accountFor = id => providers.codexAccount(id, runAccount);
   const agentBin = join(dataPath, 'agent-bin');
   const minimum = { minWidth: 760, minHeight: 600 };
   const windowStateLoading = loadWindowState(join(dataPath, 'window-state.json'), screen, minimum);
@@ -133,6 +142,25 @@ async function boot() {
   const send = (channel, value) => {
     if (window && !window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(channel, value);
   };
+  const providerPrompts = new Map();
+  function chooseProvider(mode, cwd, rows, from) {
+    const sender = window?.webContents;
+    if (!sender || sender.isDestroyed()) return Promise.resolve(-1);
+    const id = randomUUID();
+    return new Promise(resolve => {
+      const cancel = () => finish(-1);
+      function finish(index) {
+        providerPrompts.delete(id);
+        sender.off('destroyed', cancel);
+        sender.off('did-start-loading', cancel);
+        resolve(Number.isInteger(index) && rows[index] ? index : -1);
+      }
+      providerPrompts.set(id, finish);
+      sender.once('destroyed', cancel);
+      sender.once('did-start-loading', cancel);
+      send('providers:prompt', { id, mode, cwd, from, rows });
+    });
+  }
   const changed = () => { if (!quitting) send('workspace:changed', snapshot()); };
   let updater;
   if (app.isPackaged && process.platform === 'darwin') {
@@ -413,6 +441,7 @@ async function boot() {
   terminals.on('attention', recordAlert);
   terminals.on('end', terminal => {
     const options = runtimeOptions.get(terminal.id);
+    options?.route?.dispose();
     options?.deliveryConnection?.dispose();
     options?.notifications?.dispose();
     if (options) {
@@ -531,6 +560,25 @@ async function boot() {
         nativeId, newId, launchId: session.id, fork, resumeCwd: worktree?.cwd, yolo, cwd: viaScript ? undefined : cwd,
         prompt: nativePrompt, notifications: true,
       });
+      if (agent === 'codex') {
+        const { enabled, rows } = providers.list();
+        const provider = nativeId && await codexThreadProvider(env, nativeId);
+        let index = 0;
+        if (enabled && nativeId && rows.length > 1) {
+          index = await chooseProvider('resume', cwd, rows);
+          if (index < 0) throw Error('已取消续接');
+        }
+        if (enabled && rows[index].id !== 'native') {
+          const approve = async (from, to) =>
+            await chooseProvider(from ? 'switch' : 'start', cwd, [to], from?.name) === 0;
+          if (!nativeId && !await approve(null, rows[index])) throw Error('已取消启动');
+          options.route = await startRoute(rows.slice(index), providers.keyFor, approve, providerRequest, accountFor, provider || 'openai');
+          spec.args.unshift(...options.route.args);
+          Object.assign(spec.env, options.route.env);
+        } else if (provider) {
+          spec.args.unshift('-c', 'model_provider=' + JSON.stringify(provider));
+        }
+      }
       draft = viaScript && !nativeId ? initialPrompt : spec.input;
       const legacyBell = agent === 'antigravity' && await antigravityBellEnabled(env);
       const bridge = await (await getDeliverySetup()).prepareClient(agent);
@@ -575,6 +623,7 @@ async function boot() {
       terminals.start({ id: session.id, projectId, agent, ...launch, cwd, legacyBell });
     } catch (error) {
       agentFiles.cancel();
+      options.route?.dispose();
       options.deliveryConnection?.dispose();
       notifications?.dispose();
       throw error;
@@ -627,6 +676,34 @@ async function boot() {
     'workspace:get': () => {
       if (startup) refreshProjectAvailability();
       return snapshot();
+    },
+    'providers:answer': ({ id, index }) => providerPrompts.get(id)?.(index),
+    'providers:get': providers.list,
+    'providers:auth-link': action => {
+      if (!codexLogin?.url) throw Error('请重新发起登录。');
+      if (action === 'copy') return clipboard.writeText(codexLogin.url);
+      if (action === 'open') return shell.openExternal(codexLogin.url);
+      throw Error('无效的登录操作。');
+    },
+    'providers:usage': async id => {
+      if (!id || id === 'native') return codexUsage(await getEnvironment());
+      return (await providers.codexAccount(id, runAccount, true)).summary;
+    },
+    'providers:manage': () => shell.openExternal('https://chatgpt.com/settings/usage'),
+    'providers:cancel': () => codexLogin?.abort(),
+    'providers:save': providers.save,
+    'providers:login': async id => {
+      if (codexLogin) throw Error('请先完成当前授权。');
+      const attempt = codexLogin = new AbortController();
+      try {
+        return await providers.addChatGPT(() => runAccount({
+          signal: attempt.signal,
+          open: url => {
+            attempt.url = url;
+            return shell.openExternal(url).catch(() => {});
+          },
+        }), attempt.signal, id);
+      } finally { codexLogin = null; }
     },
     'settings:get': () => preferences.get(),
     'updates:get': updates.state,
@@ -868,6 +945,7 @@ async function boot() {
     },
     'terminal:stop': id => {
       const options = runtimeOptions.get(id);
+      options?.route?.dispose();
       options?.deliveryConnection?.dispose();
       options?.files?.cancel();
       terminals.stop(id);

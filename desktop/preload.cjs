@@ -23,6 +23,12 @@ function dropPaths(items) {
 }
 
 contextBridge.exposeInMainWorld('flyade', {
+  providers: {
+    onPrompt: callback => subscribe('providers:prompt', callback), answer: invoke('providers:answer'),
+    get: invoke('providers:get'), save: invoke('providers:save'), login: invoke('providers:login'),
+    cancel: invoke('providers:cancel'),
+    authLink: invoke('providers:auth-link'), usage: invoke('providers:usage'), manage: invoke('providers:manage'),
+  },
   settings: invoke('settings:get'),
   updates: {
     state: invoke('updates:get'), check: invoke('updates:check'), install: invoke('updates:install'), download: invoke('updates:download'),
