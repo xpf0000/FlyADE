@@ -73,6 +73,22 @@ try {
   await routes.locator('[name=name]').fill('Test API');
   await routes.locator('[name=key]').fill('fixture-key');
   await routes.getByText('加入列表').click();
+  await app.evaluate(({ net }) => {
+    globalThis.savedFetch = net.fetch;
+    net.fetch = async (url, options) => {
+      if (url !== 'https://api.openai.com/v1/responses' || options.headers.Authorization !== 'Bearer fixture-key' ||
+          JSON.parse(options.body).model !== 'fixture-model') throw Error('Unexpected probe');
+      return new Response('data: {"type":"response.completed"}\n\n');
+    };
+  });
+  async function checkProbe() {
+    await routes.getByRole('button', { name: '测试', exact: true }).click();
+    await routes.getByLabel('测试模型').fill('fixture-model');
+    await routes.getByText('发送测试请求').click();
+    await routes.getByText(/测试成功.*HTTP 200/).waitFor({ timeout: 5000 });
+    await routes.getByText('返回列表').click();
+  }
+  await checkProbe();
   await routes.getByLabel('上移').last().click();
   await routes.getByText('应用到 Codex').click();
   await routes.getByText(/已应用/).waitFor({ timeout: 5000 });
@@ -81,6 +97,8 @@ try {
   assert.equal(saved.rows[0].url, 'https://api.openai.com/v1');
   assert.ok(!JSON.stringify(saved).includes('fixture-key'));
   assert.ok(!(await readFile(join(profile, 'codex-providers.json'), 'utf8')).includes('fixture-key'));
+  await checkProbe();
+  await app.evaluate(({ net }) => { net.fetch = globalThis.savedFetch; });
   await app.evaluate(({ BrowserWindow }, rows) => {
     BrowserWindow.getAllWindows()[0].webContents.send('providers:prompt', {
       id: 'fixture', mode: 'resume', cwd: 'Example', rows,

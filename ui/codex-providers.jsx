@@ -108,11 +108,59 @@ function CodexLogin({ api }) {
   </section>;
 }
 
+function ApiTest({ row, api, back }) {
+  const [model, setModel] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+  useEffect(() => {
+    api.testModel().then(value => setModel(current => current || value)).catch(() => {});
+  }, [api]);
+  async function submit(event) {
+    event.preventDefault();
+    if (busy || !model.trim()) return;
+    setBusy(true);
+    setResult(null);
+    const target = row.key ? { draft: { url: row.url, key: row.key } } : { id: row.id };
+    try { setResult(await api.testApi({ ...target, model: model.trim() })); }
+    catch (error) { setResult({ message: error.message }); }
+    finally { setBusy(false); }
+  }
+  function describe({ ok, status, code, message }) {
+    if (ok) return tr('测试成功，已收到完整响应', 'Test passed. Stream completed.');
+    if (message) return message;
+    if (status === 401 || code === 'invalid_api_key') return tr('API Key 验证失败', 'Invalid API key');
+    if (code === 'model_not_found') return tr('模型不存在或无权访问', 'Model not found or unavailable');
+    if (status === 403) return tr('没有访问权限', 'Access denied');
+    if (status === 404) return tr('请检查基础地址和模型名称', 'Check the base URL and model');
+    if (status === 402 || /quota|billing_hard_limit|credit_balance_exhausted/.test(code)) return tr('额度不足', 'Insufficient quota');
+    if (status === 429) return tr('请求受限，请稍后重试', 'Rate limited. Try again later.');
+    if (code === 'timeout') return tr('请求超时', 'Request timed out');
+    if (!status) return tr('连接失败，请检查系统代理和网络', 'Check your system proxy and network');
+    if (code === 'stream_required') return tr('已收到 JSON，Codex 需要流式响应', 'Received JSON. Codex requires streaming.');
+    return tr('测试失败，未收到完整的 Responses 流式响应', 'Test failed. No complete Responses stream.');
+  }
+  return <form className="modal-form" onSubmit={submit}>
+    <label>{tr('测试模型', 'Test model')}
+      <input required maxLength={200} placeholder={tr('填写供应商支持的模型 ID', 'Enter a supported model ID')}
+        disabled={busy} value={model} onChange={event => { setModel(event.target.value); setResult(null); }}/>
+    </label>
+    <p className="provider-tip">{tr('只发送一条简短测试消息，可能产生 API 费用。不发送项目内容，不改变 Codex 模型。', 'One short request may incur API charges. No project data is sent. Your Codex model stays unchanged.')}</p>
+    {result && <p className={result.ok ? 'settings-feedback' : 'form-error'} role="status">
+      {[describe(result), result.status && 'HTTP ' + result.status, result.code].filter(Boolean).join(' · ')}
+    </p>}
+    <div className="modal-actions">
+      <button type="button" className="button quiet" onClick={back}>{tr('返回列表', 'Back to list')}</button>
+      <button className="button primary" disabled={busy || !model.trim()}>{busy ? tr('测试中…', 'Testing…') : tr('发送测试请求', 'Send test request')}</button>
+    </div>
+  </form>;
+}
+
 export function CodexProviders({ close }) {
   const api = window.flyade.providers;
   const [config, setConfig] = useState();
   const [rows, setRows] = useState([]);
   const [adding, setAdding] = useState(false);
+  const [testing, setTesting] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
@@ -167,6 +215,10 @@ export function CodexProviders({ close }) {
     change(next);
   }
   const original = tr('Codex 原配置', 'Original Codex settings');
+  if (testing) return <Modal className="codex-providers provider-choice" title={tr('测试 API', 'Test API')}
+    subtitle={testing.name + ' · ' + testing.url} close={() => setTesting(null)}>
+    <ApiTest row={testing} api={api} back={() => setTesting(null)}/>
+  </Modal>;
   const status = config?.enabled ? tr('路由已启用', 'Routing enabled') : tr('路由未启用', 'Routing off');
   return <Modal title={adding ? tr('添加 API 供应商', 'Add API provider') : tr('供应商路由', 'Provider routing')}
     className="codex-providers" close={dismiss}
@@ -197,6 +249,7 @@ export function CodexProviders({ close }) {
               <div><strong className="truncate">{row.name || original}</strong>{!i && <small>{tr('首选', 'First')}</small>}</div>
               <p className="truncate" title={row.url}>{row.codex ? tr('Codex 独立登录', 'Separate Codex login') : row.url || tr('沿用当前 CLI 登录，切换需续接', 'Current CLI login. Resume to switch.')}</p>
             </div>
+            {row.url && !row.codex && <button className="button quiet" onClick={() => setTesting(row)}>{tr('测试', 'Test')}</button>}
             {row.codex && <button className="button quiet"
               onClick={() => act(async () => { setUsage(null); setUsage(await api.usage(row.id)); }, '')}>{tr('额度', 'Usage')}</button>}
             {row.codex && <button className="button quiet" disabled={dirty} onClick={() => authorize(row.id)}>{tr('重新授权', 'Reconnect')}</button>}

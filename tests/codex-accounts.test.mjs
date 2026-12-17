@@ -85,6 +85,32 @@ test('API keys use the desktop transport and expose only safe network diagnostic
   assert.doesNotMatch(error.message, /private|mock-key/);
 });
 
+test('API probe pins the saved URL and requires completed streaming, even with HTTP 200', async t => {
+  const store = fixture(t);
+  const draft = {id:'new', name:'fixture', url:'https://example.invalid/v1/', key:'test-secret'};
+  const model = 'fixture-model';
+  await assert.rejects(store.testApi({draft:{...draft,url:'http://example.invalid'},model},null));
+  const probe = (body, status = 200) => async (url, options) => {
+    assert.equal(url,'https://example.invalid/v1/responses');
+    assert.equal(options.headers.Authorization,'Bearer test-secret');
+    assert.equal(options.redirect,'error');
+    assert.deepEqual(JSON.parse(options.body),{model,store:false,stream:true,instructions:'Reply only with OK.',input:[{role:'user',content:'Hello'}]});
+    return new Response(body,{status});
+  };
+  const completed = 'data: {"type":"response.completed"}\n\n';
+  assert.deepEqual(await store.testApi({draft,model},probe(completed)),{ok:true,status:200});
+  assert.equal(store.list().rows.length,1);
+  const {id} = store.save({enabled:false,rows:[draft,{id:'native'}]}).rows[0];
+  const input = {id,model,draft:{...draft,url:'https://wrong.invalid'}};
+  assert.equal((await store.testApi(input,probe(completed))).ok,true);
+  const denied = await store.testApi(input,probe('data: {"type":"response.failed","response":{"error":{"code":"insufficient_quota","message":"test-secret"}}}\n\n'));
+  assert.deepEqual(denied,{ok:false,status:200,code:'insufficient_quota'});
+  assert.equal((await store.testApi(input,probe('data: {"type":"response.created"}\n\n'))).ok,false);
+  assert.equal((await store.testApi(input,probe('{"error":{"code":"invalid_api_key"}}',401))).code,'invalid_api_key');
+  assert.equal((await store.testApi(input,probe('{"status":"completed"}'))).code,'stream_required');
+  assert.equal(store.list().enabled,false);
+});
+
 test('only expose native Codex windows, never attribute them to another app', () => {
   const summary = usageSummary({type:'chatgpt'}, {rateLimitsByLimitId:{codex:{primary:{usedPercent:36,windowDurationMins:300,resetsAt:500}}}});
   assert.deepEqual(summary.windows,[{remaining:64,minutes:300,reset:500}]);

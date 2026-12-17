@@ -1,10 +1,12 @@
 import { isolatedCodex } from './codex-accounts.mjs';
+import * as TOML from '@ltd/j-toml';
+import { codexHome } from './agents.mjs';
 import { codexUsage } from './codex-usage.mjs';
 import { providerStore, startRoute } from './codex-routing.mjs';
 import { safeStorage, app, autoUpdater, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen, shell, Tray } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, realpath } from 'node:fs';
-import { rm, stat } from 'node:fs/promises';
+import { readFile, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -679,6 +681,15 @@ async function boot() {
     },
     'providers:answer': ({ id, index }) => providerPrompts.get(id)?.(index),
     'providers:get': providers.list,
+    'providers:test-api': input => providers.testApi(input, providerRequest),
+    'providers:test-model': async () => {
+      try {
+        const config = TOML.parse(await readFile(join(codexHome(await getEnvironment()), 'config.toml'), 'utf8'));
+        const model = config.profiles?.[config.profile]?.model ?? config.model;
+        if (typeof model === 'string') return model;
+      } catch { /* The model is editable even without a local config. */ }
+      return '';
+    },
     'providers:auth-link': action => {
       if (!codexLogin?.url) throw Error('请重新发起登录。');
       if (action === 'copy') return clipboard.writeText(codexLogin.url);

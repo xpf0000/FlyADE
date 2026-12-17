@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('flyade', {
     onPrompt: callback => subscribe('providers:prompt', callback), answer: invoke('providers:answer'),
     get: invoke('providers:get'), save: invoke('providers:save'), login: invoke('providers:login'),
     cancel: invoke('providers:cancel'),
+    testApi: invoke('providers:test-api'), testModel: invoke('providers:test-model'),
     authLink: invoke('providers:auth-link'), usage: invoke('providers:usage'), manage: invoke('providers:manage'),
   },
   settings: invoke('settings:get'),

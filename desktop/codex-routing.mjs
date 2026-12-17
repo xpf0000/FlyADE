@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { createParser } from 'eventsource-parser';
 import { createServer } from 'node:http';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
@@ -9,6 +10,68 @@ import { Readable } from 'node:stream';
 import { codexBase } from './codex-accounts.mjs';
 
 const native = { id: 'native' };
+
+function apiEndpoint(url, key) {
+  const endpoint = new URL(url);
+  if ((endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && endpoint.hostname === '127.0.0.1')) ||
+      endpoint.username || endpoint.password || endpoint.search || endpoint.hash || /\/responses\/?$/.test(endpoint.pathname))
+    throw Error('请填写 HTTPS Base URL，例如 https://api.openai.com/v1');
+  if (typeof key !== 'string' || !/^[!-~]{1,8192}$/.test(key)) throw Error('请填写有效的 API Key');
+  return endpoint.href.replace(/\/+$/, '');
+}
+
+async function probeApi(url, key, model, request) {
+  const signal = AbortSignal.timeout(45000);
+  let status;
+  const failure = code => ({
+    ok: false, status, code: typeof code === 'string' && /^[\w.-]{1,96}$/.test(code) && !code.includes(key)
+      ? code : 'invalid_response',
+  });
+  try {
+    const response = await request(url + '/responses', {
+      method: 'POST', redirect: 'error', signal,
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify({ model, store: false, stream: true, instructions: 'Reply only with OK.',
+        input: [{ role: 'user', content: 'Hello' }] }),
+    });
+    status = response.status;
+    let result;
+    function inspect(event, type = event?.type) {
+      const problem = event?.error || event?.response?.error;
+      if (problem || type === 'response.failed' || type === 'error')
+        return failure(problem?.code || event?.code || problem?.type || 'request_failed');
+      if (type === 'response.incomplete') return failure('incomplete');
+      if (response.ok && type === 'response.completed') return { ok: true, status };
+    }
+    const parser = createParser({ onEvent({ data, event }) {
+      if (result || data === '[DONE]') return;
+      const item = JSON.parse(data);
+      result = inspect(item, item.type || event);
+    } });
+    let raw = '', size = 0;
+    const decoder = new TextDecoder();
+    if (!response.body) return failure('empty_response');
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > 1024 * 1024) return failure('response_too_large');
+      const text = decoder.decode(chunk, { stream: true });
+      raw += text;
+      parser.feed(text);
+      if (result) return result;
+    }
+    parser.feed(decoder.decode() + '\n\n');
+    if (result) return result;
+    if (raw.trimStart().startsWith('{')) {
+      const json = JSON.parse(raw);
+      return inspect(json) || failure(json.status === 'completed' ? 'stream_required' : 'invalid_response');
+    }
+    return failure('missing_completion');
+  } catch (error) {
+    if (signal.aborted) return failure('timeout');
+    if (error instanceof SyntaxError) return failure('invalid_response');
+    return failure(error.message?.match(/net::(ERR_[A-Z0-9_]+)/)?.[1] || error.cause?.code || 'network_error');
+  }
+}
 
 export function providerStore(path, storage) {
   function read() {
@@ -95,14 +158,11 @@ export function providerStore(path, storage) {
       if (id === 'native') return native;
       const old = previous.find(row => row.id === id);
       if (old) return old;
-      const endpoint = new URL(url);
-      if ((endpoint.protocol !== 'https:' && !(endpoint.protocol === 'http:' && endpoint.hostname === '127.0.0.1')) ||
-          endpoint.username || endpoint.password || endpoint.search || endpoint.hash || /\/responses\/?$/.test(endpoint.pathname))
-        throw Error('请填写 HTTPS Base URL，例如 https://api.openai.com/v1');
-      if (!name?.trim() || !/^[!-~]{1,8192}$/.test(key || '')) throw Error('请填写名称和有效的 API Key');
+      const endpoint = apiEndpoint(url, key);
+      if (!name?.trim()) throw Error('请填写平台名称');
       if (!storage.isEncryptionAvailable() || storage.getSelectedStorageBackend?.() === 'basic_text')
         throw Error('系统安全存储不可用，无法保存密钥');
-      return { id: randomUUID(), name: name.trim().slice(0, 60), url: endpoint.href.replace(/\/+$/, ''),
+      return { id: randomUUID(), name: name.trim().slice(0, 60), url: endpoint,
         secret: storage.encryptString(key).toString('base64') };
     });
     write({ ...read(), enabled: enabled === true, rows: next });
@@ -113,7 +173,15 @@ export function providerStore(path, storage) {
     if (row?.codex || !row?.secret) throw Error('API 已移除');
     return storage.decryptString(Buffer.from(row.secret, 'base64'));
   }
-  return { list, save, keyFor, addChatGPT, codexAccount };
+  async function testApi({ id, draft, model }, request) {
+    if (typeof model !== 'string' || !model.trim() || model.length > 200) throw Error('请填写测试模型');
+    // A saved key must always stay paired with its stored endpoint.
+    const row = id ? read().rows.find(item => item.id === id) : draft;
+    if (!row?.url || row.codex) throw Error('请选择 API 供应商');
+    const key = id ? await keyFor(id) : row.key;
+    return probeApi(apiEndpoint(row.url, key), key, model.trim(), request);
+  }
+  return { list, save, keyFor, addChatGPT, codexAccount, testApi };
 }
 
 // Each CLI gets a short-lived credential and its own ordered snapshot.
