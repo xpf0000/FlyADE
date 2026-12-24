@@ -1,5 +1,6 @@
 import { t } from './i18n.mjs';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react';
+import { promptBuffer, saveMessage } from './messages.mjs';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -60,7 +61,12 @@ function hasFilePaths(transfer) {
   return transfer?.types.includes('Files') || transfer?.types.includes(projectFileType);
 }
 
-function TerminalPane({ item, position, active, label, select, session, sessionAction, stop, draft, onDraftApplied, capture, capturing, notice, theme }) {
+function TerminalPane({ item, position, active, label, select, session, sessionAction, stop, draft, onDraftApplied, capture, capturing, notice, theme, fillTerminal }) {
+  const auth = useRef(false);
+  auth.current = session?.alert?.reason === 'auth';
+  const [record] = useState(() => item.projectId && !item.installation && item.agent !== 'shell'
+    ? promptBuffer(text => !auth.current && saveMessage(item.projectId, { text }, notice)) : () => {});
+  const inserting = useRef(false);
   const { id } = item;
   const api = window.flyade;
   const element = useRef(null);
@@ -159,20 +165,34 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
       }
       if (platform === 'win32' && event.code === 'KeyJ' && !event.shiftKey) {
         event.preventDefault();
-        if (attached && available.current) api.write(id, windowsCtrlJ);
+        if (attached && available.current) {
+          record('\n');
+          api.write(id, windowsCtrlJ);
+        }
         return false;
       }
       return true;
     });
     let submitKey = false;
+    let keyboardInput = false;
     const keyInput = term.onKey(({ key, domEvent }) => {
+      keyboardInput = true;
       clearTimeout(submitTimer.current);
       submitKey = key === '\r' && domEvent.key === 'Enter' && !domEvent.isComposing
         && !domEvent.shiftKey && !domEvent.ctrlKey && !domEvent.altKey && !domEvent.metaKey;
     });
     const input = term.onData(data => {
-      if (attached) api.write(id, data === '\x1b' ? escapeKey : data, submitKey && data === '\r');
+      if (attached) {
+        const submit = submitKey && data === '\r';
+        api.write(id, data === '\x1b' ? escapeKey : data, submit);
+        // xterm emits device reports and focus events here as well as user input.
+        if (!inserting.current && document.activeElement === term.textarea &&
+            (keyboardInput || !data.startsWith('\x1b') || data.startsWith('\x1b[200~'))) {
+          record(auth.current ? '\x03' : data, submit);
+        }
+      }
       submitKey = false;
+      keyboardInput = false;
     });
     let lastSize;
     const syncSize = () => {
@@ -271,12 +291,16 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
     if (inputOpen && interactive) editor.current?.focus();
   }, [inputOpen, interactive]);
 
-  function paste(text, { allowHidden = false } = {}) {
+  function paste(text, { allowHidden = false, message = text } = {}) {
     if (!terminal.current || !(allowHidden ? canInput && ready : available.current)) return false;
     if (text.length > 500_000) throw new Error(t("插入的内容过长，请分批粘贴。"));
     if (!text) return false;
     clearTimeout(submitTimer.current);
-    terminal.current.paste(text);
+    inserting.current = true;
+    try { terminal.current.paste(text); }
+    finally { inserting.current = false; }
+    if (auth.current) record('\x03');
+    else record(message, false, true);
     focus();
     return true;
   }
@@ -334,16 +358,21 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
     }
   }
 
-  function pasteEditedText(text) {
+  function pasteEditedText(text, message) {
     const bracketed = Boolean(terminal.current?.modes.bracketedPasteMode);
-    if (!paste(terminalDraftText(text, bracketed))) return false;
+    if (!paste(terminalDraftText(text, bracketed), { message })) return false;
     if (!bracketed && /[\r\n]/.test(text)) notice(t("已插入终端，换行已转换为空格。"));
     return true;
   }
 
+  useImperativeHandle(fillTerminal, () => text => {
+    try { return pasteEditedText(text); }
+    catch (error) { notice(error.message, true); return false; }
+  });
+
   function insertDraft() {
     try {
-      if (pasteEditedText(draft)) onDraftApplied(id);
+      if (pasteEditedText(draft.text, draft.prompt)) onDraftApplied(id);
     } catch (error) {
       notice(error.message, true);
     }
@@ -351,13 +380,14 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
 
   function insertInput(submit) {
     try {
-      if (pasteEditedText(inputText)) {
+      if (pasteEditedText(inputText, inputText)) {
         if (submit) {
-          if (platform === 'win32' && codex) {
-            submitTimer.current = setTimeout(() => api.write(id, '\r', true), windowsCodexPasteDelay);
-          } else {
+          const send = () => {
             api.write(id, '\r', true);
-          }
+            record('\r', true);
+          };
+          if (platform === 'win32' && codex) submitTimer.current = setTimeout(send, windowsCodexPasteDelay);
+          else send();
         }
         setInputText('');
         setInputOpen(false);
@@ -373,6 +403,7 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
       element.current?.contains(event.target)) return;
     event.preventDefault();
     clearTimeout(submitTimer.current);
+    record('\x1b');
     api.write(id, escapeKey);
   }
 
@@ -449,7 +480,7 @@ function TerminalPane({ item, position, active, label, select, session, sessionA
 
 export function TerminalDeck({
   terminal, other, firstPaneId, variants, labelFor, choose, setSplit, stop, sessionFor, sessionAction, theme,
-  draftFor = () => null, onDraftApplied = () => {}, notice = () => {},
+  draftFor = () => null, onDraftApplied = () => {}, notice = () => {}, fillTerminal,
 }) {
   const captureLock = useRef(false);
   const [capturing, setCapturing] = useState(null);
@@ -488,6 +519,7 @@ export function TerminalDeck({
     <div className={other ? 'terminal-panes split' : 'terminal-panes'}>
       {variants.map(item =>
         <TerminalPane key={`${item.id}:${item.startedAt}`} item={item} active={item.id === primaryId} label={labelFor(item)} select={() => choose(item)}
+          fillTerminal={item.id === primaryId ? fillTerminal : null}
           position={item.id === firstId ? 1 : item.id === secondId ? 2 : 0}
           session={sessionFor(item.id)} sessionAction={sessionAction} stop={stop} draft={draftFor(item.id)}
           onDraftApplied={onDraftApplied} capture={capture} capturing={capturing} notice={notice} theme={theme} />)}

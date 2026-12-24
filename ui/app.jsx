@@ -1,9 +1,11 @@
 import { localeTag, setLanguage, t } from './i18n.mjs';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import Messages from './messages.jsx';
+import { saveMessage } from './messages.mjs';
 import { createRoot } from 'react-dom/client';
 import {
   ArrowRight, ArrowUpRight, Bell, BookOpen, Braces, Camera, ChevronRight, CircleAlert, CircleDot,
-  Clock3, Code2, Command, Download, Folder, FolderOpen, FolderPlus, GitBranch, History, Monitor, MoreHorizontal, PanelRight,
+  Clock3, Code2, Command, Download, Folder, FolderOpen, FolderPlus, GitBranch, History, MessageSquare, Monitor, MoreHorizontal, PanelRight,
   Pin, Plus, Power, RefreshCw, Route, Settings2, Sparkles, Terminal, Volume2, VolumeX, X, Zap,
 } from 'lucide-react';
 import { ImportDialog, InstallEnvironmentDialog, LaunchDialog, Modal, NoteDialog, PreviewDialog, ProjectDialog, SessionFilesDialog, SimpleDialog, WorktreeOption } from './dialogs.jsx';
@@ -256,15 +258,17 @@ function ProjectHome({ project, agents, sessions, terminals, launch, shell, edit
   </div>;
 }
 
-function Inspector({ project, notes, mode, setMode, scope, changeScope, attention, attentionSound, toggleAttentionSound, addNote, editNote, preview, open, close }) {
+function Inspector({ project, fill, notes, mode, setMode, scope, changeScope, attention, attentionSound, toggleAttentionSound, addNote, editNote, preview, open, close }) {
   const list = notes[scope] ?? [];
   return <aside className="inspector" aria-label={t("工作台侧栏")}>
     <div className="inspector-tabs">
       <button className={mode === 'context' ? 'selected' : ''} onClick={() => setMode('context')}><BookOpen size={15} /> {t("上下文")}</button>
       <button className={mode === 'queue' ? 'selected' : ''} onClick={() => setMode('queue')}><Bell size={15} /> {t("关注")} {attention.length > 0 && <span>{attention.length}</span>}</button>
+      <button className={mode === 'messages' ? 'selected' : ''} onClick={() => setMode('messages')}><MessageSquare size={15} /> {t('消息')}</button>
       <IconButton label={t("关闭侧栏")} className="narrow-close" onClick={close}><X size={17} /></IconButton>
     </div>
-    {mode === 'context' ? <div className="inspector-body inspector-context">
+    {mode === 'messages' ? <Messages key={project?.id} project={project} fill={fill}/> :
+    mode === 'context' ? <div className="inspector-body inspector-context">
       {project && <div className="context-block">
         <div className="panel-title"><span className="panel-icon"><GitBranch size={15} /></span><h3>{t("项目上下文")}</h3></div>
         <p>{t("可为 Agent 选入关联项目和共享记忆。")}</p>
@@ -357,6 +361,8 @@ function App({ initialSettings }) {
   const [installProblems, setInstallProblems] = useState(null);
   const [menu, setMenu] = useState(null);
   const showNotice = useToast();
+  const fillTerminal = useRef(null);
+  useEffect(() => api.onMessage(({ projectId, text }) => saveMessage(projectId, { text }, showNotice)), [showNotice]);
   const [filesScope, setFilesScope] = useState(() => initialValue('flyade.files-open') ? 'project' : null);
   const [fileReveal, setFileReveal] = useState(null);
   const [workspaceKey, setWorkspaceKey] = useState(0);
@@ -805,7 +811,7 @@ function App({ initialSettings }) {
                 : { ...view, split: [selectedTerminal.id, next.id] });
             }}
             stop={item => run(() => api.stop(item.id))}
-            draftFor={id => drafts[id]}
+            fillTerminal={fillTerminal} draftFor={id => drafts[id]}
             onDraftApplied={id => run(() => api.draftApplied(id))}
             notice={showNotice}
             sessionFor={id => data.sessions.find(session => session.id === id)}
@@ -814,6 +820,10 @@ function App({ initialSettings }) {
       </main>
       <div className={panel ? 'inspector-wrap panel-open' : 'inspector-wrap'}>
         <Inspector project={project} notes={notes} mode={mode} setMode={setMode} scope={scope} changeScope={changeScope}
+          fill={selectedTerminal?.running && !selectedTerminal.stopping && !selectedTerminal.installation ? text => {
+            if (fillTerminal.current?.(text)) showPanel(false);
+            else showNotice(t('终端尚未就绪。'), true);
+          } : null}
           attention={attention} attentionSound={settings.attentionSound} toggleAttentionSound={() => run(() => saveSettings({ attentionSound: !settings.attentionSound }))}
           addNote={() => setModal({ kind: 'note', scope })} editNote={note => setModal({ kind: 'note', scope, note })}
           preview={() => setModal({ kind: 'preview' })} open={onAttention} close={() => showPanel(false)} />

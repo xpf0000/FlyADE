@@ -128,6 +128,15 @@ export function LaunchDialog({ project, agents, initialAgent, handoff, context, 
   const [yolo, setYolo] = useState(false);
   const [worktreeSelected, setWorktreeSelected] = useState(false);
   const [branchOptions, setBranchOptions] = useState(null);
+  const [providers, setProviders] = useState([]);
+  useEffect(() => {
+    if (agentId !== 'codex') return;
+    let active = true;
+    window.flyade.providers.get().then(({ enabled, rows }) => {
+      if (active && enabled) setProviders(rows);
+    }).catch(() => {}); // The launch handler can still prompt or report a configuration error.
+    return () => { active = false; setProviders([]); };
+  }, [agentId]);
   const useWorktree = worktreeRequired || worktreeSelected;
   useEffect(() => {
     if (!useWorktree) {
@@ -151,6 +160,7 @@ export function LaunchDialog({ project, agents, initialAgent, handoff, context, 
       disabled={!selected?.available || (handoff && (!outcome.trim() || !next.trim())) || (useWorktree && !branchOptions?.branches)}
       submit={data => start({
         agent: agentId, title: data.get('title'), includeContext, yolo: yolo && !!selected?.yolo, worktree: useWorktree,
+        providerId: data.get('providerId') || undefined,
         worktreeBaseRef: useWorktree ? data.get('worktreeBaseRef') || undefined : undefined,
         prompt: handoff
           ? t("{0}\n\n上一会话：{1}\n已完成和相关文件：{2}\n下一步和注意事项：{3}", prompt.trim(), handoff.title, outcome.trim(), next.trim())
@@ -163,6 +173,14 @@ export function LaunchDialog({ project, agents, initialAgent, handoff, context, 
           <strong>{agent.label}</strong><span>{agent.available ? t("已检测到") : t("未检测到")}</span>
         </label>)}
       </fieldset>
+      {agentId === 'codex' && providers.length > 1 && <label>{t('本次会话的供应商')}
+        <select className="launch-provider" name="providerId">
+          {providers.map(row => <option key={row.id} value={row.id}>
+            {row.id === 'native' ? t('Codex 原配置') : row.name + ' · ' + row.url}
+          </option>)}
+        </select>
+        <small>{t('所选供应商将收到消息、代码和工具结果，API 可能产生费用。')}</small>
+      </label>}
       <WorktreeOption required={worktreeRequired} change={setWorktreeSelected} />
       {useWorktree && (branchOptions?.branches ? <WorktreeBranchPicker {...branchOptions} />
         : branchOptions ? <p className="form-error" role="alert">{branchOptions.error}</p>

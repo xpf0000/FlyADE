@@ -68,6 +68,7 @@ contextBridge.exposeInMainWorld('flyade', {
   attach: invoke('terminal:attach'),
   terminalGitHead: invoke('terminal:git-head'),
   terminalDraft: invoke('terminal:draft'),
+  onMessage: callback => subscribe('terminal:message', callback),
   draftApplied: invoke('terminal:draft-applied'),
   readTerminalClipboard: invoke('terminal:clipboard-text'),
   openTerminalLink: invoke('terminal:open-link'),

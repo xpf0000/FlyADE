@@ -568,7 +568,10 @@ async function boot() {
         const { enabled, rows } = providers.list();
         const provider = nativeId && await codexThreadProvider(env, nativeId);
         let index = 0;
-        if (enabled && rows.length > 1) {
+        if (!nativeId && input.providerId != null) {
+          index = rows.findIndex(row => row.id === input.providerId);
+          if (!enabled || index < 0) throw Error(message('供应商配置已变更，请重新打开启动窗口。'));
+        } else if (enabled && rows.length > 1) {
           index = await chooseProvider(nativeId ? 'resume' : 'start', cwd, rows);
           if (index < 0) throw Error(nativeId ? '已取消续接' : '已取消启动');
         }
@@ -585,6 +588,7 @@ async function boot() {
         }
       }
       draft = viaScript && !nativeId ? initialPrompt : spec.input;
+      if (draft || prepareOpenCode) options.prompt = prompt;
       const legacyBell = agent === 'antigravity' && await antigravityBellEnabled(env);
       const bridge = await (await getDeliverySetup()).prepareClient(agent);
       const deliveryConnection = await deliveryMcp.register(args =>
@@ -626,6 +630,7 @@ async function boot() {
       const launch = agentLaunch(file, args, { ...launchEnv, ...notifications?.env });
       if (nativePrompt && !draft) agentFiles.start();
       terminals.start({ id: session.id, projectId, agent, ...launch, cwd, legacyBell });
+      if (nativePrompt && !draft) send('terminal:message', { projectId, text: prompt });
     } catch (error) {
       agentFiles.cancel();
       options.route?.dispose();
@@ -894,7 +899,10 @@ async function boot() {
       const terminal = terminals.list().find(item => item.id === id && item.projectId);
       return terminal?.cwd ? readGitHead(terminal.cwd, await getEnvironment()) : null;
     },
-    'terminal:draft': id => runtimeOptions.get(id)?.draft ?? null,
+    'terminal:draft': id => {
+      const options = runtimeOptions.get(id);
+      return options?.draft ? { text: options.draft, prompt: options.prompt } : null;
+    },
     'terminal:draft-applied': id => {
       const options = runtimeOptions.get(id);
       if (options) { options.draft = null; changed(); }
